@@ -38,19 +38,39 @@ while (running) {
 timesaver::finish();
 ```
 
+Threads that the program does not start itself, such as the callback of a sound system, have no
+place to call `register_thread`. Prepare their buffer during setup, on any thread, and put a
+`ThreadScope` at the start of every callback; that never allocates:
+
+```cpp
+timesaver::ThreadToken* audio = timesaver::prepare_thread("Audio"); // after start_...
+void callback(...) {
+    const timesaver::ThreadScope thread(audio); // null does nothing
+    TS_ZONE("Audio block");
+}
+```
+
+After the scope the thread records as before. Only one thread at a time may be in a scope of one token.
+The buffer is kept until the program ends; a new session needs a new token.
+
+A zone lasts until the end of its block, so it needs one: write `if (x) { TS_ZONE("…"); … }`, and braces
+under a `case` label too.
+
 Names must be string literals; use `timesaver::intern(text)` with `timesaver::ZoneGuard` for
 names made at run time (setup only).
 
 ## Real-time rules
 
-`TS_ZONE`, `TS_ZONE_COLOR`, `TS_FRAME`, `TS_FRAME_NAMED` and `TS_COUNTER` never allocate, lock,
+`TS_ZONE`, `TS_ZONE_COLOR`, `TS_FRAME`, `TS_FRAME_NAMED`, `TS_COUNTER` and `ThreadScope` never allocate, lock,
 wait, do I/O or throw; a test replaces `operator new` and proves it. A zone costs about 80–90 ns
 (most of it reading the clock). On a thread that is not registered they do nothing. When a thread
 records faster than the background thread writes (it empties the buffers every 10 ms), events are
 dropped and counted; zones always stay balanced. `start_file`, `start_live`, `register_thread`,
-`intern` and `finish` are setup calls: they allocate and may wait.
+`prepare_thread`, `intern` and `finish` are setup calls: they allocate and may wait.
 
-`TS_COUNTER`'s value is not evaluated in a build without `ENABLE_TIMESAVER`.
+The arguments of the macros are not evaluated in a build without `ENABLE_TIMESAVER`.
+
+A program that ends without `finish` ends normally. Its trace is cut off but can be opened.
 
 ## Live
 

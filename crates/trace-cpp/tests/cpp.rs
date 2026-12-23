@@ -1,9 +1,10 @@
 //! Runs the C++ test programs and reads what they wrote with the Rust crates.
 
-use std::io::Read;
-use std::net::TcpListener;
+use std::io::{ErrorKind, Read};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::thread::JoinHandle;
 use std::{env, fs, thread};
 
 use trace_core::load;
@@ -25,6 +26,31 @@ fn run(program: &str, args: &[&str]) -> Output {
 
 fn tests(args: &[&str]) -> Output {
     run(env!("TRACE_CPP_TESTS"), args)
+}
+
+/// Waits for the program to connect. A program that ends before it does fails the test instead of
+/// leaving it waiting forever.
+fn accept(listener: &TcpListener, program: &JoinHandle<Output>) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                assert!(!program.is_finished(), "the program ended too early");
+                thread::yield_now();
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+/// A port where nobody listens: bound once, then let go.
+fn free_port() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port().to_string()
 }
 
 /// A file name of our own that is removed at the end.
@@ -171,14 +197,7 @@ fn a_full_cpp_buffer_drops_whole_zones() {
 #[test]
 fn recording_in_cpp_does_not_allocate() {
     let file = TempFile::new("noalloc.trace");
-    // A free port: bound once, then let go; nobody listens there.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-        .to_string();
-    tests(&["noalloc", file.text(), &port]);
+    tests(&["noalloc", file.text(), &free_port()]);
 }
 
 #[test]
@@ -186,7 +205,7 @@ fn a_cpp_program_streams_live_to_a_viewer() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
     let program = thread::spawn(move || tests(&["live", &port]));
-    let (mut viewer, _) = listener.accept().unwrap();
+    let mut viewer = accept(&listener, &program);
     let mut bytes = Vec::new();
     viewer.read_to_end(&mut bytes).unwrap();
     program.join().unwrap();
@@ -194,7 +213,9 @@ fn a_cpp_program_streams_live_to_a_viewer() {
     let trace = load(&bytes[..]).unwrap();
     assert_eq!(trace.ending, Ending::Clean);
     assert_eq!(trace.threads[0].name, "Main");
-    assert_eq!(trace.threads[0].zones.len(), 1000);
+    assert_eq!(trace.threads[0].zones.len(), 2000);
+    let zones = &trace.threads[0].zones;
+    assert!(zones.iter().any(|z| trace.name(z.name).text == "Live"));
     assert_eq!(trace.frame_series[0].marks.len(), 1000);
 }
 
@@ -212,10 +233,10 @@ fn a_cpp_program_reconnects_with_a_whole_trace_and_balanced_zones() {
     let port = listener.local_addr().unwrap().port().to_string();
     let program = thread::spawn(move || tests(&["reconnect", &port]));
     // The first viewer reads a little, then hangs up.
-    let (mut first, _) = listener.accept().unwrap();
+    let mut first = accept(&listener, &program);
     first.read_exact(&mut [0; 16]).unwrap();
     drop(first);
-    let (mut second, _) = listener.accept().unwrap();
+    let mut second = accept(&listener, &program);
     let mut bytes = Vec::new();
     second.read_to_end(&mut bytes).unwrap();
     program.join().unwrap();
@@ -246,4 +267,37 @@ fn a_cpp_program_reconnects_with_a_whole_trace_and_balanced_zones() {
     }
     assert_eq!(reader.ending(), Some(Ending::Clean));
     assert_eq!((threads, depth, after), (1, 0, 100));
+}
+
+#[test]
+fn threads_of_others_record_into_a_prepared_buffer() {
+    let file = TempFile::new("adopt.trace");
+    tests(&["adopt", file.text()]);
+    let trace = load(&fs::read(&file.0).unwrap()[..]).unwrap();
+    assert_eq!(trace.ending, Ending::Clean);
+    let zones = |name: &str| -> Vec<&str> {
+        let thread = trace.threads.iter().find(|t| t.name == name).unwrap();
+        assert!(thread.zones.iter().all(|zone| !zone.unfinished), "{name}");
+        let names = thread.zones.iter().map(|zone| trace.name(zone.name));
+        names.map(|name| name.text.as_str()).collect()
+    };
+    assert_eq!(trace.threads.len(), 3);
+    assert_eq!(zones("Audio"), ["Audio block"; 202]);
+    assert_eq!(zones("Main"), ["Offline", "Still main"]);
+    assert_eq!(zones("Tight"), ["Outer"]);
+    assert!(trace.dropped() > 0, "the small buffer must overflow");
+}
+
+#[test]
+fn a_cpp_program_may_end_without_finishing() {
+    let file = TempFile::new("exit-ü.trace");
+    // `tests` checks that the program ends normally. It adds the "-ü.trace" itself.
+    tests(&["exit", file.text().strip_suffix("-ü.trace").unwrap()]);
+    let trace = load(&fs::read(&file.0).unwrap()[..]).unwrap();
+    assert_ne!(trace.ending, Ending::Clean);
+}
+
+#[test]
+fn a_new_cpp_session_is_not_finished_by_the_old_one() {
+    tests(&["restart", &free_port()]);
 }
