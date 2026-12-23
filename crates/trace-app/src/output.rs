@@ -16,6 +16,15 @@ pub(crate) fn create_file(
     write: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
     let name = path.display();
+    // Follow links, so that the file behind a link is replaced and not the link.
+    let real_path = fs::canonicalize(path);
+    let path = match &real_path {
+        Ok(real) if replace && !real.is_file() => {
+            bail!("\"{name}\" is not a normal file; choose another name")
+        }
+        Ok(real) if replace => real,
+        _ => path,
+    };
     let target = if replace {
         temporary_name(path)
     } else {
@@ -108,5 +117,18 @@ mod tests {
         create_file(&path, true, write).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(folder.files(), 1);
+        assert!(create_file(&folder.0, true, write).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_and_its_file_is_replaced() {
+        let folder = Folder::new("link");
+        let (real, link) = (folder.0.join("real"), folder.0.join("link"));
+        fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        create_file(&link, true, |mut file| Ok(file.write_all(b"new")?)).unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(fs::read(&real).unwrap(), b"new");
     }
 }
