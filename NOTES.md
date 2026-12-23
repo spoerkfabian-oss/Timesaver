@@ -49,6 +49,8 @@
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
+- A trace saved live from a program that was already running starts at the program's start. "Show all"
+  then shows a long empty stretch first, and the length counts it too.
 
 ## Phase log
 - **Phase 0** (2026-12-23): project setup, rules, agents, CI.

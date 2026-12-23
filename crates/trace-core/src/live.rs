@@ -190,7 +190,8 @@ impl LiveStats {
             .into_iter()
             .map(|((series, id), mut durations)| {
                 durations.sort_unstable();
-                let median = durations[durations.len() / 2];
+                // The lower middle one, as in `DurationStats`.
+                let median = durations[(durations.len() - 1) / 2];
                 FrameLine {
                     series: text(&series),
                     thread: thread(&id),
@@ -354,6 +355,12 @@ mod tests {
         let marks = [0, 10, 20, 30, 45, 61].map(|time| mark(time * MS));
         live.add(events(0, 0, &marks));
         assert_eq!(live.finish()[0].frames[0].spikes, 1);
+
+        // With an even number of frames the median is the lower middle one, as in the window.
+        let mut live = start();
+        live.add(events(0, 0, &[0, 10, 30].map(|time| mark(time * MS))));
+        let frame = &live.finish()[0].frames[0];
+        assert_eq!((frame.median, frame.spikes), (10 * MS, 1));
     }
 
     #[test]
