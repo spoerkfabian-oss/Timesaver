@@ -102,12 +102,17 @@ fn longest_zones(trace: &Trace, range: TimeRange, names: Vec<StringId>) -> Vec<O
     ids.collect()
 }
 
-/// The selected frame, or else the longest one of the first series, and a typical frame of the
+/// The selected frame, or else the longest one of the first series with two frames, and a typical frame of the
 /// same series.
 fn suggest(document: &Document, selected: Option<FrameRef>) -> Option<(FrameRef, FrameRef)> {
     let selected = selected.filter(|&frame| document.frame(frame).is_some());
-    let number = selected.map_or(0, |frame| frame.series);
-    let series = document.trace.frame_series.get(number)?;
+    let all = &document.trace.frame_series;
+    let number = match selected {
+        Some(frame) => frame.series,
+        // Two frames need three marks.
+        None => all.iter().position(|series| series.marks.len() > 2)?,
+    };
+    let series = all.get(number)?;
     let frame = |id: FrameId| FrameRef {
         series: number,
         index: id.0 as usize,

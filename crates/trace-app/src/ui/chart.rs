@@ -103,7 +103,10 @@ fn frame_ref(series: usize, frame: Frame) -> FrameRef {
     }
 }
 
-/// Draws the most important numbers and a button for every other series.
+/// So many other series have a button of their own; the rest is in a menu.
+const MAX_BUTTONS: usize = 5;
+
+/// Draws the most important numbers and the buttons for the other series.
 fn draw_title(
     document: &Document,
     shown: usize,
@@ -126,19 +129,39 @@ fn draw_title(
                     duration(index.typical),
                     duration(index.longest.range.duration())
                 ));
-                for (position, other) in document.frames.iter().enumerate() {
-                    if let Some(other) = other
-                        && position != shown
-                    {
-                        let button = ui.small_button(name(position));
-                        if button
-                            .on_hover_text("Show these frames, starting with the longest")
-                            .clicked()
-                        {
-                            let longest = frame_ref(position, other.longest);
-                            actions.push(Action::SelectFrame(Some(longest)));
-                        }
+                let others = document.frames.iter().enumerate();
+                let others: Vec<_> = others
+                    .filter_map(|(position, other)| Some((position, other.as_ref()?.longest)))
+                    .filter(|&(position, _)| position != shown)
+                    .collect();
+                let mut choose = |ui: &mut Ui, (position, longest): (usize, Frame)| {
+                    let button = ui
+                        .small_button(name(position))
+                        .on_hover_text("Show these frames, starting with the longest");
+                    if button.clicked() {
+                        let longest = frame_ref(position, longest);
+                        actions.push(Action::SelectFrame(Some(longest)));
                     }
+                };
+                let (first, rest) = others.split_at(others.len().min(MAX_BUTTONS));
+                for &other in first {
+                    choose(ui, other);
+                }
+                if !rest.is_empty() {
+                    ui.menu_button(format!("{} more", rest.len()), |ui| {
+                        let height = ui.spacing().interact_size.y;
+                        // Lays out only the visible ones.
+                        ScrollArea::vertical().max_height(300.0).show_rows(
+                            ui,
+                            height,
+                            rest.len(),
+                            |ui, rows| {
+                                for &other in rest.get(rows).unwrap_or(&[]) {
+                                    choose(ui, other);
+                                }
+                            },
+                        );
+                    });
                 }
             });
         });
@@ -501,6 +524,23 @@ mod tests {
         let mut program = with_demo();
         program.click(program.button("Audio Block").unwrap(), 1);
         assert!(state(&program).question.frame.is_some());
+    }
+
+    #[test]
+    fn a_series_with_a_single_mark_does_not_prevent_comparing() {
+        let mut program = with_marks(&[vec![5], marks([10, 20, 30])]);
+        program.click(program.button("Compare").unwrap(), 1);
+        program.wait();
+        let choose = "Compare the longest with a typical frame";
+        assert!(program.button(choose).is_some());
+    }
+
+    #[test]
+    fn very_many_series_are_in_a_menu() {
+        let series = vec![marks([10, 20]); 2_000];
+        let program = with_marks(&series);
+        assert!(program.texts().len() < 100);
+        assert!(program.button("1994 more").is_some());
     }
 
     #[test]

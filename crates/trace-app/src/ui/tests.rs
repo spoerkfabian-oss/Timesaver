@@ -400,3 +400,17 @@ fn speed_of_moving_and_zooming() {
         );
     }
 }
+
+#[test]
+fn the_smallest_window_still_shows_every_part() {
+    let mut program = with_demo();
+    program.resize(vec2(640.0, 400.0), 1.0);
+    program.click(program.button("Compare").unwrap(), 1);
+    program.wait();
+    let choose = "Compare the longest with a typical frame";
+    program.click(program.button(choose).unwrap(), 1);
+    program.wait();
+    assert!(state(&program).height >= 50.0, "{}", state(&program).height);
+    program.click(program.button("Use whole trace").unwrap(), 1);
+    assert_eq!(state(&program).question.frame, None);
+}

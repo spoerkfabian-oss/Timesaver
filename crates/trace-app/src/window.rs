@@ -15,7 +15,7 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title(TITLE)
         .with_inner_size(vec2(1280.0, 720.0))
-        .with_min_inner_size(vec2(480.0, 320.0));
+        .with_min_inner_size(vec2(640.0, 400.0));
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
