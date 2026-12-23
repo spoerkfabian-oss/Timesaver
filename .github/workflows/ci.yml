@@ -1,6 +1,10 @@
 name: CI
 
-on: push
+on:
+  push:
+    # There the "Installers" workflow runs these checks.
+    branches-ignore: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -13,7 +17,7 @@ jobs:
         os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Installs the version pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       # The window libraries take minutes to build; keep them between runs.

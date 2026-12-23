@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.spoerkfabian_oss.Timesaver</id>
+  <name>Timesaver</name>
+  <summary>See what your program does in every frame and where the time goes</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <description>
+    <p>
+      Timesaver is a fast, lean profiler for real-time programs such as game engines and audio
+      software. It shows each thread on a timeline, finds the frames that stuttered, compares two
+      frames and can watch a program while it runs.
+    </p>
+  </description>
+  <launchable type="desktop-id">timesaver.desktop</launchable>
+  <url type="homepage">https://github.com/spoerkfabian-oss/Timesaver</url>
+  <categories>
+    <category>Development</category>
+    <category>Profiling</category>
+  </categories>
+  <provides>
+    <binary>timesaver</binary>
+    <binary>trace-app</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -51,8 +51,8 @@ A phase starts only when every box of the phase before it is ticked.
 
 ## Phase 5 – Installers and automatic updates
 As in `Projekt-Leitfaden.md`, section 7.
-- [ ] Workflow "Installers": Windows setup (Inno Setup) and portable; Linux `.deb`, `.rpm`, `.tar.gz`
-- [ ] Running build number (`build-<n>`), five newest releases are kept
-- [ ] Self-updater with SHA-256 check and safe work folder
-- [ ] Failed updates are reported once at the next start
-- [ ] Update played through once in a container with a fake `pkexec`
+- [x] Workflow "Installers": Windows setup (cargo-packager) and portable; Linux `.deb`, `.rpm`, `.tar.gz`
+- [x] Running build number (`build-<n>`), five newest releases are kept
+- [x] Self-updater with SHA-256 check and safe work folder
+- [x] Failed updates are reported once at the next start
+- [x] Update played through once in a container with a fake `pkexec`

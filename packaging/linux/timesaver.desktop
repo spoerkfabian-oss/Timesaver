@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Timesaver
+GenericName=Profiler
+Comment=See what your program does in every frame and where the time goes
+Exec=timesaver %f
+Icon=timesaver
+Terminal=false
+Categories=Development;Profiling;
+MimeType=application/x-timesaver-trace;
+Keywords=profiler;performance;frames;trace;
+StartupWMClass=Timesaver

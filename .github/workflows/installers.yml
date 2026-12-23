@@ -1,0 +1,148 @@
+name: Installers
+
+on:
+  push:
+    branches: [main, 'claude/exciting-darwin-jufu2w']
+  workflow_dispatch:
+
+# A newer push makes a running build obsolete.
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+# Only the release job may write, so the build scripts of libraries never see a token that can
+# publish an update.
+permissions:
+  contents: read
+
+env:
+  # Compiled into the program, which compares it with the newest release.
+  TIMESAVER_BUILD: ${{ github.run_number }}
+
+jobs:
+  # Nothing is published that fails the tests.
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installers
+      - run: cargo install cargo-packager --version 0.11.8 --locked
+      - run: cargo build --release -p trace-app
+      # The Creative Hub reads the build number from this file.
+      - run: Set-Content -Encoding ascii target/release/build.txt $env:TIMESAVER_BUILD
+      - name: Setup
+        working-directory: crates/trace-app
+        run: cargo packager --release
+      - name: Portable folder
+        run: |
+          New-Item -ItemType Directory -Force dist, portable | Out-Null
+          Copy-Item target/release/timesaver.exe portable/Timesaver.exe
+          Copy-Item target/release/trace-app.exe, target/release/build.txt, LICENSE-MIT, LICENSE-APACHE portable
+          Compress-Archive -Path portable/* -DestinationPath dist/Timesaver-portable.zip
+          $setup = @(Get-ChildItem target/packages/*.exe)
+          if ($setup.Count -ne 1) { throw "expected one setup, found $($setup.Count)" }
+          Copy-Item $setup[0] dist/Timesaver-setup.exe
+      - name: The setup installs, installs again as an update does, and can be removed
+        run: |
+          $folder = "$env:LOCALAPPDATA\Timesaver"
+          foreach ($options in @('/P'), @('/P', '/NS')) {
+            $setup = Start-Process dist/Timesaver-setup.exe -ArgumentList $options -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "the setup failed: $($setup.ExitCode)" }
+            foreach ($file in 'Timesaver.exe', 'trace-app.exe', 'build.txt', 'uninstall.exe') {
+              if (-not (Test-Path "$folder\$file")) { throw "$file is missing" }
+            }
+          }
+          if ((Get-Content "$folder\build.txt") -ne $env:TIMESAVER_BUILD) { throw 'wrong build.txt' }
+          & "$folder\trace-app.exe" demo "$env:TEMP\demo.trace"
+          if ($LASTEXITCODE -ne 0) { throw 'the program does not run' }
+          Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    # An old system, so that the packages also run on others that are not new.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installers
+      - run: sudo apt-get update && sudo apt-get install -y rpm xvfb libgl1-mesa-dri desktop-file-utils appstream
+      - run: cargo build --release -p trace-app
+      - run: scripts/make-linux-packages.sh "$TIMESAVER_BUILD"
+      - run: desktop-file-validate packaging/linux/timesaver.desktop
+      - run: appstreamcli validate --no-net packaging/linux/timesaver.metainfo.xml
+      - name: The .deb installs and the window opens
+        run: |
+          sudo apt-get install -y ./target/packages/Timesaver-linux-amd64.deb
+          test "$(cat /opt/timesaver/build.txt)" = "$TIMESAVER_BUILD"
+          result=0
+          timeout 10 xvfb-run -a timesaver || result=$?
+          # 124: it was still running after 10 seconds.
+          test "$result" = 124
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux
+          path: target/packages/*
+          if-no-files-found: error
+
+  release:
+    # A failed Linux build does not hold back Windows. Then the release has no Linux files, and
+    # Linux copies are not offered an update.
+    needs: [check, windows, linux]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: all
+          merge-multiple: true
+      - run: ls -l all
+      # Everything in one download.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Timesaver-all
+          path: all/*
+          if-no-files-found: error
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          builds() {
+            gh release list --limit 100 --json tagName --jq '.[].tagName' |
+              sed -n 's/^build-\([0-9][0-9]*\)$/\1/p' | sort -rn
+          }
+          n="$TIMESAVER_BUILD"
+          # The program shows this line.
+          notes="${MESSAGE%%$'\n'*}"
+          # Somebody may run an older build again. It must not be offered as an update.
+          newest="$(builds | sed -n 1p)"
+          latest=true
+          if [ "${newest:-0}" -gt "$n" ]; then latest=false; fi
+          gh release delete "build-$n" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "build-$n" all/* --title "Timesaver build $n" \
+            --notes "${notes:-Build $n}" --target "$GITHUB_SHA" --latest="$latest"
+          # The five newest stay.
+          builds | tail -n +6 | while read -r old; do
+            gh release delete "build-$old" --yes --cleanup-tag || echo "::warning::build-$old could not be deleted"
+          done
