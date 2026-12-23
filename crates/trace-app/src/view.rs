@@ -20,6 +20,8 @@ pub(crate) struct View {
 /// What limits the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Limits {
+    /// Where the trace begins, in nanoseconds.
+    pub(crate) start_ns: f64,
     /// Length of the trace in nanoseconds.
     pub(crate) length_ns: f64,
     /// Width of the timeline in pixels.
@@ -50,9 +52,11 @@ impl View {
         let margin = limits.length_ns * MARGIN;
         let whole = (limits.length_ns + 2.0 * margin).max(MIN_SPAN);
         let ns_per_px = self.ns_per_px.clamp(MIN_SPAN / width, whole / width);
-        let last_start = (limits.length_ns + margin - ns_per_px * width).max(-margin);
+        let first_start = limits.start_ns - margin;
+        let last_start =
+            (limits.start_ns + limits.length_ns + margin - ns_per_px * width).max(first_start);
         Self {
-            start_ns: self.start_ns.clamp(-margin, last_start),
+            start_ns: self.start_ns.clamp(first_start, last_start),
             ns_per_px,
         }
     }
@@ -119,6 +123,7 @@ mod tests {
     use super::*;
 
     const LIMITS: Limits = Limits {
+        start_ns: 0.0,
         length_ns: 1e9,
         width_px: 1_000.0,
     };
@@ -152,10 +157,28 @@ mod tests {
     }
 
     #[test]
+    fn a_trace_that_begins_late_has_no_empty_stretch() {
+        // An hour after the start of the program, for one second.
+        let limits = Limits {
+            start_ns: 3.6e12,
+            ..LIMITS
+        };
+        let range = TimeRange {
+            start: Timestamp(3_600_000_000_000),
+            end: Timestamp(3_601_000_000_000),
+        };
+        let all = View::of(range, limits);
+        assert!((all.x_of(range.start) - 45.45).abs() < 0.01);
+        assert!((all.x_of(range.end) - 954.55).abs() < 0.01);
+        assert_eq!(all.moved(1e9, limits), all);
+    }
+
+    #[test]
     fn odd_traces_and_windows_are_no_problem() {
         for length_ns in [0.0, 1.0, u64::MAX as f64] {
             for width_px in [0.0, 5.0] {
                 let limits = Limits {
+                    start_ns: 0.0,
                     length_ns,
                     width_px,
                 };

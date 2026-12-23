@@ -8,8 +8,8 @@ Runs on Windows 10/11 and Linux.
 
 ## Status
 The window shows a trace as a timeline. Above it you see how long each frame took, below it a flame
-graph, the top 10 time consumers and a comparison of two frames. Running programs can be watched live
-on the command line; the live view in the window is still missing. See [ROADMAP.md](ROADMAP.md).
+graph, the top 10 time consumers and a comparison of two frames. Running programs can be watched live.
+See [ROADMAP.md](ROADMAP.md).
 
 ## Build
 Install Rust from <https://rustup.rs>. The right version is picked automatically.
@@ -40,6 +40,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Shift + click a column | compare that frame with the selected one |
 | "Flame graph", "Top 10", "Compare" | analyse the selected frame, or the whole trace |
 | Home, arrow keys, + and - | show everything, move, zoom |
+| "Live" | watch a program while it runs, see below |
 | "Open…", or drop a file on the window | open a `.trace` file |
 
 There are two programs: `trace-viewer` only opens the window, without a console (for
@@ -81,20 +82,21 @@ session.finish()?;
 ```
 
 ### Watch it live
-Start the viewer first. It prints a summary every second; Ctrl+C stops it:
-
-```bash
-cargo run --release -p trace-app -- live
-```
-
-Then start a pretend game in a second console:
+Open the window and click "Live". Then start a pretend game in a second console:
 
 ```bash
 cargo run --release -p trace-client --example live_demo
 ```
 
-Your own program streams with `Session::live()` instead of `Session::start("my.trace")`. Add
-`--save my.trace` to the viewer to keep the trace and open it in the window later.
+The view follows the newest moment. Move, pin a bar or select a frame to look at something in peace;
+"Follow" goes back to the newest moment. Your own program streams with `Session::live()` instead of
+`Session::start("my.trace")`.
+
+Without the window, this prints a summary every second. `--save` keeps the trace, to open it later:
+
+```bash
+cargo run --release -p trace-app -- live --save my.trace
+```
 
 ## Measure your own C++ program
 Use the single header `cpp/trace_client.hpp`. See [cpp/README.md](cpp/README.md).

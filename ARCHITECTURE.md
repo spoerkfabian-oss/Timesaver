@@ -53,6 +53,8 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
   overlap, so binary search finds the visible ones. Neighbours too short to see become one bar.
   The work depends on the number of pixels, not on the number of zones. Counters are summarised
   in blocks of 64 samples.
+- `TraceBuilder::snapshot` gives the trace so far. Zones, threads and frames keep their positions in
+  later snapshots, so a pinned zone or a selected frame stays valid.
 - `live` sums up the chunks of a live connection per second and forgets them afterwards.
 - `stats` has only pure functions. Zones that stick out of a time range count with the part inside.
 
@@ -70,6 +72,7 @@ Windows).
 | `loading` | slow work on other threads: loading, file dialog, freeing memory |
 | `app` | connects these, without knowing about a real window |
 | `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
+| `stream` | the live view of the window: receives, and makes a new `Document` a few times per second |
 | `window` | the real window (`eframe` with OpenGL) |
 | `headless`, `raster` | the same program without a window: made-up input and time, own drawing into an image |
 | `remote` | commands on standard input for `--remote-control` |
@@ -79,6 +82,9 @@ input ─► ui::show(&State) ─► Vec<Action> ─► State::apply ─► Opti
                                                  ▲                              │
                                                  └────────── Action::Loaded ◄───┘
 ```
+
+The live view works the same way: `Effect::StartLive` starts it, `Action::LiveUpdate` brings news. Only
+the newest update is kept, so nothing piles up behind a hidden window.
 
 `State::apply` only calculates. Work that takes time or touches files is returned as an `Effect`.
 Tests in `ui/tests.rs` use the program through `headless` with real mouse and key events.

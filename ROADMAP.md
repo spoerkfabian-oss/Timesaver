@@ -6,7 +6,7 @@
 | 1 | Foundation, format and demo generator | done |
 | 2 | Interactive timeline viewer | done |
 | 3 | Analysis and flame graph | done |
-| 4 | Live connection and C++ header | in progress |
+| 4 | Live connection and C++ header | done |
 | 5 | Installers and automatic updates | open |
 
 A phase starts only when every box of the phase before it is ticked.
@@ -44,7 +44,7 @@ A phase starts only when every box of the phase before it is ticked.
 
 ## Phase 4 – Live connection and C++ header
 - [x] Live view on the command line (`trace-app live`) of a running program over `127.0.0.1`
-- [ ] Live view in the window (waiting for the owner, see `NOTES.md`)
+- [x] Live view in the window ("Live" button)
 - [x] Losing the connection never disturbs the measured program or the viewer
 - [x] `trace_client.hpp`: single C++ header with the same real-time rules, plus a small example
 - [x] A test proves that C++ and Rust produce the same format

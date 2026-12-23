@@ -50,8 +50,11 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
 fn welcome(state: &State, ui: &mut Ui) {
     let text = if state.loading.is_some() {
         "Loading…"
+    } else if state.live.is_some() {
+        "Waiting for a program on this computer.\nStart yours with live profiling switched on."
     } else {
-        "Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here."
+        "Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here.\n\
+         \"Live\" shows a program while it runs."
     };
     ui.centered_and_justified(|ui| ui.label(RichText::new(text).size(18.0)));
 }

@@ -9,6 +9,7 @@ use trace_format::ZoneId;
 use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::{Document, LANE_HEIGHT};
 use crate::loading::Source;
+use crate::stream::{Status, Update};
 use crate::view::{Limits, View};
 
 /// Something the user or the program wants to happen.
@@ -52,17 +53,46 @@ pub(crate) enum Action {
     Analysed(u64, Box<Analysis>),
     /// Show only this bar of the flame graph (its position) and what is inside it, or everything.
     FocusFlame(Option<usize>),
+    /// Wait for a running program and show it while it runs.
+    StartLive,
+    /// End the live view. What was recorded stays.
+    StopLive,
+    /// News of the live view with this number.
+    LiveUpdate(u64, Update),
+    /// Keep the newest moment in view.
+    Follow,
 }
 
 /// Work that [`State::apply`] asks for but does not do itself.
 #[derive(Debug)]
 pub(crate) enum Effect {
+    /// Load a trace. Ends the live view.
     Load(u64, Source),
+    /// Start the live view with this number. Ends the one before.
+    StartLive(u64),
+    StopLive,
     /// Answer a question about a trace.
     Analyse(u64, Arc<Document>, Question),
     PickFile,
     /// Free the memory of a trace, which can take a while.
     Discard(Arc<Document>),
+}
+
+/// How much time the live view shows until the user zooms.
+const LIVE_SPAN_NS: f64 = 1e9;
+/// The part of the width that stays free to the right of the newest moment.
+const LIVE_GAP: f64 = 0.02;
+
+/// The live view.
+#[derive(Debug)]
+pub(crate) struct Live {
+    /// Whether a program is connected.
+    pub(crate) running: bool,
+    /// How many nanoseconds are visible while the view follows the newest moment. `None` while the
+    /// user looks at something else.
+    pub(crate) follow: Option<f64>,
+    /// The recording that is shown.
+    recording: Option<u32>,
 }
 
 /// Everything the window shows.
@@ -88,10 +118,16 @@ pub(crate) struct State {
     pub(crate) analysis: Option<Box<Analysis>>,
     /// The enlarged bar of the flame graph.
     pub(crate) flame_focus: Option<usize>,
-    /// Number of the latest request to load something.
+    /// The live view, while it is on.
+    pub(crate) live: Option<Live>,
+    /// Number of the latest request to load something or to start the live view.
     request: u64,
     /// Number of the latest analysis.
     analysis_number: u64,
+    /// Whether the latest analysis is still on its way.
+    calculating: bool,
+    /// The trace has grown since the latest analysis began.
+    outdated: bool,
 }
 
 impl Default for State {
@@ -114,6 +150,9 @@ impl Default for State {
             flame_focus: None,
             request: 0,
             analysis_number: 0,
+            calculating: false,
+            outdated: false,
+            live: None,
         }
     }
 }
@@ -139,25 +178,42 @@ impl State {
             Action::Resize { width, height } => {
                 self.width = width;
                 self.height = height;
+                self.follow();
             }
-            Action::Zoom { factor, x } => self.view = self.view.zoomed(factor, x, self.limits()),
+            Action::Zoom { factor, x } => {
+                self.view = self.view.zoomed(factor, x, self.limits());
+                if let Some(follow) = self.live.as_mut().and_then(|live| live.follow.as_mut()) {
+                    *follow = self.view.ns_per_px * self.width;
+                }
+            }
             Action::Move { dx, dy } => {
+                if dx != 0.0 {
+                    self.stop_following();
+                }
                 self.view = self.view.moved(dx, self.limits());
                 self.scroll -= dy;
             }
-            Action::Show(range) => self.view = View::of(range, self.limits()),
+            Action::Show(range) => {
+                self.stop_following();
+                self.view = View::of(range, self.limits());
+            }
             Action::ShowAll => {
+                self.stop_following();
                 if let Some(document) = &self.document {
                     self.view = View::of(document.trace.range(), self.limits());
                 }
             }
-            Action::Pin(zone) => self.pinned = Some(zone),
+            Action::Pin(zone) => {
+                self.stop_following();
+                self.pinned = Some(zone);
+            }
             Action::Unpin => self.pinned = None,
             Action::Reveal(zone) => self.reveal(zone),
             Action::SelectFrame(frame) => {
                 let range =
                     frame.and_then(|frame| Some(self.document.as_ref()?.frame(frame)?.range));
                 if let Some(range) = range {
+                    self.stop_following();
                     self.view = View::of(range, self.limits());
                 }
                 return self.ask(Question {
@@ -176,11 +232,38 @@ impl State {
                 return self.ask(self.question);
             }
             Action::Analysed(number, analysis) if number == self.analysis_number => {
+                self.calculating = false;
                 self.analysis = Some(analysis);
+                return self.update_analysis();
             }
             // The user has asked something else since.
             Action::Analysed(..) => {}
-            Action::FocusFlame(bar) => self.flame_focus = bar,
+            Action::FocusFlame(bar) => {
+                self.flame_focus = bar;
+                return self.update_analysis();
+            }
+            Action::StartLive => {
+                self.request += 1;
+                self.loading = None;
+                self.error = None;
+                self.live = Some(Live {
+                    running: false,
+                    follow: None,
+                    recording: None,
+                });
+                return Some(Effect::StartLive(self.request));
+            }
+            Action::StopLive => {
+                self.live = None;
+                return Some(Effect::StopLive);
+            }
+            Action::LiveUpdate(number, update) => return self.update_live(number, update),
+            Action::Follow => {
+                if let Some(live) = &mut self.live {
+                    live.follow = Some(LIVE_SPAN_NS);
+                }
+                self.follow();
+            }
         }
         self.view = self.view.limited(self.limits());
         let content = self.document.as_ref().map_or(0.0, |doc| doc.height);
@@ -199,6 +282,7 @@ impl State {
             start: zone.start,
             end: zone.end,
         };
+        self.stop_following();
         self.view = View::of(range, self.limits());
         // The ruler covers a part of the timeline, so keep some distance from the edges.
         let hidden = top < self.scroll || top + 3.0 * LANE_HEIGHT > self.scroll + self.height;
@@ -219,12 +303,35 @@ impl State {
             self.forget_analysis();
             self.question = question;
         }
-        if !self.analysing() {
-            return None;
+        if self.analysing() && !self.calculating {
+            self.analyse()
+        } else {
+            self.update_analysis()
         }
-        self.analysis_number += 1;
+    }
+
+    /// Asks again if the trace has grown. One answer at a time, and the old one stays visible
+    /// until then. An enlarged bar of the flame graph is known by its position, so it must not
+    /// change while it is shown.
+    fn update_analysis(&mut self) -> Option<Effect> {
+        let wanted = self.outdated && self.tab.is_some() && self.flame_focus.is_none();
+        if wanted && !self.calculating {
+            self.analyse()
+        } else {
+            None
+        }
+    }
+
+    fn analyse(&mut self) -> Option<Effect> {
         let document = Arc::clone(self.document.as_ref()?);
-        Some(Effect::Analyse(self.analysis_number, document, question))
+        self.analysis_number += 1;
+        self.calculating = true;
+        self.outdated = false;
+        Some(Effect::Analyse(
+            self.analysis_number,
+            document,
+            self.question,
+        ))
     }
 
     fn forget_analysis(&mut self) {
@@ -232,11 +339,13 @@ impl State {
         self.flame_focus = None;
         // An answer that is still on its way is outdated.
         self.analysis_number += 1;
+        self.calculating = false;
     }
 
     fn load(&mut self, source: Source) -> Effect {
         self.request += 1;
         self.error = None;
+        self.live = None;
         self.loading = Some(source.clone());
         Effect::Load(self.request, source)
     }
@@ -253,10 +362,77 @@ impl State {
         old.map(Effect::Discard)
     }
 
+    fn update_live(&mut self, number: u64, update: Update) -> Option<Effect> {
+        let live = self.live.as_mut().filter(|_| number == self.request);
+        let Some(live) = live else {
+            // The user has asked for something else since.
+            return update.document.map(|(_, old)| Effect::Discard(old));
+        };
+        live.running = update.status == Status::Running;
+        let effect = match update.document {
+            Some((recording, document)) if live.recording == Some(recording) => self.grow(document),
+            Some((recording, document)) => {
+                live.recording = Some(recording);
+                let old = self.show(document);
+                self.apply(Action::Follow).or(old)
+            }
+            None => None,
+        };
+        if let Status::Failed(text) = update.status {
+            // The live view has ended by itself.
+            self.live = None;
+            self.error = Some(text);
+        }
+        effect
+    }
+
+    /// Replaces the trace by a longer version of itself. Everything the user has chosen stays.
+    /// The old version is freed by the live view.
+    fn grow(&mut self, document: Arc<Document>) -> Option<Effect> {
+        let old = self.document.replace(Arc::clone(&document))?;
+        // The list of series is sorted, so a new one can move the others.
+        let moved = |frame: FrameRef| {
+            let series = document.same_series(&old, frame.series)?;
+            Some(FrameRef { series, ..frame })
+        };
+        let question = Question {
+            frame: self.question.frame.and_then(moved),
+            other: self.question.other.and_then(moved),
+        };
+        self.outdated = true;
+        self.follow();
+        if old.trace.frame_series.len() != document.trace.frame_series.len() {
+            // The answer names frames by their series too.
+            self.forget_analysis();
+        }
+        self.ask(question)
+    }
+
+    /// Moves the newest moment to the right edge, if the view follows it.
+    fn follow(&mut self) {
+        let follow = self.live.as_ref().and_then(|live| live.follow);
+        if let (Some(span), Some(document)) = (follow, &self.document) {
+            let ns_per_px = span / self.width.max(1.0);
+            let end = document.trace.end.0 as f64;
+            let view = View {
+                start_ns: end - self.width * (1.0 - LIVE_GAP) * ns_per_px,
+                ns_per_px,
+            };
+            self.view = view.limited(self.limits());
+        }
+    }
+
+    fn stop_following(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.follow = None;
+        }
+    }
+
     fn limits(&self) -> Limits {
-        let length = self.document.as_ref().map_or(0, |doc| doc.trace.end.0);
+        let range = self.document.as_ref().map(|doc| doc.trace.range());
         Limits {
-            length_ns: length as f64,
+            start_ns: range.map_or(0.0, |range| range.start.0 as f64),
+            length_ns: range.map_or(0.0, |range| range.duration() as f64),
             width_px: self.width,
         }
     }
@@ -389,6 +565,179 @@ mod tests {
         assert!(state.apply(Action::LoadDemo).is_some());
         assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
         assert_eq!(state.question, Question::default());
+    }
+
+    fn update(recording: u32, document: Document, status: Status) -> Update {
+        Update {
+            status,
+            document: Some((recording, Arc::new(document))),
+        }
+    }
+
+    /// A live view that shows the first recording.
+    fn with_live() -> State {
+        let mut state = State::default();
+        assert!(matches!(
+            state.apply(Action::StartLive),
+            Some(Effect::StartLive(1))
+        ));
+        let news = update(1, growing(1_000, false), Status::Running);
+        act(&mut state, Action::LiveUpdate(1, news));
+        state
+    }
+
+    /// Frames of 10 ms, a zone in each, and maybe a second series that is sorted to the front.
+    fn growing(frames: u64, more: bool) -> Document {
+        use trace_format::{Chunk, Event, EventBlock, EventKind, StringDef, StringId};
+        let mut builder = trace_core::TraceBuilder::default();
+        let names = [(1, "Tick"), (2, "Audio")].map(|(id, text)| StringDef {
+            id: StringId(id),
+            text: text.to_owned(),
+            color: None,
+        });
+        builder.add(Chunk::Strings(names.into())).unwrap();
+        let name = StringId(1);
+        let mut events = Vec::new();
+        for frame in 0..=frames {
+            let start = frame * 10_000_000;
+            events.push((start, EventKind::FrameMark { name }));
+            events.push((start, EventKind::ZoneBegin { name }));
+            events.push((start + 1_000, EventKind::ZoneEnd));
+        }
+        if more {
+            let name = StringId(2);
+            let end = frames * 10_000_000 + 2_000;
+            events.push((end, EventKind::FrameMark { name }));
+        }
+        let events = events.into_iter().map(|(time, kind)| Event {
+            time: Timestamp(time),
+            kind,
+        });
+        let block = EventBlock {
+            thread: ThreadId(0),
+            dropped: 0,
+            events: events.collect(),
+        };
+        builder.add(Chunk::Events(block)).unwrap();
+        Document::new("Live".to_owned(), builder.snapshot())
+    }
+
+    fn end_x(state: &State) -> f64 {
+        state.view.x_of(state.document.as_ref().unwrap().trace.end)
+    }
+
+    #[test]
+    fn the_live_view_follows_until_the_user_looks_elsewhere() {
+        let mut state = with_live();
+        let grow = |state: &mut State, frames| {
+            let news = update(1, growing(frames, false), Status::Running);
+            act(state, Action::LiveUpdate(1, news));
+        };
+        assert!(state.live.as_ref().unwrap().running);
+        assert!((end_x(&state) - 980.0).abs() < 0.1);
+        assert!((state.view.ns_per_px - 1e6).abs() < 1.0);
+
+        // Zooming keeps following, with the new zoom.
+        act(
+            &mut state,
+            Action::Zoom {
+                factor: 2.0,
+                x: 0.0,
+            },
+        );
+        grow(&mut state, 2_000);
+        assert!((end_x(&state) - 980.0).abs() < 0.1);
+        assert!((state.view.ns_per_px - 5e5).abs() < 1.0);
+
+        // A wider window shows the same stretch of time.
+        for (width, right) in [(2_000.0, 1_960.0), (1_000.0, 980.0)] {
+            let height = 600.0;
+            act(&mut state, Action::Resize { width, height });
+            assert!((end_x(&state) - right).abs() < 0.1);
+        }
+
+        act(&mut state, Action::Move { dx: 100.0, dy: 0.0 });
+        let view = state.view;
+        grow(&mut state, 3_000);
+        assert_eq!(state.view, view);
+        act(&mut state, Action::Follow);
+        assert!((end_x(&state) - 980.0).abs() < 0.1);
+
+        act(&mut state, Action::Pin(ZONE));
+        let view = state.view;
+        grow(&mut state, 4_000);
+        assert_eq!((state.view, state.pinned), (view, Some(ZONE)));
+    }
+
+    #[test]
+    fn a_selected_frame_and_its_analysis_survive_growing() {
+        let mut state = with_live();
+        let frame = |series| Some(FrameRef { series, index: 7 });
+        act(&mut state, Action::SelectFrame(frame(0)));
+        let answer = |effect: Option<Effect>| {
+            let Some(Effect::Analyse(number, document, question)) = effect else {
+                panic!("no analysis")
+            };
+            Action::Analysed(number, Analysis::new(&document, question).into())
+        };
+        let first = answer(state.apply(Action::OpenTab(Some(Tab::Flame))));
+        // While one answer is on its way, no second one is asked for.
+        let news =
+            |frames, more| Action::LiveUpdate(1, update(1, growing(frames, more), Status::Running));
+        act(&mut state, news(1_100, false));
+        let second = answer(state.apply(first));
+        assert!(!state.analysing());
+        act(&mut state, second);
+
+        // An enlarged bar stays; afterwards the answer is brought up to date.
+        act(&mut state, Action::FocusFlame(Some(0)));
+        act(&mut state, news(1_200, false));
+        assert_eq!(state.flame_focus, Some(0));
+        let third = answer(state.apply(Action::FocusFlame(None)));
+        act(&mut state, third);
+
+        // "Audio" is sorted before "Tick" and moves it.
+        assert!(state.apply(news(1_300, true)).is_some());
+        assert_eq!(state.question.frame, frame(1));
+        assert!(state.analysing());
+    }
+
+    #[test]
+    fn a_new_recording_replaces_the_old_one_and_a_failure_ends_the_live_view() {
+        let mut state = with_live();
+        act(&mut state, Action::Pin(ZONE));
+        let news = update(2, growing(1_000, false), Status::Waiting);
+        let effect = state.apply(Action::LiveUpdate(1, news));
+        assert!(matches!(effect, Some(Effect::Discard(_))));
+        assert_eq!(state.pinned, None);
+        let live = state.live.as_ref().unwrap();
+        assert!(!live.running && live.follow.is_some());
+
+        let failed = Update {
+            status: Status::Failed("full".to_owned()),
+            document: None,
+        };
+        act(&mut state, Action::LiveUpdate(1, failed));
+        assert!(state.live.is_none() && state.document.is_some());
+        assert_eq!(state.error.as_deref(), Some("full"));
+    }
+
+    #[test]
+    fn loading_and_stopping_end_the_live_view() {
+        let mut state = with_live();
+        assert!(matches!(
+            state.apply(Action::StopLive),
+            Some(Effect::StopLive)
+        ));
+        assert!(state.live.is_none() && state.document.is_some());
+        let mut state = with_live();
+        assert!(state.apply(Action::LoadDemo).is_some());
+        assert!(state.live.is_none());
+        // News that were on their way are ignored.
+        let news = update(1, growing(5, false), Status::Running);
+        let effect = state.apply(Action::LiveUpdate(1, news));
+        assert!(matches!(effect, Some(Effect::Discard(_))));
+        assert_eq!(state.loading, Some(Source::Demo));
     }
 
     #[test]

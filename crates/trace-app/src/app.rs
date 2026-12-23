@@ -11,7 +11,7 @@ use crate::ui;
 /// The program without the window around it, so that it also runs in tests and without a screen.
 pub(crate) struct App {
     pub(crate) state: State,
-    loader: Loader,
+    pub(crate) loader: Loader,
 }
 
 impl App {

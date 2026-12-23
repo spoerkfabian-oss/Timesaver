@@ -8,6 +8,7 @@ use crate::document::Document;
 use crate::format::duration;
 use crate::state::{Action, State};
 
+const LIVE: Color32 = Color32::from_rgb(240, 90, 80);
 const WARNING: Color32 = Color32::from_rgb(240, 180, 60);
 
 pub(super) fn show(
@@ -24,6 +25,7 @@ pub(super) fn show(
         if ui.button("Open…").clicked() {
             actions.push(Action::PickFile);
         }
+        live(state, ui, actions);
         if let Some(document) = &state.document {
             let show_all = ui.button("Show all").on_hover_text("Home key");
             if show_all.clicked() {
@@ -36,7 +38,7 @@ pub(super) fn show(
 
             ui.label(format!(
                 "{}, {} zones",
-                duration(document.trace.end.0),
+                duration(document.trace.range().duration()),
                 document.zones
             ));
             warnings(document, ui);
@@ -58,6 +60,33 @@ pub(super) fn show(
         });
     }
     ui.add_space(4.0);
+}
+
+/// The buttons of the live view and what it is doing.
+fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let Some(live) = &state.live else {
+        let button = ui.button("Live");
+        let button = button.on_hover_text("Watch a program while it runs on this computer");
+        if button.clicked() {
+            actions.push(Action::StartLive);
+        }
+        return;
+    };
+    if ui.button("Stop live").clicked() {
+        actions.push(Action::StopLive);
+    }
+    if live.running {
+        if live.follow.is_none() {
+            let button = ui.button("Follow");
+            let button = button.on_hover_text("Keep the newest moment in view again");
+            if button.clicked() {
+                actions.push(Action::Follow);
+            }
+        }
+        ui.colored_label(LIVE, "⏺ Live");
+    } else {
+        ui.colored_label(WARNING, "Waiting for a program…");
+    }
 }
 
 fn warnings(document: &Document, ui: &mut Ui) {

@@ -6,7 +6,7 @@ use egui::Color32;
 use trace_core::frames::FrameIndex;
 use trace_core::timeline::{CounterIndex, Lanes};
 use trace_core::{Counter, FrameSeries, Name, Thread, TimeRange, Trace, Zone};
-use trace_format::{StringId, ThreadId, Timestamp, ZoneId};
+use trace_format::{StringId, ThreadId, ZoneId};
 
 use crate::color;
 use crate::format::one_line;
@@ -155,6 +155,15 @@ impl Document {
             .get(*self.first_series.get(&thread)?)
     }
 
+    /// The position of the series that is number `series` in `other`, an earlier version of this
+    /// trace.
+    pub(crate) fn same_series(&self, other: &Self, series: usize) -> Option<usize> {
+        let series = other.trace.frame_series.get(series)?;
+        let text = &other.trace.name(series.name).text;
+        let mut all = self.trace.frame_series.iter();
+        all.position(|new| new.thread == series.thread && self.trace.name(new.name).text == *text)
+    }
+
     /// The name of a thread, ready to show.
     pub(crate) fn thread_name(&self, id: ThreadId) -> Option<&str> {
         let position = self.trace.thread_position(id)?;
@@ -178,10 +187,7 @@ impl Document {
         let marks = series.map_or(&[][..], |series| &series.marks);
         match (marks.first(), marks.get(FIRST_FRAMES).or(marks.last())) {
             (Some(&start), Some(&end)) if start < end => TimeRange { start, end },
-            _ => TimeRange {
-                start: Timestamp(0),
-                end: self.trace.end,
-            },
+            _ => self.trace.range(),
         }
     }
 

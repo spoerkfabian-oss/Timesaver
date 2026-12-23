@@ -19,6 +19,7 @@ mod raster;
 mod remote;
 mod report;
 mod state;
+mod stream;
 mod ui;
 mod view;
 pub mod window;

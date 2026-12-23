@@ -39,7 +39,7 @@ fn write_report(out: &mut String, trace: &Trace) -> fmt::Result {
         )?;
     }
 
-    writeln!(out, "Length: {}", duration(trace.end.0))?;
+    writeln!(out, "Length: {}", duration(trace.range().duration()))?;
     writeln!(out, "\nThreads")?;
     for thread in &trace.threads {
         writeln!(out, "  {:<24} {:>9} zones", thread.name, thread.zones.len())?;

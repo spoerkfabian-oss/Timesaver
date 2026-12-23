@@ -17,7 +17,7 @@ const MAX_EVENTS: usize = 50_000_000;
 pub struct TooLarge;
 
 /// Collects chunks and turns them into a [`Trace`].
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct TraceBuilder {
     texts: HashMap<StringId, (String, Option<Color>)>,
     threads: Vec<ThreadState>,
@@ -26,11 +26,13 @@ pub struct TraceBuilder {
     marks: HashMap<(StringId, ThreadId), Vec<Timestamp>>,
     /// In the order they arrived, which decides between samples with the same time.
     samples: Vec<(StringId, Sample)>,
+    /// The time of the first event.
+    start: Option<Timestamp>,
     end: Timestamp,
     events: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ThreadState {
     thread: Thread,
     /// Positions of the zones that have not ended yet, outermost first.
@@ -56,6 +58,12 @@ impl TraceBuilder {
             Chunk::End(time) => self.end = self.end.max(time),
         }
         Ok(())
+    }
+
+    /// The trace so far, for watching it grow. Positions of threads, zones and frames stay the same
+    /// in later snapshots. The list of frame series is sorted, so positions in it may change.
+    pub fn snapshot(&self) -> Trace {
+        self.clone().finish(Ending::Clean)
     }
 
     /// The finished trace.
@@ -122,6 +130,7 @@ impl TraceBuilder {
             thread_positions: self.thread_positions,
             frame_series,
             counters,
+            start: self.start.unwrap_or_default(),
             end,
             ending,
             unknown_name: Name {
@@ -159,6 +168,8 @@ impl TraceBuilder {
         let id = block.thread;
         let state = self.thread(id);
         state.thread.dropped = state.thread.dropped.saturating_add(block.dropped);
+        let first = block.events.first();
+        let first_time = first.map(|event| event.time.max(state.last_time));
         let mut marks = Vec::new();
         let mut samples = Vec::new();
         for Event { time, kind } in block.events {
@@ -174,6 +185,10 @@ impl TraceBuilder {
         }
         let last_time = state.last_time;
         self.end = self.end.max(last_time);
+        self.start = match (self.start, first_time) {
+            (Some(start), Some(first)) => Some(start.min(first)),
+            (start, first) => start.or(first),
+        };
         for (name, time) in marks {
             self.marks.entry((name, id)).or_default().push(time);
         }
@@ -307,6 +322,29 @@ mod tests {
         let parent = trace.zone(thread.zones[1].parent.unwrap()).unwrap();
         assert_eq!(parent.name, StringId(0));
         assert_eq!(trace.end, Timestamp(70));
+    }
+
+    #[test]
+    fn a_snapshot_shows_the_trace_so_far_and_keeps_all_positions() {
+        let mut builder = TraceBuilder::default();
+        let block = [(5_000, begin(0)), (5_010, begin(1)), (5_020, ZoneEnd)];
+        builder.add(events(T, &block)).unwrap();
+        let early = builder.snapshot();
+        assert!(early.threads[0].zones[0].unfinished);
+        assert_eq!(early.threads[0].zones[0].end, Timestamp(5_020));
+
+        builder
+            .add(events(ThreadId(2), &[(4_990, begin(0))]))
+            .unwrap();
+        builder.add(events(T, &[(5_100, ZoneEnd)])).unwrap();
+        let late = builder.finish(Ending::Clean);
+        assert_eq!(late.threads[0].id, early.threads[0].id);
+        assert_eq!(late.threads[0].zones[1], early.threads[0].zones[1]);
+        assert_eq!(late.threads[0].zones[0].end, Timestamp(5_100));
+        // The program had run for a while before the first event.
+        assert_eq!(early.range().start, Timestamp(5_000));
+        assert_eq!(late.range().start, Timestamp(4_990));
+        assert_eq!(late.range().duration(), 110);
     }
 
     #[test]

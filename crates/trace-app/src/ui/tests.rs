@@ -307,6 +307,65 @@ fn a_very_deep_trace_can_be_drawn() {
     assert!(shows(&program, "100000 zones"));
 }
 
+#[test]
+fn live_shows_a_running_program_and_keeps_it_afterwards() {
+    use trace_client::{Config, Session, frame_mark, zone};
+
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    program.app.loader.set_port(0);
+    click_button(&mut program, "Live");
+    assert!(shows(&program, "Waiting for a program"));
+
+    let address = program.app.loader.live_address().unwrap();
+    let session = Session::connect(address, Config::default()).unwrap();
+    session.handle().register_thread("Game");
+    let wait = |program: &mut Headless, done: &dyn Fn(&Headless) -> bool| {
+        while !done(program) {
+            program.frame(Vec::new(), None);
+            std::thread::yield_now();
+        }
+        program.key(Key::Escape);
+    };
+    while !session.handle().is_connected() {
+        std::thread::yield_now();
+    }
+    let work = || {
+        zone!("Think");
+        frame_mark!();
+    };
+    work();
+    wait(&mut program, &|program| state(program).document.is_some());
+    assert!(shows(&program, "⏺ Live"), "{:?}", program.texts());
+    assert!(shows(&program, "1 zones"), "{:?}", program.texts());
+    assert_eq!(&*document(&program).thread_names, ["Game"]);
+
+    // Looking around stops following; the button starts it again.
+    assert!(program.button("Follow").is_none());
+    click_button(&mut program, "Show all");
+    click_button(&mut program, "Follow");
+    assert!(program.button("Follow").is_none());
+
+    work();
+    session.finish().unwrap();
+    wait(&mut program, &|program| {
+        !state(program).live.as_ref().unwrap().running
+    });
+    assert!(shows(&program, "2 zones") && shows(&program, "Waiting"));
+    click_button(&mut program, "Stop live");
+    assert!(shows(&program, "2 zones") && program.button("Live").is_some());
+}
+
+#[test]
+fn live_explains_a_port_in_use() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut program = with_demo();
+    let port = taken.local_addr().unwrap().port();
+    program.app.loader.set_port(port);
+    click_button(&mut program, "Live");
+    assert!(shows(&program, "cannot be used"), "{:?}", program.texts());
+    assert!(shows(&program, "30006 zones") && program.button("Live").is_some());
+}
+
 /// Run with `cargo test --release -p trace-app --lib speed -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement, not a check"]

@@ -1,7 +1,7 @@
 # Timesaver C++ client
 
 `trace_client.hpp` records zones, frame marks and counters from C++ programs, into a `.trace`
-file or live to `trace-app live`. One header, no dependencies, C++17, Windows / Linux / macOS.
+file or live to the viewer (the "Live" button or `trace-app live`). One header, no dependencies, C++17, Windows / Linux / macOS.
 It writes the same format as the Rust `trace-client`; a test checks byte for byte that its
 encoder matches the Rust writer.
 
