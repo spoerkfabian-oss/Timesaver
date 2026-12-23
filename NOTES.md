@@ -29,7 +29,11 @@
 - 2026-12-23: Traces above 50 million events are refused, to protect the memory of the computer.
 
 ## Known issues
-None.
+- If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
+- A trace with millions of different frame series (only possible in a made-up file) loads slowly.
 
 ## Phase log
 - **Phase 0** (2026-12-23): project setup, rules, agents, CI.
+- **Phase 1** (2026-12-23): file format, recording library, data model, statistics, demo generator
+  and the commands `demo` and `stats`. Every part was reviewed and the findings fixed. The ring
+  buffer also passed Miri (checks for memory errors) by hand. No window yet.

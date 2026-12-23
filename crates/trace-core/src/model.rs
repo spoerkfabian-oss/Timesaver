@@ -9,6 +9,7 @@ use trace_format::{Color, Ending, FrameId, StringId, ThreadId, Timestamp, ZoneId
 pub struct Trace {
     pub(crate) names: HashMap<StringId, Name>,
     pub(crate) unknown_name: Name,
+    pub(crate) thread_positions: HashMap<ThreadId, usize>,
     /// All threads, in the order they first appeared.
     pub threads: Vec<Thread>,
     /// All frame series. A series called "Frame" comes first.
@@ -150,8 +151,12 @@ impl Trace {
 
     /// The zone with this id.
     pub fn zone(&self, id: ZoneId) -> Option<&Zone> {
-        let thread = self.threads.iter().find(|thread| thread.id == id.thread)?;
-        thread.zones.get(id.index as usize)
+        self.thread(id.thread)?.zones.get(id.index as usize)
+    }
+
+    /// The thread with this id.
+    pub fn thread(&self, id: ThreadId) -> Option<&Thread> {
+        self.threads.get(*self.thread_positions.get(&id)?)
     }
 
     /// The whole trace as a range.

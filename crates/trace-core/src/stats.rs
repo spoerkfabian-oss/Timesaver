@@ -142,9 +142,9 @@ fn add_consumers(
             self_time: 0,
         });
         consumer.count += 1;
-        consumer.self_time += duration;
+        consumer.self_time = consumer.self_time.saturating_add(duration);
         if *same_name_outside == 0 {
-            consumer.total += duration;
+            consumer.total = consumer.total.saturating_add(duration);
         }
         *same_name_outside += 1;
         outer.push(Outer {
@@ -358,6 +358,16 @@ mod tests {
         assert_eq!(
             top_consumers(&trace, trace.range(), Some(ThreadId(0))),
             [consumer(A, 1, 10, 10)]
+        );
+    }
+
+    #[test]
+    fn absurd_times_do_not_overflow() {
+        let zone: &[_] = &[(0, Some(A)), (u64::MAX, None)];
+        let trace = trace(&[zone, zone]);
+        assert_eq!(
+            top_consumers(&trace, trace.range(), None),
+            [consumer(A, 2, u64::MAX, u64::MAX)]
         );
     }
 

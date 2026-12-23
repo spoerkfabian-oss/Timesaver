@@ -41,6 +41,7 @@ An unknown codec on a known chunk means that the reader is too old for the trace
   definition of an id counts.
 - Several string ids may have the same text. Zones, frame series and counters with the same text
   are the same thing to the user, so readers group by text.
+  Frame marks of different threads are separate series, even with the same text.
 
 ### Events
 - The chunks of one thread are in time order. Chunks of different threads may be mixed freely.

@@ -21,8 +21,11 @@ pub struct TooLarge;
 pub struct TraceBuilder {
     texts: HashMap<StringId, (String, Option<Color>)>,
     threads: Vec<ThreadState>,
+    /// Position of each thread in `threads`.
+    thread_positions: HashMap<ThreadId, usize>,
     marks: HashMap<(StringId, ThreadId), Vec<Timestamp>>,
-    samples: HashMap<StringId, Vec<Sample>>,
+    /// In the order they arrived, which decides between samples with the same time.
+    samples: Vec<(StringId, Sample)>,
     end: Timestamp,
     events: usize,
 }
@@ -59,7 +62,11 @@ impl TraceBuilder {
     pub fn finish(self, ending: Ending) -> Trace {
         let end = self.end;
         let names = group_names(self.texts);
-        let group = |id: StringId| names.get(&id).map_or(id, |name| name.group);
+        // Ids without a text form one group of their own.
+        let mut ids = (0..=u32::MAX).rev().map(StringId);
+        let unknown = ids.find(|id| !names.contains_key(id));
+        let unknown = unknown.unwrap_or(StringId(u32::MAX));
+        let group = |id: StringId| names.get(&id).map_or(unknown, |name| name.group);
 
         let threads = self.threads.into_iter().map(|mut state| {
             for index in state.open {
@@ -81,8 +88,8 @@ impl TraceBuilder {
                 .extend(times);
         }
         let mut samples: HashMap<_, Vec<Sample>> = HashMap::new();
-        for (name, values) in self.samples {
-            samples.entry(group(name)).or_default().extend(values);
+        for (name, sample) in self.samples {
+            samples.entry(group(name)).or_default().push(sample);
         }
         let text = |id: StringId| names.get(&id).map_or("", |name| &*name.text);
 
@@ -97,7 +104,7 @@ impl TraceBuilder {
                 }
             })
             .collect();
-        frame_series.sort_by_key(|series| {
+        frame_series.sort_by_cached_key(|series| {
             let text = text(series.name);
             (text != "Frame", text, series.name, series.thread)
         });
@@ -108,10 +115,11 @@ impl TraceBuilder {
                 Counter { name, samples }
             })
             .collect();
-        counters.sort_by_key(|counter| (text(counter.name), counter.name));
+        counters.sort_by_cached_key(|counter| (text(counter.name), counter.name));
 
         Trace {
             threads,
+            thread_positions: self.thread_positions,
             frame_series,
             counters,
             end,
@@ -119,15 +127,14 @@ impl TraceBuilder {
             unknown_name: Name {
                 text: "(unknown)".to_owned(),
                 color: None,
-                group: StringId(u32::MAX),
+                group: unknown,
             },
             names,
         }
     }
 
     fn thread(&mut self, id: ThreadId) -> &mut ThreadState {
-        let position = self.threads.iter().position(|state| state.thread.id == id);
-        let position = position.unwrap_or_else(|| {
+        let position = *self.thread_positions.entry(id).or_insert_with(|| {
             self.threads.push(ThreadState {
                 thread: Thread {
                     id,
@@ -171,7 +178,7 @@ impl TraceBuilder {
             self.marks.entry((name, id)).or_default().push(time);
         }
         for (name, sample) in samples {
-            self.samples.entry(name).or_default().push(sample);
+            self.samples.push((name, sample));
         }
         Ok(())
     }
@@ -362,6 +369,48 @@ mod tests {
             .map(|f| (f.id.0, f.range.start.0, f.range.duration()))
             .collect();
         assert_eq!(short, [(0, 10, 20), (1, 30, 5)]);
+    }
+
+    #[test]
+    fn samples_with_the_same_time_keep_their_order() {
+        // Two ids with one text; hash maps would mix them up at random.
+        let samples: Vec<_> = (0..100u32)
+            .map(|i| {
+                let name = StringId(i % 10);
+                let value = f64::from(i);
+                (5, EventKind::Counter { name, value })
+            })
+            .collect();
+        let texts: Vec<_> = (0..10).map(|id| (id, "Load")).collect();
+        let trace = build([strings(&texts), events(T, &samples)]);
+        let values: Vec<_> = trace.counters[0].samples.iter().map(|s| s.value).collect();
+        assert_eq!(values, (0..100).map(f64::from).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn ids_without_a_text_never_join_a_real_name() {
+        let trace = build([
+            strings(&[(u32::MAX, "Physics")]),
+            events(T, &[(1, mark(1)), (2, mark(2)), (3, mark(u32::MAX))]),
+        ]);
+        let unknown = trace.name(StringId(1));
+        assert_eq!(unknown.text, "(unknown)");
+        assert_ne!(unknown.group, StringId(u32::MAX));
+        let marks: Vec<_> = trace.frame_series.iter().map(|s| s.marks.len()).collect();
+        assert_eq!(marks, [2, 1]);
+    }
+
+    #[test]
+    fn very_many_threads_stay_fast_and_in_order() {
+        // With a linear search per thread this takes minutes.
+        let count = 200_000;
+        let ids = (0..count).rev().map(ThreadId);
+        let defs = ids.clone().map(|id| ThreadDef {
+            id,
+            name: String::new(),
+        });
+        let trace = build([Chunk::Threads(defs.collect())]);
+        assert!(trace.threads.iter().map(|thread| thread.id).eq(ids));
     }
 
     #[test]

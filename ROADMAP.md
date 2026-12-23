@@ -3,7 +3,7 @@
 | Phase | Content | Status |
 |---|---|---|
 | 0 | Project setup | done |
-| 1 | Foundation, format and demo generator | in progress |
+| 1 | Foundation, format and demo generator | done |
 | 2 | Interactive timeline viewer | open |
 | 3 | Analysis and flame graph | open |
 | 4 | Live connection and C++ header | open |
