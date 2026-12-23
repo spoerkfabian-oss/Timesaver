@@ -7,7 +7,7 @@ It shows what each thread did, how long it took, and which frames stuttered.
 Runs on Windows 10/11 and Linux.
 
 ## Status
-Phase 1 (foundation) is in progress. There is no window yet. See [ROADMAP.md](ROADMAP.md).
+There is no window yet; it comes in phase 2. The program works on the command line. See [ROADMAP.md](ROADMAP.md).
 
 ## Build
 Install Rust from <https://rustup.rs>. The right version is picked automatically.
@@ -16,6 +16,32 @@ Install Rust from <https://rustup.rs>. The right version is picked automatically
 cargo build --workspace
 ```
 
+## Try it
+Create a demo trace with deliberate stutters, then look at its numbers:
+
+```bash
+cargo run -p trace-app -- demo demo.trace
+```
+
+```bash
+cargo run -p trace-app -- stats demo.trace
+```
+
+## Measure your own Rust program
+Add `trace-client` as a dependency. Its documentation has a full example:
+
+```rust
+let session = trace_client::Session::start("my.trace")?;
+session.handle().register_thread("Main");
+{
+    trace_client::zone!("Physics");
+    // ... work ...
+}
+trace_client::frame_mark!();
+session.finish()?;
+```
+
+## Checks
 Run all checks (formatter, linter, tests):
 
 ```bash

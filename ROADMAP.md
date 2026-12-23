@@ -26,7 +26,7 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] `trace-core`: loads a trace into threads, nested zones, frames and counters
 - [x] Frame statistics (min, max, average, p50/p95/p99), top time consumers, comparison of two frames
 - [x] Demo generator: render, physics and audio threads with deliberate spikes; same seed, same data
-- [ ] A command creates a demo trace and prints its statistics, so the owner can try it
+- [x] A command creates a demo trace and prints its statistics, so the owner can try it
 
 ## Phase 2 – Interactive timeline viewer
 - [ ] Window with a "Load demo" button that shows data at once; open a `.trace` file
