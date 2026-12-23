@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 
 use anyhow::{Context, Result, bail};
-use trace_core::live::{LiveStats, SPIKE_FACTOR, SecondReport};
+use trace_core::live::{LiveStats, SecondReport};
 use trace_format::{Ending, TraceReader};
 
 use crate::format::duration;
@@ -169,7 +169,7 @@ pub(crate) fn text(report: &SecondReport) -> String {
         let spikes = match frame.spikes {
             0 => String::new(),
             n => format!(
-                "  {n} spike{} (> {SPIKE_FACTOR}x median)",
+                "  {n} spike{} (> 1.5x median)",
                 if n == 1 { "" } else { "s" }
             ),
         };
@@ -307,7 +307,7 @@ mod tests {
         };
         assert_eq!(
             text(&report),
-            "[   7 s] Main / Frame: 60 frames, median 16.67 ms, max 41.00 ms  1 spike (> 2x median)\n\
+            "[   7 s] Main / Frame: 60 frames, median 16.67 ms, max 41.00 ms  1 spike (> 1.5x median)\n\
              \x20        Most time: Render 600.00 ms (60x)\n\
              \x20        Counters: Draw calls = 1250\n\
              \x20        WARNING: 4 events lost because a buffer was full\n"

@@ -51,10 +51,16 @@ impl FrameIndex {
         longest(series, before.chain(blocks.iter().copied()).chain(after))
     }
 
-    /// Whether a frame took clearly longer than a typical one: more than one and a half times.
+    /// Whether a frame took clearly longer than a typical one, see [`is_spike`].
     pub fn is_spike(&self, duration: u64) -> bool {
-        duration > self.typical.saturating_add(self.typical / 2)
+        is_spike(duration, self.typical)
     }
+}
+
+/// Whether a frame took clearly longer than the `typical` one (the median): more than one and a
+/// half times. The window and the live view share this rule.
+pub fn is_spike(duration: u64, typical: u64) -> bool {
+    duration > typical.saturating_add(typical / 2)
 }
 
 impl FrameSeries {

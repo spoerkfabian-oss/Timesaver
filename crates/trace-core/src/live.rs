@@ -12,13 +12,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use trace_format::{Chunk, EventKind, StringId, ThreadId, Timestamp};
 
+use crate::frames::is_spike;
+
 const SECOND: u64 = 1_000_000_000;
 /// Seconds are reported once the trace is this far past their end.
 const SETTLE_SECONDS: u64 = 2;
 /// How many zone names a report lists.
 pub const TOP_ZONES: usize = 5;
-/// A frame counts as a spike if it lasts longer than this many times the median of its second.
-pub const SPIKE_FACTOR: u64 = 2;
 
 /// One frame series (frame marks of one name on one thread) within one second.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,7 +33,7 @@ pub struct FrameLine {
     pub median: u64,
     /// Longest duration, in nanoseconds.
     pub max: u64,
-    /// Frames longer than [`SPIKE_FACTOR`] times the median.
+    /// Frames that [`is_spike`] finds too long, compared with the median of this second.
     pub spikes: usize,
 }
 
@@ -191,14 +191,13 @@ impl LiveStats {
             .map(|((series, id), mut durations)| {
                 durations.sort_unstable();
                 let median = durations[durations.len() / 2];
-                let limit = median.saturating_mul(SPIKE_FACTOR);
                 FrameLine {
                     series: text(&series),
                     thread: thread(&id),
                     count: durations.len(),
                     median,
                     max: durations.last().copied().unwrap_or_default(),
-                    spikes: durations.iter().filter(|&&d| d > limit).count(),
+                    spikes: durations.iter().filter(|&&d| is_spike(d, median)).count(),
                 }
             })
             .collect();
@@ -346,6 +345,15 @@ mod tests {
         let seconds: Vec<_> = reports.iter().map(|r| r.second).collect();
         assert_eq!(seconds, [300]);
         assert_eq!(live.finish().len(), 1);
+    }
+
+    #[test]
+    fn spikes_follow_the_same_rule_as_the_window() {
+        let mut live = start();
+        // Frames of 10, 10, 10, 15 and 16 ms: only the last is over 1.5 times the median.
+        let marks = [0, 10, 20, 30, 45, 61].map(|time| mark(time * MS));
+        live.add(events(0, 0, &marks));
+        assert_eq!(live.finish()[0].frames[0].spikes, 1);
     }
 
     #[test]
