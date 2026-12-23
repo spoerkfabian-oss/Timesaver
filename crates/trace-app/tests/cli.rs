@@ -248,18 +248,24 @@ fn live_lets_go_of_a_silent_connection() {
     let address: std::net::SocketAddr = address.trim_end_matches('.').parse().unwrap();
 
     let silent = TcpStream::connect(address).unwrap();
+    let let_go = lines.any(|line| line.unwrap().contains("Nothing arrived"));
+    // The viewer may still turn away the first tries after that. A connection it keeps ends with it.
     let program = std::thread::spawn(move || {
-        // It tries again while it is turned away. Once it is let in, it waits for the viewer.
         while let Ok(mut stream) = TcpStream::connect(address) {
             let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
             let _ = stream.write_all(&trace[..16]);
             let _ = stream.read(&mut [0]);
         }
     });
-    let found = lines.any(|line| line.unwrap().contains("connection 2"));
+    let mut next = lines
+        .map(Result::unwrap)
+        .filter(|line| line.contains("connection"));
+    let found = next
+        .next()
+        .is_some_and(|line| line.contains("connection 2"));
     viewer.kill().unwrap();
     viewer.wait().unwrap();
     program.join().unwrap();
     drop(silent);
-    assert!(found);
+    assert!(let_go && found);
 }

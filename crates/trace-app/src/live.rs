@@ -13,7 +13,7 @@ use std::thread;
 
 use anyhow::{Context, Result, bail};
 use trace_core::live::{LiveStats, SecondReport};
-use trace_format::{Ending, TraceReader};
+use trace_format::{Ending, ReadError, TraceReader};
 
 use crate::format::duration;
 use crate::stream::HEADER_TIMEOUT;
@@ -127,6 +127,12 @@ fn receive(
     let mut stats = LiveStats::default();
     let mut reader = match TraceReader::new(input) {
         Ok(reader) => reader,
+        Err(ReadError::Io(error))
+            if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            writeln!(out, "Nothing arrived. Waiting for the next program.")?;
+            return Ok(());
+        }
         Err(error) => {
             writeln!(out, "This was no trace ({error}).")?;
             return Ok(());
@@ -350,7 +356,20 @@ mod tests {
     #[test]
     fn something_that_is_no_trace_is_reported() {
         let mut out = Vec::new();
-        receive(&b"GET / HTTP/1.1\r\n\r\n"[..], || Ok(()), &mut out).unwrap();
+        let begun = || panic!("this was no trace");
+        receive(&b"GET / HTTP/1.1\r\n\r\n"[..], begun, &mut out).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("no trace"));
+    }
+
+    #[test]
+    fn a_trace_may_be_silent_after_its_header() {
+        let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
+        let mut lifted = 0;
+        let begun = || {
+            lifted += 1;
+            Ok(())
+        };
+        receive(&trace[..], begun, &mut Vec::new()).unwrap();
+        assert_eq!(lifted, 1);
     }
 }
