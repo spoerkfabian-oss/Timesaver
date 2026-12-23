@@ -69,7 +69,9 @@ pub(crate) struct Drainer<W: Write> {
     sources: Vec<Source>,
     names: Names,
     writer: TraceWriter<W>,
-    /// After the first error nothing is written any more, but the buffers are still emptied.
+    /// The latest event so far.
+    last_time: Timestamp,
+    /// After the first error nothing is written any more and all buffers are let go.
     error: Option<WriteError>,
 }
 
@@ -80,6 +82,7 @@ impl<W: Write> Drainer<W> {
             sources: Vec::new(),
             names: Names::default(),
             writer: TraceWriter::new(output, Compression::Lz4)?,
+            last_time: Timestamp(0),
             error: None,
         })
     }
@@ -97,11 +100,13 @@ impl<W: Write> Drainer<W> {
     }
 
     /// Writes the rest and the end of the trace.
+    ///
+    /// The trace ends at `end`, or later if a thread was still recording after that.
     pub(crate) fn finish(mut self, end: Timestamp) -> Result<W, WriteError> {
         self.pump(true);
         match self.error {
             Some(error) => Err(error),
-            None => self.writer.finish(end),
+            None => self.writer.finish(end.max(self.last_time)),
         }
     }
 
@@ -125,6 +130,7 @@ impl<W: Write> Drainer<W> {
             let is_closed = source.records.is_closed();
             closed.push(is_closed);
             source.records.drain(|record| {
+                self.last_time = self.last_time.max(record.time);
                 source.waiting.push(Event {
                     time: record.time,
                     kind: match record.kind {
@@ -264,6 +270,16 @@ mod tests {
         assert!(drainer.sources.is_empty());
         let chunks = chunks(&drainer.finish(Timestamp(9)).unwrap());
         assert_eq!(blocks(&chunks)[0].events.len(), 1);
+    }
+
+    #[test]
+    fn the_trace_never_ends_before_its_last_event() {
+        let (sender, receiver) = channel();
+        let drainer = Drainer::new(receiver, Vec::new()).unwrap();
+        let producer = add_thread(&sender, 1);
+        assert!(producer.push(record(70, RecordKind::ZoneBegin(&WORK))));
+        let chunks = chunks(&drainer.finish(Timestamp(60)).unwrap());
+        assert_eq!(chunks.last(), Some(&Chunk::End(Timestamp(70))));
     }
 
     #[test]

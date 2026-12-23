@@ -23,8 +23,8 @@ const WRITE_INTERVAL: Duration = Duration::from_millis(250);
 /// Settings of a [`Session`].
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
-    /// How many events each thread can buffer, rounded up to a power of two. One event takes
-    /// 32 bytes. Raise it if events are dropped.
+    /// How many events each thread can buffer, rounded up to a power of two between 16
+    /// and 16,777,216. One event takes 32 bytes. Raise it if events are dropped.
     pub events_per_thread: usize,
 }
 

@@ -74,6 +74,43 @@ fn several_threads_end_up_in_one_file() {
 }
 
 #[test]
+fn zones_stay_balanced_while_a_small_buffer_overflows() {
+    let output = SharedOutput::default();
+    let config = Config {
+        events_per_thread: 16,
+    };
+    let session = Session::start_with(output.clone(), config).unwrap();
+    session.handle().register_thread("Main");
+    for _ in 0..200_000 {
+        zone!("outer");
+        zone!("middle");
+        frame_mark!();
+        zone!("inner");
+    }
+    session.finish().unwrap();
+
+    let (chunks, ending) = read(&output.0.lock().unwrap());
+    assert_eq!(ending, Ending::Clean);
+    let (mut depth, mut dropped) = (0, 0);
+    for chunk in chunks {
+        let Chunk::Events(block) = chunk else {
+            continue;
+        };
+        dropped += block.dropped;
+        for event in block.events {
+            match event.kind {
+                EventKind::ZoneBegin { .. } => depth += 1,
+                EventKind::ZoneEnd => depth -= 1,
+                _ => {}
+            }
+            assert!((0..=3).contains(&depth));
+        }
+    }
+    assert_eq!(depth, 0);
+    assert!(dropped > 0);
+}
+
+#[test]
 fn dropping_a_session_finishes_the_trace() {
     let output = SharedOutput::default();
     let session = Session::start_with(output.clone(), Config::default()).unwrap();

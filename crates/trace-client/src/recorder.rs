@@ -125,7 +125,8 @@ pub struct ZoneGuard {
 
 /// Starts a zone that lasts until the returned guard is dropped.
 ///
-/// Drop guards in reverse order, as scopes do by themselves. Prefer [`zone!`](crate::zone).
+/// Drop guards in reverse order, as scopes do by themselves. A guard passed to
+/// [`std::mem::forget`] blocks one slot of the buffer for good. Prefer [`zone!`](crate::zone).
 #[inline]
 pub fn begin_zone(name: &'static Name) -> ZoneGuard {
     let registration = with_recorder(|recorder| {
@@ -231,6 +232,22 @@ mod tests {
                 "|Audio block"
             ]
         );
+    }
+
+    #[test]
+    fn macros_do_not_clash_with_names_of_the_program() {
+        const NAME: &str = "Physics";
+        let (mut consumer, _active) = register();
+        {
+            zone!(NAME,);
+            frame_mark!(NAME);
+            {
+                const NAME: f64 = 2.0;
+                counter!("load", NAME,);
+            }
+        }
+        let expected = ["+Physics", "|Physics", "load=2", "-"];
+        assert_eq!(drained(&mut consumer), expected);
     }
 
     #[test]

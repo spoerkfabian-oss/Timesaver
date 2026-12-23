@@ -49,16 +49,17 @@ pub use trace_format::{Color, WriteError};
 /// The name must be a constant; use [`begin_zone`] with [`Name::intern`] for other names.
 #[macro_export]
 macro_rules! zone {
-    ($text:expr) => {
+    ($text:expr $(,)?) => {
         let _guard = {
-            static NAME: $crate::Name = $crate::Name::new($text);
-            $crate::begin_zone(&NAME)
+            static __TRACE_CLIENT_NAME: $crate::Name = $crate::Name::new($text);
+            $crate::begin_zone(&__TRACE_CLIENT_NAME)
         };
     };
-    ($text:expr, color: ($r:expr, $g:expr, $b:expr)) => {
+    ($text:expr, color: ($r:expr, $g:expr, $b:expr) $(,)?) => {
         let _guard = {
-            static NAME: $crate::Name = $crate::Name::new($text).with_color($r, $g, $b);
-            $crate::begin_zone(&NAME)
+            static __TRACE_CLIENT_NAME: $crate::Name =
+                $crate::Name::new($text).with_color($r, $g, $b);
+            $crate::begin_zone(&__TRACE_CLIENT_NAME)
         };
     };
 }
@@ -71,17 +72,22 @@ macro_rules! frame_mark {
     () => {
         $crate::frame_mark!("Frame")
     };
-    ($text:expr) => {{
-        static NAME: $crate::Name = $crate::Name::new($text);
-        $crate::mark_frame(&NAME)
+    ($text:expr $(,)?) => {{
+        static __TRACE_CLIENT_NAME: $crate::Name = $crate::Name::new($text);
+        $crate::mark_frame(&__TRACE_CLIENT_NAME)
     }};
 }
 
 /// Records a value (`f64`), for example `counter!("Audio load %", load)`.
 #[macro_export]
 macro_rules! counter {
-    ($text:expr, $value:expr) => {{
-        static NAME: $crate::Name = $crate::Name::new($text);
-        $crate::record_counter(&NAME, $value)
-    }};
+    ($text:expr, $value:expr $(,)?) => {
+        $crate::record_counter(
+            {
+                static __TRACE_CLIENT_NAME: $crate::Name = $crate::Name::new($text);
+                &__TRACE_CLIENT_NAME
+            },
+            $value,
+        )
+    };
 }
