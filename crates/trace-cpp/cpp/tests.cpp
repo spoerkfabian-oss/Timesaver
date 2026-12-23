@@ -421,15 +421,16 @@ int ExitWithoutFinish(const char* path)
 
 // ---- restart -----------------------------------------------------------------------------------
 
-int Restart(const char* free_port)
+int Restart(const char* viewer_port)
 {
-    const auto port = static_cast<std::uint16_t>(std::atoi(free_port));
+    const auto port = static_cast<std::uint16_t>(std::atoi(viewer_port));
     if (!timesaver::start_live(port))
         return Fail("start_live");
     for (int i = 0; i < 300; ++i) {
         std::thread other([] { timesaver::finish(); });
-        while (!timesaver::start_live(port)) // refused until the old session is finished
-            std::this_thread::yield();
+        // Refused until the old session is finished. Without a pause, to come as early as possible.
+        while (!timesaver::start_live(port)) {
+        }
         other.join();
         using namespace timesaver::detail;
         if (Phase(g_state.load()) == kFinished)

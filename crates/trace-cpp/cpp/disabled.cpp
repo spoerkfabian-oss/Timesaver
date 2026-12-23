@@ -18,7 +18,8 @@ int main()
     static constexpr std::uint8_t   kRed      = 80;
     const struct {
         unsigned load : 3;
-    } bits{5};
+        unsigned red : 8;
+    } bits{5, 80};
     if (timesaver::start_live() || timesaver::start_file("never.trace") || timesaver::is_connected())
         return 1;
     timesaver::register_thread("Main");
@@ -29,6 +30,8 @@ int main()
         const timesaver::ThreadScope thread(timesaver::prepare_thread("Audio"));
         TS_COUNTER("Draw calls", drawCalls);
         TS_COUNTER(kCounter, bits.load);
+        TS_ZONE_COLOR("Shadows", bits.red, 160, 255);
+        TS_COUNTER("Lambda", [] { return Expensive(); }());
         TS_COUNTER("Load", Expensive());
         TS_FRAME();
         TS_FRAME_NAMED("Audio block");
