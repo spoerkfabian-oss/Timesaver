@@ -89,7 +89,8 @@ cargo run --release -p trace-client --example live_demo
 ```
 
 The view follows the newest moment. Move, pin a bar or select a frame to look at something in peace;
-"Follow" goes back to the newest moment. Your own program streams with `Session::live()` instead of
+"Follow" goes back to the newest moment. If your program starts again meanwhile, what you look at stays
+until you click "Show new recording". Your own program streams with `Session::live()` instead of
 `Session::start("my.trace")`.
 
 Without the window, this prints a summary every second. `--save` keeps the trace, to open it later:

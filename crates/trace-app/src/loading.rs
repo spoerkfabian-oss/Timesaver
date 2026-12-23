@@ -79,7 +79,11 @@ impl Loader {
                 }
             }
             Effect::StartLive(number) => self.start_live(number),
-            Effect::StopLive => self.live = None,
+            Effect::StopLive => {
+                if let Some((_, stream)) = &self.live {
+                    stream.finish();
+                }
+            }
             Effect::Discard(document) => self.start(move || {
                 drop(document);
                 None

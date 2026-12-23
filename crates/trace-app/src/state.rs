@@ -55,11 +55,11 @@ pub(crate) enum Action {
     FocusFlame(Option<usize>),
     /// Wait for a running program and show it while it runs.
     StartLive,
-    /// End the live view. What was recorded stays.
+    /// End the live view. What was recorded until now stays.
     StopLive,
     /// News of the live view with this number.
     LiveUpdate(u64, Update),
-    /// Keep the newest moment in view.
+    /// Keep the newest moment in view, also if it belongs to a newer recording.
     Follow,
 }
 
@@ -70,6 +70,7 @@ pub(crate) enum Effect {
     Load(u64, Source),
     /// Start the live view with this number. Ends the one before.
     StartLive(u64),
+    /// End the live view, but deliver what has arrived.
     StopLive,
     /// Answer a question about a trace.
     Analyse(u64, Arc<Document>, Question),
@@ -91,8 +92,12 @@ pub(crate) struct Live {
     /// How many nanoseconds are visible while the view follows the newest moment. `None` while the
     /// user looks at something else.
     pub(crate) follow: Option<f64>,
+    /// The user has ended it, and the last data are on their way.
+    pub(crate) stopping: bool,
     /// The recording that is shown.
     recording: Option<u32>,
+    /// A newer recording. It waits while the user looks at something in the one that is shown.
+    pub(crate) newer: Option<(u32, Arc<Document>)>,
 }
 
 /// Everything the window shows.
@@ -233,6 +238,11 @@ impl State {
             }
             Action::Analysed(number, analysis) if number == self.analysis_number => {
                 self.calculating = false;
+                if self.flame_focus.is_some() && self.analysis.is_some() {
+                    // In the new flame graph the enlarged bar may be at another position.
+                    self.outdated = true;
+                    return None;
+                }
                 self.analysis = Some(analysis);
                 return self.update_analysis();
             }
@@ -249,18 +259,25 @@ impl State {
                 self.live = Some(Live {
                     running: false,
                     follow: None,
+                    stopping: false,
                     recording: None,
+                    newer: None,
                 });
                 return Some(Effect::StartLive(self.request));
             }
             Action::StopLive => {
-                self.live = None;
+                self.live.as_mut()?.stopping = true;
                 return Some(Effect::StopLive);
             }
             Action::LiveUpdate(number, update) => return self.update_live(number, update),
             Action::Follow => {
-                if let Some(live) = &mut self.live {
-                    live.follow = Some(LIVE_SPAN_NS);
+                let live = self.live.as_mut()?;
+                live.follow = Some(LIVE_SPAN_NS);
+                if let Some((recording, document)) = live.newer.take() {
+                    live.recording = Some(recording);
+                    let old = self.show(document);
+                    self.follow();
+                    return old;
                 }
                 self.follow();
             }
@@ -371,17 +388,24 @@ impl State {
         live.running = update.status == Status::Running;
         let effect = match update.document {
             Some((recording, document)) if live.recording == Some(recording) => self.grow(document),
-            Some((recording, document)) => {
-                live.recording = Some(recording);
-                let old = self.show(document);
-                self.apply(Action::Follow).or(old)
+            Some(newer) => {
+                let undisturbed = live.recording.is_none() || live.follow.is_some();
+                live.newer = Some(newer);
+                if undisturbed {
+                    self.apply(Action::Follow)
+                } else {
+                    None
+                }
             }
             None => None,
         };
-        if let Status::Failed(text) = update.status {
-            // The live view has ended by itself.
-            self.live = None;
-            self.error = Some(text);
+        match update.status {
+            Status::Waiting | Status::Running => {}
+            Status::Stopped => self.live = None,
+            Status::Failed(text) => {
+                self.live = None;
+                self.error = Some(text);
+            }
         }
         effect
     }
@@ -690,9 +714,14 @@ mod tests {
         act(&mut state, second);
 
         // An enlarged bar stays; afterwards the answer is brought up to date.
+        // Also if an answer was on its way when the user clicked it.
+        let late = answer(state.apply(news(1_150, false)));
+        let shown = |state: &State| state.analysis.as_ref().unwrap().self_time;
+        let before = shown(&state);
         act(&mut state, Action::FocusFlame(Some(0)));
+        act(&mut state, late);
         act(&mut state, news(1_200, false));
-        assert_eq!(state.flame_focus, Some(0));
+        assert_eq!((state.flame_focus, shown(&state)), (Some(0), before));
         let third = answer(state.apply(Action::FocusFlame(None)));
         act(&mut state, third);
 
@@ -705,11 +734,20 @@ mod tests {
     #[test]
     fn a_new_recording_replaces_the_old_one_and_a_failure_ends_the_live_view() {
         let mut state = with_live();
+        let news = |number| {
+            let news = update(number, growing(1_000, false), Status::Waiting);
+            Action::LiveUpdate(1, news)
+        };
+        assert!(matches!(state.apply(news(2)), Some(Effect::Discard(_))));
+        // Something the user looks at stays until they want to see the new recording.
         act(&mut state, Action::Pin(ZONE));
-        let news = update(2, growing(1_000, false), Status::Waiting);
-        let effect = state.apply(Action::LiveUpdate(1, news));
+        act(&mut state, news(3));
+        assert_eq!(state.pinned, Some(ZONE));
+        assert!(state.live.as_ref().unwrap().newer.is_some());
+        let effect = state.apply(Action::Follow);
         assert!(matches!(effect, Some(Effect::Discard(_))));
         assert_eq!(state.pinned, None);
+        assert!((end_x(&state) - 980.0).abs() < 0.1);
         let live = state.live.as_ref().unwrap();
         assert!(!live.running && live.follow.is_some());
 
@@ -729,7 +767,13 @@ mod tests {
             state.apply(Action::StopLive),
             Some(Effect::StopLive)
         ));
-        assert!(state.live.is_none() && state.document.is_some());
+        // The last data still arrive.
+        assert!(state.live.as_ref().unwrap().stopping);
+        let last = update(1, growing(1_500, false), Status::Stopped);
+        act(&mut state, Action::LiveUpdate(1, last));
+        assert!(state.live.is_none());
+        let end = state.document.as_ref().unwrap().trace.end;
+        assert_eq!(end, Timestamp(15_000_001_000));
         let mut state = with_live();
         assert!(state.apply(Action::LoadDemo).is_some());
         assert!(state.live.is_none());

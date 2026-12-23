@@ -24,6 +24,8 @@ const INTERVAL: Duration = Duration::from_millis(250);
 const REST: u32 = 4;
 /// A recording stops here: a few copies of it are in memory at the same time.
 const MAX_EVENTS: usize = 10_000_000;
+/// A program has to begin its trace within this time, or it is not one of ours.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long waking up the listener may take.
 const WAKE_TIMEOUT: Duration = Duration::from_millis(200);
 
@@ -34,7 +36,9 @@ pub(crate) enum Status {
     Waiting,
     /// A program is connected.
     Running,
-    /// The live view has stopped, for the reason given.
+    /// The live view has ended because the user wanted it. This is the last update.
+    Stopped,
+    /// The live view has stopped by itself, for the reason given.
     Failed(String),
 }
 
@@ -46,7 +50,8 @@ pub(crate) struct Update {
     pub(crate) document: Option<(u32, Arc<Document>)>,
 }
 
-/// A running live view. Dropping it closes the connection and frees the port.
+/// A running live view. Dropping it closes the connection, frees the port and forgets everything
+/// that was not taken yet. [`finish`](Self::finish) ends it without losing anything.
 pub(crate) struct Stream {
     shared: Arc<Shared>,
     accepting: Option<JoinHandle<()>>,
@@ -55,6 +60,10 @@ pub(crate) struct Stream {
 struct Shared {
     address: SocketAddr,
     stopped: AtomicBool,
+    /// Whether the listener has noticed that.
+    woken: AtomicBool,
+    /// Nobody wants to see the rest.
+    abandoned: AtomicBool,
     /// The program that is connected.
     connection: Mutex<Option<TcpStream>>,
     /// Only the newest update is kept, so that nothing piles up while the window is hidden.
@@ -78,6 +87,8 @@ impl Stream {
         let shared = Arc::new(Shared {
             address: listener.local_addr()?,
             stopped: AtomicBool::new(false),
+            woken: AtomicBool::new(false),
+            abandoned: AtomicBool::new(false),
             connection: Mutex::new(None),
             update: Mutex::new(None),
             wake,
@@ -102,6 +113,12 @@ impl Stream {
         lock(&self.shared.update).take()
     }
 
+    /// Closes the connection. What has arrived until now still comes as an update, and then
+    /// [`Status::Stopped`].
+    pub(crate) fn finish(&self) {
+        self.shared.stop();
+    }
+
     #[cfg(test)]
     pub(crate) fn address(&self) -> SocketAddr {
         self.shared.address
@@ -110,8 +127,10 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
+        self.shared.abandoned.store(true, Ordering::SeqCst);
+        self.shared.stop();
         // Wait until the port is free, so that the next live view can use it.
-        if self.shared.stop()
+        if self.shared.woken.load(Ordering::SeqCst)
             && let Some(accepting) = self.accepting.take()
         {
             // It fails only if that thread crashed; then the port is free too.
@@ -121,18 +140,18 @@ impl Drop for Stream {
 }
 
 impl Shared {
-    /// Ends all threads. Returns whether the listener noticed it.
-    fn stop(&self) -> bool {
-        self.stopped.store(true, Ordering::SeqCst);
+    /// Closes the port and the connection; then all threads end by themselves.
+    fn stop(&self) {
+        if self.stopped.swap(true, Ordering::SeqCst) {
+            return;
+        }
         if let Some(connection) = &*lock(&self.connection) {
             // Fails only if the program is gone already.
             let _ = connection.shutdown(Shutdown::Both);
         }
-        // The listener sleeps until someone connects. An error means that it has ended already.
-        match TcpStream::connect_timeout(&self.address, WAKE_TIMEOUT) {
-            Ok(_) => true,
-            Err(error) => error.kind() == io::ErrorKind::ConnectionRefused,
-        }
+        // The listener sleeps until someone connects.
+        let woken = TcpStream::connect_timeout(&self.address, WAKE_TIMEOUT).is_ok();
+        self.woken.store(woken, Ordering::SeqCst);
     }
 
     fn is_stopped(&self) -> bool {
@@ -158,9 +177,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Lets one program in at a time. Others are turned away and try again by themselves.
 fn accept(listener: &TcpListener, shared: &Arc<Shared>, sender: &Sender<Message>) {
+    let mut reader: Option<JoinHandle<()>> = None;
     for stream in listener.incoming() {
         if shared.is_stopped() {
-            return;
+            break;
         }
         let Ok(stream) = stream else {
             continue;
@@ -176,45 +196,54 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, sender: &Sender<Message>
         drop(connection);
         // `stop` may have looked for a connection just before there was one.
         if shared.is_stopped() {
-            return;
+            break;
         }
         let sender = sender.clone();
         let reading = Arc::clone(shared);
-        thread::spawn(move || {
-            read(stream, &sender);
-            *lock(&reading.connection) = None;
-        });
+        reader = Some(thread::spawn(move || {
+            let last = read(stream, &sender);
+            // Under one lock: the next program must neither be turned away after the window has
+            // heard of the end, nor be heard of before it.
+            let mut connection = lock(&reading.connection);
+            if let Some(last) = last {
+                // Fails only if nobody is interested any more.
+                let _ = sender.send(last);
+            }
+            *connection = None;
+        }));
+    }
+    // Some systems keep the port busy until the last connection is closed.
+    if let Some(reader) = reader {
+        // It fails only if that thread crashed; then its connection is closed too.
+        let _ = reader.join();
     }
 }
 
-/// Passes one connection on. Sending fails only if nobody is interested any more.
-fn read(stream: TcpStream, sender: &Sender<Message>) {
+/// Passes one connection on. Returns the last message, unless there is nothing to say.
+fn read(stream: TcpStream, sender: &Sender<Message>) -> Option<Message> {
+    // Something that connects and stays silent must not keep others out.
+    stream.set_read_timeout(Some(HEADER_TIMEOUT)).ok()?;
+    let timeout = stream.try_clone().ok()?;
     let mut reader = match TraceReader::new(BufReader::new(stream)) {
         Ok(reader) => reader,
-        Err(error @ ReadError::TooNew) => {
-            let _ = sender.send(Message::Failed(error));
-            return;
-        }
+        Err(error @ ReadError::TooNew) => return Some(Message::Failed(error)),
         // Some other program that tried this port.
-        Err(_) => return,
+        Err(_) => return None,
     };
-    if sender.send(Message::Connected).is_err() {
-        return;
-    }
-    let last = loop {
+    // From now on it may be silent for as long as it likes.
+    timeout.set_read_timeout(None).ok()?;
+    sender.send(Message::Connected).ok()?;
+    Some(loop {
         match reader.next_chunk() {
             Ok(Some(chunk)) => {
-                if sender.send(Message::Chunk(chunk)).is_err() {
-                    return;
-                }
+                sender.send(Message::Chunk(chunk)).ok()?;
             }
             Ok(None) => break Message::Ended(reader.ending().unwrap_or(Ending::CutOff)),
             Err(error @ ReadError::TooNew) => break Message::Failed(error),
             // The program is gone.
             Err(_) => break Message::Ended(Ending::CutOff),
         }
-    };
-    let _ = sender.send(last);
+    })
 }
 
 /// Collects the chunks and publishes pictures of them.
@@ -243,10 +272,17 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared) {
         } else {
             match messages.recv() {
                 Ok(message) => Some(message),
-                Err(_) => return,
+                Err(_) => {
+                    // Everything is closed, and the last picture has been made.
+                    shared.publish(Update {
+                        status: Status::Stopped,
+                        document: None,
+                    });
+                    return;
+                }
             }
         };
-        if shared.is_stopped() {
+        if shared.abandoned.load(Ordering::SeqCst) {
             return;
         }
         match message {
@@ -278,6 +314,11 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared) {
                 }
             }
             Some(Message::Ended(ending)) => {
+                // Not the program's fault.
+                let ending = match ending {
+                    Ending::CutOff if shared.is_stopped() => Ending::Clean,
+                    ending => ending,
+                };
                 let trace = std::mem::take(&mut builder).finish(ending);
                 shared.publish(Update {
                     status: Status::Waiting,
@@ -314,6 +355,7 @@ mod tests {
     use std::io::{Read, Write};
 
     use trace_client::{Config, Session, counter, frame_mark, zone};
+    use trace_format::{Event, EventBlock, EventKind, StringId, ThreadId, Timestamp};
 
     use super::*;
 
@@ -377,6 +419,65 @@ mod tests {
         assert_eq!(again.address(), address);
         // The measured program does not mind.
         session.finish().unwrap();
+    }
+
+    #[test]
+    fn finishing_shows_what_arrived_after_the_last_picture() {
+        let zone = |time| {
+            let kinds = [
+                EventKind::ZoneBegin { name: StringId(1) },
+                EventKind::ZoneEnd,
+            ];
+            let events = kinds.map(|kind| Event {
+                time: Timestamp(time),
+                kind,
+            });
+            Message::Chunk(Chunk::Events(EventBlock {
+                thread: ThreadId(0),
+                dropped: 0,
+                events: events.into(),
+            }))
+        };
+        for abandoned in [false, true] {
+            let stream = start();
+            let (sender, messages) = channel();
+            // The first zone gets a picture at once; the next one is not due yet.
+            for message in [
+                Message::Connected,
+                zone(1),
+                zone(2),
+                Message::Ended(Ending::CutOff),
+            ] {
+                sender.send(message).unwrap();
+            }
+            drop(sender);
+            stream.finish();
+            // Before that, the live view's own thread may say that it has stopped.
+            update(&stream, |update| update.status == Status::Stopped);
+            let shared = &stream.shared;
+            shared.abandoned.store(abandoned, Ordering::SeqCst);
+            make_pictures(&messages, shared);
+            let last = stream.take_update();
+            assert_eq!(last.is_none(), abandoned);
+            if let Some(last) = last {
+                assert_eq!(last.status, Status::Stopped);
+                let (_, document) = last.document.unwrap();
+                assert_eq!((document.zones, document.trace.ending), (2, Ending::Clean));
+            }
+        }
+    }
+
+    #[test]
+    fn a_silent_connection_does_not_keep_others_out() {
+        let stream = start();
+        let mut silent = TcpStream::connect(stream.address()).unwrap();
+        // Waits until the live view gives up on it.
+        assert_eq!(silent.read(&mut [0; 16]).unwrap_or(0), 0);
+        let session = connect(&stream);
+        work();
+        session.finish().unwrap();
+        let last = update(&stream, |update| update.status == Status::Waiting);
+        assert_eq!(last.document.unwrap().1.zones, 1);
     }
 
     #[test]

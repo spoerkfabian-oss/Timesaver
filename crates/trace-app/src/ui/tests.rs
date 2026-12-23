@@ -335,7 +335,7 @@ fn live_shows_a_running_program_and_keeps_it_afterwards() {
     };
     work();
     wait(&mut program, &|program| state(program).document.is_some());
-    assert!(shows(&program, "⏺ Live"), "{:?}", program.texts());
+    assert!(shows(&program, "• Live"), "{:?}", program.texts());
     assert!(shows(&program, "1 zones"), "{:?}", program.texts());
     assert_eq!(&*document(&program).thread_names, ["Game"]);
 
@@ -352,6 +352,7 @@ fn live_shows_a_running_program_and_keeps_it_afterwards() {
     });
     assert!(shows(&program, "2 zones") && shows(&program, "Waiting"));
     click_button(&mut program, "Stop live");
+    wait(&mut program, &|program| state(program).live.is_none());
     assert!(shows(&program, "2 zones") && program.button("Live").is_some());
 }
 

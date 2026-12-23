@@ -72,18 +72,30 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         }
         return;
     };
+    if live.stopping {
+        ui.label("Stopping…");
+        return;
+    }
     if ui.button("Stop live").clicked() {
         actions.push(Action::StopLive);
     }
+    if live.newer.is_some() {
+        let button = ui.button("Show new recording");
+        let button =
+            button.on_hover_text("A program has connected. This replaces what you see now");
+        if button.clicked() {
+            actions.push(Action::Follow);
+        }
+    }
     if live.running {
-        if live.follow.is_none() {
+        if live.follow.is_none() && live.newer.is_none() {
             let button = ui.button("Follow");
             let button = button.on_hover_text("Keep the newest moment in view again");
             if button.clicked() {
                 actions.push(Action::Follow);
             }
         }
-        ui.colored_label(LIVE, "⏺ Live");
+        ui.colored_label(LIVE, "• Live");
     } else {
         ui.colored_label(WARNING, "Waiting for a program…");
     }
