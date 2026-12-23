@@ -1,0 +1,39 @@
+# Architecture
+
+## Crates
+
+| Crate | Job | May depend on |
+|---|---|---|
+| `trace-format` | Events, typed ids, versioned binary format. Reads and writes bytes. | nothing in this repo |
+| `trace-client` | Library that programs link to record events. | `trace-format` |
+| `trace-core` | Data model, import/export, statistics, demo generator. Pure functions. | `trace-format` |
+| `trace-app` | The desktop program. Connects everything. | `trace-format`, `trace-core` |
+
+```text
+trace-client ──► trace-format ◄── trace-core ◄── trace-app
+```
+
+`trace-client` and the viewer side never depend on each other. They only share the format.
+Tests may use more: `trace-core` has `trace-client` as a dev-dependency for the round-trip test.
+
+## Data flow
+
+```text
+program thread ─► ring buffer (one per thread) ─► background thread ─► .trace file / TCP (phase 4)
+                                                                             │
+        UI ◄── statistics ◄── Trace (data model) ◄── trace-format reader ◄───┘
+         └──► Action ──► one place that applies it
+```
+
+## Rules
+1. Dependencies point one way only, as in the table above.
+2. `trace-core` knows nothing about windows, `egui` or `trace-app`.
+3. The UI never changes data directly. It emits an `Action`; one function applies it.
+4. The recording hot path never allocates, locks, does I/O or panics (see `CLAUDE.md`).
+5. When a ring buffer is full, events are dropped and counted. The count is stored in the trace.
+6. The file has a schema version in its header. Tags and ids in files are only appended, never
+   renumbered. New fields are optional, so old traces keep loading.
+7. A reader never trusts its input: every length is checked before memory is reserved.
+8. Ids are newtypes (`ThreadId`, `ZoneId`, `FrameId`, `StringId`), never raw numbers across crates.
+9. Libraries return `thiserror` types; only `trace-app` uses `anyhow`.
+10. Times are whole nanoseconds since the start of the trace.

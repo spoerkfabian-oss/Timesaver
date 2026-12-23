@@ -1,0 +1,25 @@
+# Notes
+
+## Owner decisions
+| Date | Decision |
+|---|---|
+| 2026-12-23 | Rust desktop profiler inspired by Tracy, for real-time programs (Ungine in C++, Musiton in Rust). |
+| 2026-12-23 | Target systems: Windows 10/11 first, Linux too. |
+| 2026-12-23 | File format: own versioned binary format, extension `.trace`; new fields are optional. |
+| 2026-12-23 | Crates: `trace-format`, `trace-client`, `trace-core`, `trace-app` (`eframe`/`egui`). |
+
+## Waiting for the owner
+- **Final name.** Working title is "Timesaver", the name of the repository. Needed before phase 5,
+  because installers and update folders use it.
+- **Licence.** None chosen, so all rights are reserved. All crates have `publish = false`. Needed
+  before anyone else gets the code or the C++ header.
+
+## Technical decisions
+- 2026-12-23: Rust is pinned to 1.97.0. It is new enough for current `eframe` (needs 1.95).
+- 2026-12-23: CI runs on Windows and Linux, because Windows is the first target.
+
+## Known issues
+None.
+
+## Phase log
+- **Phase 0** (2026-12-23): project setup, rules, agents, CI.

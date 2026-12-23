@@ -1,0 +1,4 @@
+/target
+*.trace
+!/crates/*/tests/data/*.trace
+.env
