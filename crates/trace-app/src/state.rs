@@ -319,7 +319,8 @@ impl State {
         if question != self.question {
             // The flame graph stays the same if only the other frame changes, unless a longer trace
             // is or will be analysed.
-            let same = question.frame == self.question.frame && !self.outdated && !self.calculating;
+            let shown = self.tab.is_some() && !self.outdated && !self.calculating;
+            let same = shown && question.frame == self.question.frame;
             let focus = self.flame_focus.filter(|_| same);
             self.forget_analysis();
             self.flame_focus = focus;
@@ -588,10 +589,15 @@ mod tests {
         act(&mut state, Action::OpenTab(Some(Tab::Flame)));
         act(&mut state, Action::SelectFrame(frame(3)));
         assert_eq!(state.flame_focus, Some(1));
-        assert!(state.apply(Action::SelectFrame(None)).is_some());
+        let new = answer(state.apply(Action::SelectFrame(None)));
         assert_eq!(state.flame_focus, None);
+        act(&mut state, new);
+        act(&mut state, Action::FocusFlame(Some(1)));
         act(&mut state, Action::OpenTab(None));
         assert!(!state.analysing());
+        // The trace may grow before the panel is open again, so the bar is not kept.
+        act(&mut state, Action::CompareWith(frame(5)));
+        assert_eq!(state.flame_focus, None);
 
         assert!(state.apply(Action::LoadDemo).is_some());
         assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());

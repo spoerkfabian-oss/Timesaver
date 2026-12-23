@@ -68,3 +68,5 @@
   its own branch at the same time as phase 3, then joined with it.
 - **Phase 4, second part** (2026-12-23): the live view in the window. It follows the newest moment until
   the user looks at something else.
+- **Corrections after phases 3 and 4** (2026-12-23): small windows, comparing with odd frame series,
+  silent connections, and two losses of data in the C++ header.

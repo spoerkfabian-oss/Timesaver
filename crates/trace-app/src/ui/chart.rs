@@ -149,7 +149,7 @@ fn draw_title(
                 }
                 if !rest.is_empty() {
                     ui.menu_button(format!("{} more", rest.len()), |ui| {
-                        let height = ui.spacing().interact_size.y;
+                        let height = ui.text_style_height(&egui::TextStyle::Button);
                         // Lays out only the visible ones.
                         ScrollArea::vertical().max_height(300.0).show_rows(
                             ui,
