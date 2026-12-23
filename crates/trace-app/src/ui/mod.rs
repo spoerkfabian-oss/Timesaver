@@ -1,6 +1,10 @@
 //! Draws the window. Reads the state and returns what the user wants; never changes anything.
 
+mod analysis;
+mod chart;
 mod details;
+mod flame;
+mod tables;
 #[cfg(test)]
 mod tests;
 mod timeline;
@@ -22,6 +26,18 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
             .show(ui, |ui| {
                 details::panel(document, state.pinned, ui, &mut actions)
             });
+        if let Some(tab) = state.tab {
+            Panel::bottom("analysis")
+                .exact_size(analysis::HEIGHT)
+                .show(ui, |ui| {
+                    analysis::panel(state, document, tab, ui, &mut actions)
+                });
+        }
+        if !document.trace.frame_series.is_empty() {
+            Panel::top("chart")
+                .exact_size(chart::HEIGHT)
+                .show(ui, |ui| chart::show(state, document, ui, &mut actions));
+        }
     }
     CentralPanel::no_frame().show(ui, |ui| match &state.document {
         Some(document) => timeline::show(state, document, ui, &mut actions),
@@ -34,8 +50,11 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
 fn welcome(state: &State, ui: &mut Ui) {
     let text = if state.loading.is_some() {
         "Loading…"
+    } else if state.live.is_some() {
+        "Waiting for a program on this computer.\nStart yours with live profiling switched on."
     } else {
-        "Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here."
+        "Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here.\n\
+         \"Live\" shows a program while it runs."
     };
     ui.centered_and_justified(|ui| ui.label(RichText::new(text).size(18.0)));
 }

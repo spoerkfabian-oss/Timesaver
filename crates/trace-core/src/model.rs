@@ -16,6 +16,9 @@ pub struct Trace {
     pub frame_series: Vec<FrameSeries>,
     /// All counters, sorted by name.
     pub counters: Vec<Counter>,
+    /// The time of the first event, or 0 without events. Late if a viewer connected to a program
+    /// that was already running.
+    pub start: Timestamp,
     /// The end of the trace.
     pub end: Timestamp,
     /// Whether the trace is complete.
@@ -174,10 +177,10 @@ impl Trace {
         self.thread_positions.get(&id).copied()
     }
 
-    /// The whole trace as a range.
+    /// The whole trace as a range, from its first event.
     pub fn range(&self) -> TimeRange {
         TimeRange {
-            start: Timestamp(0),
+            start: self.start,
             end: self.end,
         }
     }

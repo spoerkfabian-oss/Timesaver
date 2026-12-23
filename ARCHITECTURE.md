@@ -8,18 +8,21 @@
 | `trace-client` | Library that programs link to record events. | `trace-format` |
 | `trace-core` | Data model, import/export, statistics, demo generator. Pure functions. | `trace-format` |
 | `trace-app` | The desktop program. Connects everything. | `trace-format`, `trace-core` |
+| `trace-cpp` | Only tests: builds the C++ client in `cpp/` and checks its traces. | `trace-format`, `trace-core` |
 
 ```text
 trace-client ──► trace-format ◄── trace-core ◄── trace-app
 ```
 
 `trace-client` and the viewer side never depend on each other. They only share the format.
-Tests may use more: `trace-core` has `trace-client` as a dev-dependency for the round-trip test.
+Tests may use more: `trace-core` and `trace-app` have `trace-client` as a dev-dependency.
+
+`cpp/trace_client.hpp` is the C++ twin of `trace-client`: same design, same format, no shared code.
 
 ## Data flow
 
 ```text
-program thread ─► ring buffer (one per thread) ─► background thread ─► .trace file / TCP (phase 4)
+program thread ─► ring buffer (one per thread) ─► background thread ─► .trace file / TCP
                                                                              │
         UI ◄── statistics ◄── Trace (data model) ◄── trace-format reader ◄───┘
          └──► Action ──► one place that applies it
@@ -35,9 +38,12 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
 - **Background thread:** looks into the buffers every 10 ms; recording threads never wake it. It
   writes full blocks at once and the rest every 250 ms.
 - **Finish** never waits for the measured threads. Zones still open have no end in the file.
+- **Live** (`Session::live`): the background thread tries to connect to the viewer once a second.
+  Threads record only while a viewer is connected. Each connection is a whole trace. A lost or slow
+  viewer ends only that connection.
 
 ## The data model (`trace-core`)
-- `TraceBuilder` takes chunks one by one (later also from a live connection) and ends in a `Trace`.
+- `TraceBuilder` takes chunks one by one and ends in a `Trace`.
 - Each thread has one flat list of zones in the order they began. Parents come before children.
   A `ZoneId` is the thread and the position in this list.
 - Unbalanced input is repaired: open zones end with the trace, ends without a begin are counted.
@@ -47,6 +53,9 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
   overlap, so binary search finds the visible ones. Neighbours too short to see become one bar.
   The work depends on the number of pixels, not on the number of zones. Counters are summarised
   in blocks of 64 samples.
+- `TraceBuilder::snapshot` gives the trace so far. Zones, threads and frames keep their positions in
+  later snapshots, so a pinned zone or a selected frame stays valid.
+- `live` sums up the chunks of a live connection per second and forgets them afterwards.
 - `stats` has only pure functions. Zones that stick out of a time range count with the part inside.
 
 ## The program (`trace-app`)
@@ -58,9 +67,12 @@ Windows).
 | `state` | everything the window shows; `State::apply(Action)` is the only place that changes it |
 | `view` | maths of zooming and moving |
 | `document` | an opened trace with its rows and lanes |
+| `analysis` | what the analysis panel shows, calculated on another thread |
 | `ui/` | draws the state and returns actions; changes nothing |
 | `loading` | slow work on other threads: loading, file dialog, freeing memory |
 | `app` | connects these, without knowing about a real window |
+| `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
+| `stream` | the live view of the window: receives, and makes a new `Document` a few times per second |
 | `window` | the real window (`eframe` with OpenGL) |
 | `headless`, `raster` | the same program without a window: made-up input and time, own drawing into an image |
 | `remote` | commands on standard input for `--remote-control` |
@@ -70,6 +82,9 @@ input ─► ui::show(&State) ─► Vec<Action> ─► State::apply ─► Opti
                                                  ▲                              │
                                                  └────────── Action::Loaded ◄───┘
 ```
+
+The live view works the same way: `Effect::StartLive` starts it, `Action::LiveUpdate` brings news. Only
+the newest update is kept, so nothing piles up behind a hidden window.
 
 `State::apply` only calculates. Work that takes time or touches files is returned as an `Effect`.
 Tests in `ui/tests.rs` use the program through `headless` with real mouse and key events.

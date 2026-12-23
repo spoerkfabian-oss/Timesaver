@@ -1,0 +1,297 @@
+// C++ test program, run by crates/trace-cpp/tests/cpp.rs:
+//   tests encode PATH     fixed definitions and events through the encoder only
+//   tests record PATH     four threads with zones and frame marks into a file
+//   tests overflow PATH   a buffer of 16 events overflows; zones must stay balanced
+//   tests noalloc PATH    recording neither allocates nor frees (file and waiting live session)
+//   tests live PORT       streams to a viewer at 127.0.0.1:PORT once it is connected
+//   tests reconnect PORT  keeps recording while the viewer hangs up and comes back
+#define TIMESAVER_IMPLEMENTATION
+#include "trace_client.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+#include <string>
+#include <thread>
+#include <vector>
+
+// ---- Allocation counter ------------------------------------------------------------------------
+
+namespace {
+thread_local bool         t_counting = false;
+std::atomic<std::size_t>  g_allocations{0};
+std::atomic<std::size_t>  g_frees{0};
+} // namespace
+
+void* operator new(std::size_t size)
+{
+    if (t_counting)
+        g_allocations.fetch_add(1);
+    if (void* p = std::malloc(size == 0 ? 1 : size))
+        return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept
+{
+    if (t_counting && p != nullptr)
+        g_frees.fetch_add(1);
+    std::free(p);
+}
+void operator delete(void* p, std::size_t) noexcept { operator delete(p); }
+
+namespace {
+
+int Fail(const char* what)
+{
+    std::fprintf(stderr, "FAILED: %s\n", what);
+    return 1;
+}
+
+// ---- encode ------------------------------------------------------------------------------------
+
+class FileOut final : public timesaver::detail::Output {
+public:
+    explicit FileOut(std::FILE* file) : m_file(file) {}
+    bool Write(const std::uint8_t* data, std::size_t size) override
+    {
+        return std::fwrite(data, 1, size, m_file) == size;
+    }
+
+private:
+    std::FILE* m_file;
+};
+
+std::FILE* Open(const char* path)
+{
+#if defined(_MSC_VER)
+    std::FILE* file = nullptr;
+    return fopen_s(&file, path, "wb") == 0 ? file : nullptr;
+#else
+    return std::fopen(path, "wb");
+#endif
+}
+
+int Encode(const char* path)
+{
+    using namespace timesaver::detail;
+    std::FILE* file = Open(path);
+    if (file == nullptr)
+        return Fail("cannot create the file");
+    FileOut out(file);
+    Encoder encoder(out);
+    std::string long_text;
+    for (int i = 0; i < 3000; ++i)
+        long_text += "\xC3\xBC"; // ü: 6000 bytes, cut at 4096 without splitting a character
+    const StringDef strings[] = {
+        {0, "Frame", 0},
+        {1, "Render", 0x01000000u | (80u << 16) | (160u << 8) | 255u},
+        {2, long_text, 0},
+    };
+    const ThreadDef threads[] = {{0, "Main"}, {1, "Audio"}};
+    const Event first[] = {
+        {100, kKindZoneBegin, 1, 0.0},
+        {150, kKindCounter, 0, 2.5},
+        {90, kKindZoneEnd, 0, 0.0}, // out of order
+        {1000, kKindFrameMark, 0, 0.0},
+    };
+    std::vector<Event> many;
+    for (std::uint64_t i = 0; i < 100001; ++i)
+        many.push_back(Event{2000 + i * 3, kKindFrameMark, 0, 0.0});
+    const bool ok = encoder.ok() && encoder.WriteStrings(strings, 3) && encoder.WriteThreads(threads, 2) &&
+                    encoder.WriteEvents(0, 3, first, 4) && encoder.WriteEvents(1, 5, nullptr, 0) &&
+                    encoder.WriteEvents(0, 0, many.data(), many.size()) && encoder.Finish(500000);
+    std::fclose(file);
+    return ok ? 0 : Fail("writing failed");
+}
+
+// ---- record ------------------------------------------------------------------------------------
+
+int Record(const char* path)
+{
+    if (!timesaver::start_file(path))
+        return Fail("start_file");
+    if (timesaver::start_file(path))
+        return Fail("a second session started");
+    std::vector<std::thread> workers;
+    for (int worker = 0; worker < 4; ++worker)
+        workers.emplace_back([worker] {
+            const std::string name = "Worker " + std::to_string(worker);
+            timesaver::register_thread(name.c_str());
+            const timesaver::Name* job = timesaver::intern(("Job " + std::to_string(worker)).c_str());
+            for (int i = 0; i < 10000; ++i) {
+                const timesaver::ZoneGuard zone(job);
+                TS_FRAME();
+            }
+        });
+    for (std::thread& worker : workers)
+        worker.join();
+    timesaver::register_thread("Main");
+    {
+        TS_ZONE_COLOR("Open at the end", 1, 2, 3);
+        TS_COUNTER("Load", 0.5);
+        if (!timesaver::finish())
+            return Fail("finish");
+    }
+    return 0;
+}
+
+// ---- overflow ----------------------------------------------------------------------------------
+
+int Overflow(const char* path)
+{
+    timesaver::Config config;
+    config.events_per_thread = 16;
+    if (!timesaver::start_file(path, config))
+        return Fail("start_file");
+    timesaver::register_thread("Main");
+    for (int i = 0; i < 200000; ++i) {
+        TS_ZONE("outer");
+        TS_ZONE("middle");
+        TS_FRAME();
+        TS_ZONE("inner");
+    }
+    return timesaver::finish() ? 0 : Fail("finish");
+}
+
+// ---- noalloc -----------------------------------------------------------------------------------
+
+void RecordALot()
+{
+    for (int i = 0; i < 1000; ++i) {
+        TS_ZONE("Frame work");
+        {
+            TS_ZONE_COLOR("Physics", 80, 160, 255);
+            TS_COUNTER("Load", i);
+        }
+        TS_FRAME();
+    }
+}
+
+bool Measure(const char* situation)
+{
+    g_allocations = 0;
+    g_frees       = 0;
+    t_counting    = true;
+    RecordALot();
+    t_counting = false;
+    if (g_allocations != 0 || g_frees != 0) {
+        std::fprintf(stderr, "FAILED: %s: %zu allocations, %zu frees\n", situation, g_allocations.load(),
+                     g_frees.load());
+        return false;
+    }
+    return true;
+}
+
+int NoAlloc(const char* path, const char* free_port)
+{
+    // The counter itself works.
+    // `volatile` keeps the compiler from leaving the allocation out, which it may do otherwise.
+    t_counting = true;
+    int* volatile probe = new int(1);
+    delete probe;
+    t_counting = false;
+    if (g_allocations != 1 || g_frees != 1)
+        return Fail("the allocation counter does not count");
+    if (!Measure("no session"))
+        return 1;
+    if (!timesaver::start_file(path))
+        return Fail("start_file");
+    timesaver::register_thread("Test");
+    if (!Measure("recording") || !timesaver::finish() || !Measure("after the session"))
+        return 1;
+    timesaver::Config small;
+    small.events_per_thread = 16;
+    if (!timesaver::start_file(path, small))
+        return Fail("start_file small");
+    timesaver::register_thread("Test");
+    if (!Measure("full buffer") || !timesaver::finish())
+        return 1;
+    if (!timesaver::start_live(static_cast<std::uint16_t>(std::atoi(free_port))))
+        return Fail("start_live");
+    timesaver::register_thread("Test");
+    if (!Measure("waiting for a viewer") || !timesaver::finish())
+        return 1;
+    return 0;
+}
+
+// ---- live --------------------------------------------------------------------------------------
+
+int Live(const char* port)
+{
+    if (!timesaver::start_live(static_cast<std::uint16_t>(std::atoi(port))))
+        return Fail("start_live");
+    timesaver::register_thread("Main");
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!timesaver::is_connected()) {
+        if (std::chrono::steady_clock::now() > give_up)
+            return Fail("never connected");
+        std::this_thread::yield();
+    }
+    for (int i = 0; i < 1000; ++i) {
+        TS_ZONE("Update");
+        TS_COUNTER("Voices", 3);
+        TS_FRAME();
+    }
+    return timesaver::finish() ? 0 : Fail("finish");
+}
+
+int Reconnect(const char* port)
+{
+    if (!timesaver::start_live(static_cast<std::uint16_t>(std::atoi(port))))
+        return Fail("start_live");
+    timesaver::register_thread("Main");
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!timesaver::is_connected()) {
+        if (std::chrono::steady_clock::now() > give_up)
+            return Fail("never connected");
+        std::this_thread::yield();
+    }
+    // The viewer hangs up, then it is back; a long zone begun for the first spans all of it.
+    int  seen = 1;
+    bool was  = true;
+    {
+        TS_ZONE("Spans the reconnect");
+        while (seen < 3) {
+            if (std::chrono::steady_clock::now() > give_up)
+                return Fail("no reconnect");
+            const bool now = timesaver::is_connected();
+            if (now != was) {
+                ++seen;
+                was = now;
+            }
+            TS_ZONE("Update");
+            TS_FRAME();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    for (int i = 0; i < 100; ++i) {
+        TS_ZONE("After");
+        TS_FRAME();
+    }
+    return timesaver::finish() ? 0 : Fail("finish");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 3)
+        return Fail("usage: tests encode|record|overflow|noalloc|live|reconnect ARG [ARG]");
+    const std::string mode = argv[1];
+    if (mode == "encode")
+        return Encode(argv[2]);
+    if (mode == "record")
+        return Record(argv[2]);
+    if (mode == "overflow")
+        return Overflow(argv[2]);
+    if (mode == "noalloc" && argc >= 4)
+        return NoAlloc(argv[2], argv[3]);
+    if (mode == "live")
+        return Live(argv[2]);
+    if (mode == "reconnect")
+        return Reconnect(argv[2]);
+    return Fail("unknown mode");
+}

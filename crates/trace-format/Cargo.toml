@@ -4,6 +4,7 @@ description = "Events, typed ids and the versioned binary format of .trace files
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

@@ -9,8 +9,11 @@ use std::thread;
 use trace_core::demo::{DemoConfig, write_demo};
 use trace_core::{Trace, load, load_file};
 
+use crate::analysis::Analysis;
+use crate::args::DEFAULT_PORT;
 use crate::document::Document;
 use crate::state::{Action, Effect};
+use crate::stream::{Status, Stream, Update};
 
 /// Where a trace comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +44,10 @@ pub(crate) struct Loader {
     /// Called when a result is ready.
     wake: Arc<dyn Fn() + Send + Sync>,
     dialog: Option<FileDialog>,
+    /// The running live view and its number.
+    live: Option<(u64, Stream)>,
+    /// Where the live view waits for programs.
+    port: u16,
 }
 
 impl Loader {
@@ -51,17 +58,30 @@ impl Loader {
             results,
             wake: Arc::new(wake),
             dialog,
+            live: None,
+            port: DEFAULT_PORT,
         }
     }
 
-    pub(crate) fn run(&self, effect: Effect) {
+    pub(crate) fn run(&mut self, effect: Effect) {
         match effect {
             Effect::Load(request, source) => {
+                self.live = None;
                 self.start(move || Some(Action::Loaded(request, open(&source))));
             }
+            Effect::Analyse(number, document, question) => self.start(move || {
+                let analysis = Analysis::new(&document, question);
+                Some(Action::Analysed(number, Box::new(analysis)))
+            }),
             Effect::PickFile => {
                 if let Some(dialog) = self.dialog {
                     self.start(move || dialog().map(Action::Open));
+                }
+            }
+            Effect::StartLive(number) => self.start_live(number),
+            Effect::StopLive => {
+                if let Some((_, stream)) = &self.live {
+                    stream.finish();
                 }
             }
             Effect::Discard(document) => self.start(move || {
@@ -73,10 +93,47 @@ impl Loader {
 
     /// The next result, if one is ready.
     pub(crate) fn poll(&self) -> Option<Action> {
-        self.results.try_recv().ok()
+        self.results.try_recv().ok().or_else(|| {
+            let (number, stream) = self.live.as_ref()?;
+            Some(Action::LiveUpdate(*number, stream.take_update()?))
+        })
     }
 
-    /// Waits for the next result.
+    fn start_live(&mut self, number: u64) {
+        // Frees the port first.
+        self.live = None;
+        match Stream::start(self.port, Arc::clone(&self.wake)) {
+            Ok(stream) => self.live = Some((number, stream)),
+            Err(error) => {
+                let text = format!(
+                    "Live: port {} cannot be used ({error}). Close other Timesaver windows and \
+                     \"trace-app live\", then try again.",
+                    self.port
+                );
+                let update = Update {
+                    status: Status::Failed(text),
+                    document: None,
+                };
+                // Cannot fail, because the receiver is part of `self`.
+                let _ = self.sender.send(Action::LiveUpdate(number, update));
+                (self.wake)();
+            }
+        }
+    }
+
+    /// Uses another port for the next live view. 0 lets the system choose.
+    #[cfg(test)]
+    pub(crate) fn set_port(&mut self, port: u16) {
+        self.port = port;
+    }
+
+    /// Where the live view waits for programs.
+    #[cfg(test)]
+    pub(crate) fn live_address(&self) -> Option<std::net::SocketAddr> {
+        Some(self.live.as_ref()?.1.address())
+    }
+
+    /// Waits for the next result. The live view is not waited for.
     pub(crate) fn wait(&self) -> Option<Action> {
         self.results.recv().ok()
     }
@@ -94,9 +151,9 @@ impl Loader {
     }
 }
 
-fn open(source: &Source) -> Result<Box<Document>, String> {
+fn open(source: &Source) -> Result<Arc<Document>, String> {
     let trace = read(source).map_err(|error| format!("{source}: {error:#}"))?;
-    Ok(Box::new(Document::new(source.to_string(), trace)))
+    Ok(Arc::new(Document::new(source.to_string(), trace)))
 }
 
 fn read(source: &Source) -> anyhow::Result<Trace> {
@@ -116,7 +173,7 @@ mod tests {
 
     #[test]
     fn the_demo_loads_in_the_background() {
-        let loader = loader();
+        let mut loader = loader();
         loader.run(Effect::Load(7, Source::Demo));
         let Some(Action::Loaded(7, Ok(document))) = loader.wait() else {
             panic!("the demo did not load")
@@ -127,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_bad_file_gives_a_readable_error() {
-        let loader = loader();
+        let mut loader = loader();
         loader.run(Effect::Load(1, Source::File("no/such.trace".into())));
         let Some(Action::Loaded(1, Err(error))) = loader.wait() else {
             panic!("expected an error")
@@ -137,7 +194,7 @@ mod tests {
 
     #[test]
     fn a_picked_file_is_opened() {
-        let loader = loader();
+        let mut loader = loader();
         loader.run(Effect::PickFile);
         let Some(Action::Open(path)) = loader.wait() else {
             panic!("expected a file")

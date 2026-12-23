@@ -5,6 +5,7 @@ default-run = "trace-app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
@@ -15,6 +16,9 @@ png.workspace = true
 rfd.workspace = true
 trace-core.workspace = true
 trace-format.workspace = true
+
+[dev-dependencies]
+trace-client.workspace = true
 
 [lints]
 workspace = true

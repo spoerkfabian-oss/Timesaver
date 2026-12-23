@@ -7,10 +7,14 @@ It shows what each thread did, how long it took, and which frames stuttered.
 Runs on Windows 10/11 and Linux.
 
 ## Status
-The window shows a trace as a timeline. Charts and the flame graph come next. See [ROADMAP.md](ROADMAP.md).
+The window shows a trace as a timeline. Above it you see how long each frame took, below it a flame
+graph, the top 10 time consumers and a comparison of two frames. Running programs can be watched live.
+See [ROADMAP.md](ROADMAP.md).
 
 ## Build
 Install Rust from <https://rustup.rs>. The right version is picked automatically.
+A C++ compiler is needed too, for the tests of the C++ client (on Windows the Visual Studio Build Tools,
+which Rust asks for anyway; on Debian and Ubuntu the package `g++`).
 
 ```bash
 cargo build --workspace
@@ -32,7 +36,11 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Point at a bar | see its name, duration and share of the frame |
 | Click a bar | pin it and see its details below; Esc unpins |
 | Double-click a bar | zoom to it (dimmed bars are several short ones) |
+| Click a column in the chart at the top | jump to that frame and select it; spikes are red |
+| Shift + click a column | compare that frame with the selected one |
+| "Flame graph", "Top 10", "Compare" | analyse the selected frame, or the whole trace |
 | Home, arrow keys, + and - | show everything, move, zoom |
+| "Live" | watch a program while it runs, see below |
 | "Open…", or drop a file on the window | open a `.trace` file |
 
 There are two programs: `trace-viewer` only opens the window, without a console (for
@@ -53,14 +61,37 @@ cargo run -p trace-app -- stats demo.trace
 ```
 
 ## Measure your own Rust program
-Add `trace-client` to the `Cargo.toml` of your program, with the path to this folder:
+Add `trace-client` to the `Cargo.toml` of your program. As an optional dependency it is only built
+with `--features profiling`:
 
 ```toml
+[features]
+profiling = ["dep:trace-client"]
+
 [dependencies]
-trace-client = { path = "../Timesaver/crates/trace-client" }
+trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", tag = "v0.1.0", optional = true }
 ```
 
-Then record like this. The documentation of the crate has a full example:
+A small module keeps the rest of your code free of `#[cfg]`. Without the feature nothing is left of it:
+
+```rust
+// profiling.rs, included with `#[macro_use] mod profiling;` before the other modules
+macro_rules! profile_zone {
+    ($($name:tt)*) => {
+        #[cfg(feature = "profiling")]
+        trace_client::zone!($($name)*);
+    };
+}
+macro_rules! profile_frame {
+    ($($name:tt)*) => {
+        #[cfg(feature = "profiling")]
+        trace_client::frame_mark!($($name)*);
+    };
+}
+```
+
+Start a session once, register each thread before its loop, then record. This is the direct way,
+without the module. The documentation of the crate has a full example:
 
 ```rust
 let session = trace_client::Session::start("my.trace")?;
@@ -72,6 +103,27 @@ session.handle().register_thread("Main");
 trace_client::frame_mark!();
 session.finish()?;
 ```
+
+### Watch it live
+Open the window and click "Live". Then start a pretend game in a second console:
+
+```bash
+cargo run --release -p trace-client --example live_demo
+```
+
+The view follows the newest moment. Move, pin a bar or select a frame to look at something in peace;
+"Follow" goes back to the newest moment. If your program starts again meanwhile, what you look at stays
+until you click "Show new recording". Your own program streams with `Session::live()` instead of
+`Session::start("my.trace")`.
+
+Without the window, this prints a summary every second. `--save` keeps the trace, to open it later:
+
+```bash
+cargo run --release -p trace-app -- live --save my.trace
+```
+
+## Measure your own C++ program
+Use the single header `cpp/trace_client.hpp`. See [cpp/README.md](cpp/README.md).
 
 ## Checks
 Run all checks (formatter, linter, tests):
@@ -85,3 +137,10 @@ scripts/check.sh
 - [docs/FORMAT.md](docs/FORMAT.md): the `.trace` file format
 - [NOTES.md](NOTES.md): decisions and open questions
 - [CLAUDE.md](CLAUDE.md): rules for working on this repo
+
+## Licence
+Either of these, as you prefer:
+- [Apache License, Version 2.0](LICENSE-APACHE)
+- [MIT licence](LICENSE-MIT)
+
+Contributions are accepted under the same two licences, without further conditions.

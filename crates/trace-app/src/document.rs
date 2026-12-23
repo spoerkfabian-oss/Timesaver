@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 
 use egui::Color32;
+use trace_core::frames::FrameIndex;
 use trace_core::timeline::{CounterIndex, Lanes};
 use trace_core::{Counter, FrameSeries, Name, Thread, TimeRange, Trace, Zone};
-use trace_format::{StringId, ThreadId, Timestamp, ZoneId};
+use trace_format::{StringId, ThreadId, ZoneId};
 
 use crate::color;
 use crate::format::one_line;
@@ -44,6 +45,8 @@ pub(crate) struct Document {
     pub(crate) dropped: u64,
     /// For each counter.
     pub(crate) counters: Vec<CounterIndex>,
+    /// For each frame series; `None` without a complete frame.
+    pub(crate) frames: Vec<Option<FrameIndex>>,
     rows: Vec<Row>,
     /// Height of all rows together.
     pub(crate) height: f64,
@@ -115,6 +118,7 @@ impl Document {
             zones: trace.threads.iter().map(|thread| thread.zones.len()).sum(),
             dropped: trace.dropped(),
             counters: trace.counters.iter().map(CounterIndex::new).collect(),
+            frames: trace.frame_series.iter().map(FrameIndex::new).collect(),
             trace,
             lanes,
             first_series,
@@ -130,6 +134,15 @@ impl Document {
         self.rows.get(first.saturating_sub(1)..end).unwrap_or(&[])
     }
 
+    /// The distance of a zone's lane from the top of the first row.
+    pub(crate) fn top_of(&self, id: ZoneId) -> Option<f64> {
+        let (thread, zone) = self.zone(id)?;
+        // The threads are the first rows.
+        let row = self.rows.get(self.trace.thread_position(id.thread)?)?;
+        let frames = self.series_of(thread.id).map_or(0.0, |_| FRAMES_HEIGHT);
+        Some(row.top + TITLE_HEIGHT + frames + f64::from(zone.depth) * LANE_HEIGHT)
+    }
+
     /// How to show a name.
     pub(crate) fn label(&self, name: StringId) -> &Label {
         self.labels.get(&name).unwrap_or(&self.unknown_label)
@@ -140,6 +153,15 @@ impl Document {
         self.trace
             .frame_series
             .get(*self.first_series.get(&thread)?)
+    }
+
+    /// The position of the series that is number `series` in `other`, an earlier version of this
+    /// trace.
+    pub(crate) fn same_series(&self, other: &Self, series: usize) -> Option<usize> {
+        let series = other.trace.frame_series.get(series)?;
+        let text = &other.trace.name(series.name).text;
+        let mut all = self.trace.frame_series.iter();
+        all.position(|new| new.thread == series.thread && self.trace.name(new.name).text == *text)
     }
 
     /// The name of a thread, ready to show.
@@ -165,10 +187,7 @@ impl Document {
         let marks = series.map_or(&[][..], |series| &series.marks);
         match (marks.first(), marks.get(FIRST_FRAMES).or(marks.last())) {
             (Some(&start), Some(&end)) if start < end => TimeRange { start, end },
-            _ => TimeRange {
-                start: Timestamp(0),
-                end: self.trace.end,
-            },
+            _ => self.trace.range(),
         }
     }
 

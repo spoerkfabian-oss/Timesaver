@@ -6,13 +6,10 @@
 | 2026-12-23 | Rust desktop profiler inspired by Tracy, for real-time programs (Ungine in C++, Musiton in Rust). |
 | 2026-12-23 | Target systems: Windows 10/11 first, Linux too. |
 | 2026-12-23 | File format: own versioned binary format, extension `.trace`; new fields are optional. |
+| 2026-12-23 | The live view belongs into the window too, not only on the command line. |
 | 2026-12-23 | Crates: `trace-format`, `trace-client`, `trace-core`, `trace-app` (`eframe`/`egui`). |
-
-## Waiting for the owner
-- **Final name.** Working title is "Timesaver", the name of the repository. Needed before phase 5,
-  because installers and update folders use it.
-- **Licence.** None chosen, so all rights are reserved. All crates have `publish = false`. Needed
-  before anyone else gets the code or the C++ header.
+| 2026-12-23 | Name: "Timesaver". The repository is public, so updates need no login. |
+| 2026-12-23 | Licence: MIT or Apache-2.0, as the user prefers. Crates keep `publish = false` for now. |
 
 ## Technical decisions
 - 2026-12-23: Rust is pinned to 1.97.0. It is new enough for current `eframe` (needs 1.95).
@@ -36,12 +33,27 @@
 - 2026-12-23: Measured (release build, 1920×1080, cloud container, without the graphics card): moving
   and zooming with 104,930 zones takes 0.9 ms per picture, 99 % below 4 ms. With 1.8 million
   zones 1.1 ms and 13 ms. 60 pictures per second allow 16 ms. Repeat with the `speed` tests.
+- 2026-12-23: Live data goes over TCP on `127.0.0.1` only, port 47800. The viewer listens and the
+  program connects, so a program without a viewer only tries once a second. Each connection is a
+  whole trace, so it can be saved as a normal file.
+- 2026-12-23: The C++ client is one header without dependencies (C++17). It is off unless
+  `ENABLE_TIMESAVER` is defined.
+- 2026-12-23: One spike rule everywhere: longer than 1.5 × the median (`frames::is_spike`). The
+  window takes the median of the whole trace, the live view that of the current second.
+- 2026-12-23: The live view in the window makes a complete new `Trace` up to four times per second
+  instead of changing the shown one. That keeps one way of drawing. Long recordings are refreshed
+  less often, so that this never takes more than a fifth of the time.
+- 2026-12-23: A trace begins with its first event, not at time 0 (`Trace::start`). A viewer may connect
+  to a program that has run for hours.
 
 ## Known issues
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
+- The live view in the window stops after 10 million events (hours for a small program, much less for a busy one), to
+  protect the memory. "Live" starts a new recording.
+- The window cannot save a live recording yet; `trace-app live --save FILE` can.
 
 ## Phase log
 - **Phase 0** (2026-12-23): project setup, rules, agents, CI.
@@ -50,3 +62,9 @@
   buffer also passed Miri (checks for memory errors) by hand. No window yet.
 - **Phase 2** (2026-12-23): the window with the timeline, loading in the background, tooltip and
   pinned details, remote control with screenshots.
+- **Phase 3** (2026-12-23): chart of frame times, flame graph, top 10 and comparison of two frames.
+  Three coders worked in parallel. The chart knows a spike as a frame longer than 1.5 × the median.
+- **Phase 4, first part** (2026-12-23): live connection, `trace-app live` and the C++ header. Built on
+  its own branch at the same time as phase 3, then joined with it.
+- **Phase 4, second part** (2026-12-23): the live view in the window. It follows the newest moment until
+  the user looks at something else.

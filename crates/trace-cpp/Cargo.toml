@@ -1,0 +1,18 @@
+[package]
+name = "trace-cpp"
+description = "Tests for the C++ client in cpp/: builds C++ test programs and checks their traces"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[dev-dependencies]
+trace-core.workspace = true
+trace-format.workspace = true
+
+[lints]
+workspace = true

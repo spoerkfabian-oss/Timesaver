@@ -1,0 +1,58 @@
+//! The analysis panel: its pages and what they are about.
+
+use egui::{ScrollArea, Ui};
+
+use super::{flame, tables};
+use crate::analysis::Tab;
+use crate::document::Document;
+use crate::format::duration;
+use crate::state::{Action, State};
+
+/// Height of the panel.
+pub(super) const HEIGHT: f32 = 240.0;
+
+/// The buttons that open and close the pages.
+pub(super) fn buttons(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
+    for (tab, text) in [
+        (Tab::Flame, "Flame graph"),
+        (Tab::Top, "Top 10"),
+        (Tab::Compare, "Compare"),
+    ] {
+        let open = state.tab == Some(tab);
+        if ui.selectable_label(open, text).clicked() {
+            actions.push(Action::OpenTab((!open).then_some(tab)));
+        }
+    }
+}
+
+pub(super) fn panel(
+    state: &State,
+    document: &Document,
+    tab: Tab,
+    ui: &mut Ui,
+    actions: &mut Vec<Action>,
+) {
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let title = match state.question.frame {
+            Some(frame) => document.frame_title(frame),
+            None => "Whole trace".to_owned(),
+        };
+        ui.strong(title);
+        ui.weak(duration(document.range_of(state.question).duration()));
+        if state.question.frame.is_some() && ui.button("Use whole trace").clicked() {
+            actions.push(Action::SelectFrame(None));
+        }
+    });
+    let Some(analysis) = &state.analysis else {
+        ui.weak("Calculating…");
+        return;
+    };
+    ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(ui, |ui| match tab {
+            Tab::Flame => flame::show(state, document, analysis, ui, actions),
+            Tab::Top => tables::top(state, document, analysis, ui, actions),
+            Tab::Compare => tables::compare(state, document, analysis, ui, actions),
+        });
+}
