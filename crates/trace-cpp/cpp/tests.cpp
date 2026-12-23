@@ -1,6 +1,8 @@
 // C++ test program, run by crates/trace-cpp/tests/cpp.rs:
 //   tests encode PATH     fixed definitions and events through the encoder only
 //   tests record PATH     four threads with zones and frame marks into a file
+//   tests second PATH     a second start_file must not touch the file of the running session
+//   tests lost -          threads registered while the output breaks are all let go
 //   tests overflow PATH   a buffer of 16 events overflows; zones must stay balanced
 //   tests noalloc PATH    recording neither allocates nor frees (file and waiting live session)
 //   tests live PORT       streams to a viewer at 127.0.0.1:PORT once it is connected
@@ -13,6 +15,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <memory>
 #include <new>
 #include <string>
 #include <thread>
@@ -136,6 +140,55 @@ int Record(const char* path)
             return Fail("finish");
     }
     return 0;
+}
+
+// ---- second ------------------------------------------------------------------------------------
+
+long Size(const char* path)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    return file ? static_cast<long>(file.tellg()) : -1;
+}
+
+int Second(const char* path)
+{
+    if (!timesaver::start_file(path))
+        return Fail("start_file");
+    timesaver::register_thread("Main");
+    // Until a part of the trace is in the file.
+    while (Size(path) < 1) {
+        TS_ZONE("Update");
+    }
+    if (timesaver::start_file(path))
+        return Fail("a second session started");
+    if (Size(path) < 1)
+        return Fail("the second start emptied the file");
+    return timesaver::finish() ? 0 : Fail("finish");
+}
+
+// ---- lost --------------------------------------------------------------------------------------
+
+/// Takes the header of a trace and nothing else.
+class BrokenOut final : public timesaver::detail::Output {
+public:
+    bool Write(const std::uint8_t*, std::size_t size) override { return size == 16; }
+};
+
+int Lost()
+{
+    using namespace timesaver::detail;
+    Drainer drainer(std::make_unique<BrokenOut>(), 0);
+    Ring*   rings[] = {new Ring(16, 1, 0, "First"), new Ring(16, 1, 1, "Second"), new Ring(16, 1, 2, "Third")};
+    for (Ring* ring : rings)
+        drainer.Add(ring);
+    drainer.Pump(false, std::chrono::steady_clock::now());
+    bool all = drainer.Failed();
+    for (Ring* ring : rings) {
+        // Only this test still owns it; a forgotten thread would still have two owners.
+        all = all && ring->refs.load() == 1;
+        ring->Release();
+    }
+    return all ? 0 : Fail("a thread was forgotten");
 }
 
 // ---- overflow ----------------------------------------------------------------------------------
@@ -279,12 +332,16 @@ int Reconnect(const char* port)
 int main(int argc, char** argv)
 {
     if (argc < 3)
-        return Fail("usage: tests encode|record|overflow|noalloc|live|reconnect ARG [ARG]");
+        return Fail("usage: tests encode|record|second|lost|overflow|noalloc|live|reconnect ARG [ARG]");
     const std::string mode = argv[1];
     if (mode == "encode")
         return Encode(argv[2]);
     if (mode == "record")
         return Record(argv[2]);
+    if (mode == "second")
+        return Second(argv[2]);
+    if (mode == "lost")
+        return Lost();
     if (mode == "overflow")
         return Overflow(argv[2]);
     if (mode == "noalloc" && argc >= 4)

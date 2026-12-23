@@ -144,6 +144,19 @@ fn threads_of_a_cpp_program_end_up_in_one_trace() {
 }
 
 #[test]
+fn a_second_start_in_cpp_does_not_touch_the_running_recording() {
+    let file = TempFile::new("second.trace");
+    tests(&["second", file.text()]);
+    let trace = load(&fs::read(&file.0).unwrap()[..]).unwrap();
+    assert_eq!(trace.ending, Ending::Clean);
+}
+
+#[test]
+fn cpp_threads_registered_while_the_output_breaks_are_not_forgotten() {
+    tests(&["lost", "-"]);
+}
+
+#[test]
 fn a_full_cpp_buffer_drops_whole_zones() {
     let file = TempFile::new("overflow.trace");
     tests(&["overflow", file.text()]);

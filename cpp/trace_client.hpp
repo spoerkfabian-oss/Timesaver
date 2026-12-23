@@ -837,16 +837,17 @@ private:
     /// False if writing failed.
     bool PumpOnce(bool writeAll)
     {
+        bool announced = true;
         for (Ring* ring : TakeNew()) {
-            if (m_encoder != nullptr) {
-                const ThreadDef def{ring->thread, ring->name};
-                if (!m_encoder->WriteThreads(&def, 1)) {
-                    m_sources.push_back(Source{ring, {}, 0});
-                    return false;
-                }
-            }
+            // Every thread is kept, also if it cannot be announced: a new connection learns it.
             m_sources.push_back(Source{ring, {}, 0});
+            if (m_encoder != nullptr && announced) {
+                const ThreadDef def{ring->thread, ring->name};
+                announced = m_encoder->WriteThreads(&def, 1);
+            }
         }
+        if (!announced)
+            return false;
         if (m_encoder == nullptr) {
             DiscardWaiting();
             return true;
@@ -958,14 +959,34 @@ inline std::size_t RingCapacity(std::size_t wanted)
     return capacity;
 }
 
-inline bool Start(std::unique_ptr<Output> file, std::uint16_t port, const Config& config)
+/// Creates or empties the file. Null if that is not possible.
+inline std::unique_ptr<Output> OpenFile(const char* path)
+{
+#    if defined(_MSC_VER)
+    std::FILE* file = nullptr;
+    if (fopen_s(&file, path, "wb") != 0)
+        file = nullptr;
+#    else
+    std::FILE* file = std::fopen(path, "wb");
+#    endif
+    if (file == nullptr)
+        return nullptr;
+    return std::make_unique<FileOutput>(file);
+}
+
+/// Records into the file at `path`, or live to `port` if `path` is null.
+inline bool Start(const char* path, std::uint16_t port, const Config& config)
 {
     std::lock_guard<std::mutex> lock(g_control);
     if (g_running != nullptr)
         return false;
+    // Only now: opening empties the file, which may be the one of the running session.
+    const bool              live = path == nullptr;
+    std::unique_ptr<Output> file = live ? nullptr : OpenFile(path);
+    if (!live && file == nullptr)
+        return false;
     auto session      = std::make_unique<Session>();
     session->capacity = RingCapacity(config.events_per_thread);
-    const bool live   = file == nullptr;
     session->drainer  = std::make_unique<Drainer>(std::move(file), port);
     if (session->drainer->Failed())
         return false;
@@ -1011,18 +1032,7 @@ inline bool Start(std::unique_ptr<Output> file, std::uint16_t port, const Config
 
 bool start_file(const char* path, const Config& config)
 {
-    if (path == nullptr)
-        return false;
-#    if defined(_MSC_VER)
-    std::FILE* file = nullptr;
-    if (fopen_s(&file, path, "wb") != 0)
-        file = nullptr;
-#    else
-    std::FILE* file = std::fopen(path, "wb");
-#    endif
-    if (file == nullptr)
-        return false;
-    return detail::Start(std::make_unique<detail::FileOutput>(file), 0, config);
+    return path != nullptr && detail::Start(path, 0, config);
 }
 
 bool start_live(std::uint16_t port, const Config& config)
