@@ -130,7 +130,10 @@ fn receive(
         Err(ReadError::Io(error))
             if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
         {
-            writeln!(out, "Nothing arrived. Waiting for the next program.")?;
+            writeln!(
+                out,
+                "No trace arrived in time, so the connection was closed."
+            )?;
             return Ok(());
         }
         Err(error) => {
@@ -362,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn a_trace_may_be_silent_after_its_header() {
+    fn the_start_of_a_trace_is_announced_once() {
         let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
         let mut lifted = 0;
         let begun = || {

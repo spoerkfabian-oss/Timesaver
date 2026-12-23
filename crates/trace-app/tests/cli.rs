@@ -248,7 +248,7 @@ fn live_lets_go_of_a_silent_connection() {
     let address: std::net::SocketAddr = address.trim_end_matches('.').parse().unwrap();
 
     let silent = TcpStream::connect(address).unwrap();
-    let let_go = lines.any(|line| line.unwrap().contains("Nothing arrived"));
+    let let_go = lines.any(|line| line.unwrap().contains("No trace arrived"));
     // The viewer may still turn away the first tries after that. A connection it keeps ends with it.
     let program = std::thread::spawn(move || {
         while let Ok(mut stream) = TcpStream::connect(address) {
