@@ -10,8 +10,15 @@
 | 2026-12-23 | Crates: `trace-format`, `trace-client`, `trace-core`, `trace-app` (`eframe`/`egui`). |
 | 2026-12-23 | Name: "Timesaver". The repository is public, so updates need no login. |
 | 2026-12-23 | Licence: MIT or Apache-2.0, as the user prefers. Crates keep `publish = false` for now. |
+| 2026-12-23 | The Windows setup is made with cargo-packager, not Inno Setup, because the Creative Hub knows it from Musiton. |
+| 2026-12-23 | No paid certificate for now, so Windows warns at the first installation. |
 
 ## Technical decisions
+- 2026-12-23: The window program is called `timesaver`; the Creative Hub looks for that name and for
+  `build.txt` next to it. File names of the releases must not change either.
+- 2026-12-23: Every push to `main` that passes the checks is published as an update.
+- 2026-12-23: The updater installs nothing without a SHA-256 from GitHub. Downloads go to a folder that
+  only the user can write to. Portable archives are unpacked by the script, so no zip library is needed.
 - 2026-12-23: Rust is pinned to 1.97.0. It is new enough for current `eframe` (needs 1.95).
 - 2026-12-23: CI runs on Windows and Linux, because Windows is the first target.
 - 2026-12-23: File format 1 is described in `docs/FORMAT.md` and frozen by `v1.trace`. Own simple
@@ -52,6 +59,9 @@
   freed (65,536 events of 32 bytes: 2 MB per token and session), so no callback can ever touch freed memory.
 
 ## Known issues
+- The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has
+  not been tried on real computers yet, nor on Fedora.
+- An update of the portable folder fails if another Timesaver of that folder is still open. The next start says so.
 - The Rust client has no `prepare_thread` yet. The audio callbacks of Musiton, Ambiton and Soundify may need it.
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
@@ -76,3 +86,5 @@
   the user looks at something else.
 - **Corrections after phases 3 and 4** (2026-12-23): small windows, comparing with odd frame series,
   silent connections, and two losses of data in the C++ header.
+- **Phase 5** (2026-12-23): installers for Windows and Linux, a release for every push to `main`, and a
+  program that updates itself.

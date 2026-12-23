@@ -14,6 +14,7 @@ pub const TITLE: &str = "Timesaver";
 pub fn run(file: Option<PathBuf>) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title(TITLE)
+        .with_icon(icon()?)
         .with_inner_size(vec2(1280.0, 720.0))
         .with_min_inner_size(vec2(640.0, 400.0));
     let options = eframe::NativeOptions {
@@ -25,6 +26,7 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
         options,
         Box::new(|creation| {
             let mut app = App::new(&creation.egui_ctx, Some(pick_file));
+            app.start_updates();
             if let Some(file) = file {
                 app.open(file);
             }
@@ -42,7 +44,22 @@ struct Window(App);
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.0.ui(ui, frame.info().cpu_usage);
+        if self.0.state.updates.quit {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
+}
+
+fn icon() -> Result<egui::IconData> {
+    let image = include_bytes!("../assets/icon.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(image)).read_info()?;
+    let mut rgba = vec![0; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut rgba)?;
+    Ok(egui::IconData {
+        rgba,
+        width: info.width,
+        height: info.height,
+    })
 }
 
 fn pick_file() -> Option<PathBuf> {
@@ -50,4 +67,14 @@ fn pick_file() -> Option<PathBuf> {
         .add_filter("Traces", &["trace"])
         .add_filter("All files", &["*"])
         .pick_file()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_icon_has_four_bytes_per_pixel() {
+        let icon = super::icon().unwrap();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
 }

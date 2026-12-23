@@ -9,6 +9,7 @@ mod tables;
 mod tests;
 mod timeline;
 mod toolbar;
+mod update;
 
 use egui::{CentralPanel, Key, Panel, RichText, Ui};
 

@@ -10,6 +10,7 @@ use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::{Document, LANE_HEIGHT};
 use crate::loading::Source;
 use crate::stream::{Status, Update};
+use crate::update::{UpdateAction, UpdateEffect, Updates};
 use crate::view::{Limits, View};
 
 /// Something the user or the program wants to happen.
@@ -61,6 +62,8 @@ pub(crate) enum Action {
     LiveUpdate(u64, Update),
     /// Keep the newest moment in view, also if it belongs to a newer recording.
     Follow,
+    /// About a newer version of this program.
+    Update(UpdateAction),
 }
 
 /// Work that [`State::apply`] asks for but does not do itself.
@@ -77,6 +80,7 @@ pub(crate) enum Effect {
     PickFile,
     /// Free the memory of a trace, which can take a while.
     Discard(Arc<Document>),
+    Update(UpdateEffect),
 }
 
 /// How much time the live view shows until the user zooms.
@@ -125,6 +129,7 @@ pub(crate) struct State {
     pub(crate) flame_focus: Option<usize>,
     /// The live view, while it is on.
     pub(crate) live: Option<Live>,
+    pub(crate) updates: Updates,
     /// Number of the latest request to load something or to start the live view.
     request: u64,
     /// Number of the latest analysis.
@@ -158,6 +163,7 @@ impl Default for State {
             calculating: false,
             outdated: false,
             live: None,
+            updates: Updates::default(),
         }
     }
 }
@@ -167,6 +173,7 @@ impl State {
     #[must_use = "effects have to be carried out"]
     pub(crate) fn apply(&mut self, action: Action) -> Option<Effect> {
         match action {
+            Action::Update(action) => return self.updates.apply(action).map(Effect::Update),
             Action::LoadDemo => return Some(self.load(Source::Demo)),
             Action::Open(path) => return Some(self.load(Source::File(path))),
             Action::PickFile => return Some(Effect::PickFile),

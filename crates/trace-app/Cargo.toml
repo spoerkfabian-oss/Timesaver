@@ -14,11 +14,46 @@ eframe.workspace = true
 egui.workspace = true
 png.workspace = true
 rfd.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 trace-core.workspace = true
 trace-format.workspace = true
+ureq.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
 
 [dev-dependencies]
 trace-client.workspace = true
 
 [lints]
 workspace = true
+
+# The Windows setup, made by `cargo packager` in the "Installers" workflow.
+[package.metadata.packager]
+product-name = "Timesaver"
+identifier = "io.github.spoerkfabian-oss.Timesaver"
+publisher = "Timesaver"
+description = "Profiler for code and frames"
+icons = ["assets/icon.ico"]
+formats = ["nsis"]
+binaries-dir = "../../target/release"
+out-dir = "../../target/packages"
+binaries = [
+    { path = "timesaver", main = true },
+    { path = "trace-app", main = false },
+]
+resources = [
+    { src = "../../target/release/build.txt", target = "build.txt" },
+    { src = "../../LICENSE-MIT", target = "LICENSE-MIT" },
+    { src = "../../LICENSE-APACHE", target = "LICENSE-APACHE" },
+]
+
+[package.metadata.packager.nsis]
+installer-icon = "assets/icon.ico"
+
+[[package.metadata.packager.file-associations]]
+extensions = ["trace"]
+name = "Timesaver trace"
+description = "Timesaver trace"
+role = "viewer"

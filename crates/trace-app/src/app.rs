@@ -7,6 +7,7 @@ use egui::{Context, Ui};
 use crate::loading::{FileDialog, Loader};
 use crate::state::{Action, State};
 use crate::ui;
+use crate::update::UpdateAction;
 
 /// The program without the window around it, so that it also runs in tests and without a screen.
 pub(crate) struct App {
@@ -44,9 +45,14 @@ impl App {
         self.act(Action::Open(path));
     }
 
-    /// Waits until nothing is being loaded or analysed any more.
+    /// Looks for a newer version of the program.
+    pub(crate) fn start_updates(&mut self) {
+        self.act(Action::Update(UpdateAction::Start));
+    }
+
+    /// Waits until nothing is being loaded, analysed or updated any more.
     pub(crate) fn finish_loading(&mut self) {
-        while self.state.loading.is_some() || self.state.analysing() {
+        while self.state.loading.is_some() || self.state.analysing() || self.state.updates.busy() {
             let Some(action) = self.loader.wait() else {
                 return;
             };

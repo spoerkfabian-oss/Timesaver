@@ -11,6 +11,22 @@ The window shows a trace as a timeline. Above it you see how long each frame too
 graph, the top 10 time consumers and a comparison of two frames. Running programs can be watched live.
 See [ROADMAP.md](ROADMAP.md).
 
+## Install
+Get the newest files from the [releases](https://github.com/spoerkfabian-oss/Timesaver/releases):
+
+| System | File |
+|---|---|
+| Windows 10/11 | `Timesaver-setup.exe`, or `Timesaver-portable.zip` to unpack anywhere |
+| Ubuntu 22.04 or newer, Zorin, Mint | `Timesaver-linux-amd64.deb` |
+| Fedora | `Timesaver-linux-x86_64.rpm` |
+| Other Linux systems | `Timesaver-linux-x86_64.tar.gz` (does not update itself) |
+
+The Windows files are not signed. If Windows says "Windows protected your PC", click "More info", then
+"Run anyway".
+
+Timesaver looks for a newer version when it starts, by asking GitHub. It installs nothing until you click
+"Download update" and "Restart and update". "Help", "Check for updates" asks at any time.
+
 ## Build
 Install Rust from <https://rustup.rs>. The right version is picked automatically.
 A C++ compiler is needed too, for the tests of the C++ client (on Windows the Visual Studio Build Tools,
@@ -42,8 +58,9 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Home, arrow keys, + and - | show everything, move, zoom |
 | "Live" | watch a program while it runs, see below |
 | "Open…", or drop a file on the window | open a `.trace` file |
+| "Help" | see the build number, look for a newer version |
 
-There are two programs: `trace-viewer` only opens the window, without a console (for
+There are two programs: `timesaver` only opens the window, without a console (for
 double-clicking). `trace-app` also has the commands below.
 
 On Linux the window needs `libxkbcommon-x11` (package `libxkbcommon-x11-0` on Debian and Ubuntu) and

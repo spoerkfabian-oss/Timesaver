@@ -61,7 +61,7 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
 - `stats` has only pure functions. Zones that stick out of a time range count with the part inside.
 
 ## The program (`trace-app`)
-A library with two small executables: `trace-app` (command line) and `trace-viewer` (no console on
+A library with two small executables: `trace-app` (command line) and `timesaver` (no console on
 Windows).
 
 | Module | Job |
@@ -75,6 +75,7 @@ Windows).
 | `app` | connects these, without knowing about a real window |
 | `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
 | `stream` | the live view of the window: receives, and makes a new `Document` a few times per second |
+| `update` | looks for a newer version, downloads and installs it |
 | `window` | the real window (`eframe` with OpenGL) |
 | `headless`, `raster` | the same program without a window: made-up input and time, own drawing into an image |
 | `remote` | commands on standard input for `--remote-control` |
@@ -87,6 +88,12 @@ input ─► ui::show(&State) ─► Vec<Action> ─► State::apply ─► Opti
 
 The live view works the same way: `Effect::StartLive` starts it, `Action::LiveUpdate` brings news. Only
 the newest update is kept, so nothing piles up behind a hidden window.
+
+Updates: `update::Updates` is the part of the state that knows the step (offered, downloading, ready).
+`download` compares the build number with the newest GitHub release and checks the SHA-256; without a
+checksum nothing is installed. `install` writes a small script that waits until the program has ended,
+installs with the means of the system and starts the program again. If that fails, the script leaves a file
+behind, which the next start reports once. Copies without a build number never ask.
 
 `State::apply` only calculates. Work that takes time or touches files is returned as an `Effect`.
 Tests in `ui/tests.rs` use the program through `headless` with real mouse and key events.

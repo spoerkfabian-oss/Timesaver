@@ -1,7 +1,7 @@
 //! The profiler program: the window, the command line and the remote control.
 //!
 //! The program is a library with two small executables, because Windows decides per executable
-//! whether it opens a console: `trace-app` is for the command line, `trace-viewer` for
+//! whether it opens a console: `trace-app` is for the command line, `timesaver` for
 //! double-clicking.
 
 mod analysis;
@@ -21,5 +21,6 @@ mod report;
 mod state;
 mod stream;
 mod ui;
+mod update;
 mod view;
 pub mod window;

@@ -3,7 +3,7 @@
 use egui::{Color32, RichText, Ui};
 use trace_format::Ending;
 
-use super::analysis;
+use super::{analysis, update};
 use crate::document::Document;
 use crate::format::duration;
 use crate::state::{Action, State};
@@ -26,6 +26,7 @@ pub(super) fn show(
             actions.push(Action::PickFile);
         }
         live(state, ui, actions);
+        update::menu(ui, actions);
         if let Some(document) = &state.document {
             let show_all = ui.button("Show all").on_hover_text("Home key");
             if show_all.clicked() {
@@ -59,6 +60,7 @@ pub(super) fn show(
             }
         });
     }
+    update::show(&state.updates, ui, actions);
     ui.add_space(4.0);
 }
 

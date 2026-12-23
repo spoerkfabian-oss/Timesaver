@@ -14,6 +14,7 @@ use crate::args::DEFAULT_PORT;
 use crate::document::Document;
 use crate::state::{Action, Effect};
 use crate::stream::{Status, Stream, Update};
+use crate::update::{Installation, UpdateAction, UpdateEffect};
 
 /// Where a trace comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +49,8 @@ pub(crate) struct Loader {
     live: Option<(u64, Stream)>,
     /// Where the live view waits for programs.
     port: u16,
+    /// The running copy of the program, for updates.
+    pub(crate) installation: Arc<Installation>,
 }
 
 impl Loader {
@@ -60,6 +63,7 @@ impl Loader {
             dialog,
             live: None,
             port: DEFAULT_PORT,
+            installation: Arc::new(Installation::detect()),
         }
     }
 
@@ -88,7 +92,35 @@ impl Loader {
                 drop(document);
                 None
             }),
+            Effect::Update(effect) => self.update(effect),
         }
+    }
+
+    fn update(&self, effect: UpdateEffect) {
+        let installation = Arc::clone(&self.installation);
+        let wake = Arc::clone(&self.wake);
+        let sender = self.sender.clone();
+        self.start(move || {
+            Some(Action::Update(match effect {
+                UpdateEffect::TidyUpAndCheck => {
+                    if installation.tidy_up() {
+                        // Fails only if the window is gone.
+                        let _ = sender.send(Action::Update(UpdateAction::FailedBefore));
+                        wake();
+                    }
+                    UpdateAction::Checked(installation.check())
+                }
+                UpdateEffect::Check => UpdateAction::Checked(installation.check()),
+                UpdateEffect::Download(offer, progress) => {
+                    let result = installation.download(&offer, &progress, &*wake);
+                    UpdateAction::Downloaded(progress, result.map_err(|error| format!("{error:#}")))
+                }
+                UpdateEffect::Install(package) => {
+                    let result = installation.install(&package);
+                    UpdateAction::Started(result.map_err(|error| format!("{error:#}")))
+                }
+            }))
+        });
     }
 
     /// The next result, if one is ready.
