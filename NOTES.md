@@ -27,9 +27,20 @@
 - 2026-12-23: Measured in the cloud container (release build): about 70 ns per recorded zone; a
   trace with 1.8 million zones loads in 0.1 s. Repeat with the `speed` tests.
 - 2026-12-23: Traces above 50 million events are refused, to protect the memory of the computer.
+- 2026-12-23: The window uses `eframe` with OpenGL (`glow`): smaller than `wgpu`, and it can be tried
+  on a virtual display.
+- 2026-12-23: Two executables, because Windows decides per file whether a console opens.
+- 2026-12-23: Remote control uses standard input and output instead of a network port, so nothing
+  else on the computer can connect. Screenshots come from an own small drawing routine that needs no
+  graphics driver.
+- 2026-12-23: Measured (release build, 1920×1080, cloud container, without the graphics card): moving
+  and zooming with 104,930 zones takes 0.9 ms per picture, 99 % below 4 ms. With 1.8 million
+  zones 1.1 ms and 13 ms. 60 pictures per second allow 16 ms. Repeat with the `speed` tests.
 
 ## Known issues
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
+- The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
+  toolbar shows "ms per picture"; it should stay below 16.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
 
 ## Phase log
@@ -37,3 +48,5 @@
 - **Phase 1** (2026-12-23): file format, recording library, data model, statistics, demo generator
   and the commands `demo` and `stats`. Every part was reviewed and the findings fixed. The ring
   buffer also passed Miri (checks for memory errors) by hand. No window yet.
+- **Phase 2** (2026-12-23): the window with the timeline, loading in the background, tooltip and
+  pinned details, remote control with screenshots.

@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 | Project setup | done |
 | 1 | Foundation, format and demo generator | done |
-| 2 | Interactive timeline viewer | open |
+| 2 | Interactive timeline viewer | done |
 | 3 | Analysis and flame graph | open |
 | 4 | Live connection and C++ header | open |
 | 5 | Installers and automatic updates | open |
@@ -29,12 +29,12 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] A command creates a demo trace and prints its statistics, so the owner can try it
 
 ## Phase 2 – Interactive timeline viewer
-- [ ] Window with a "Load demo" button that shows data at once; open a `.trace` file
-- [ ] Timeline with all threads; zoom and pan at 60 FPS with 100,000 zones (measured)
-- [ ] Coloured bars; tooltip with name, duration in µs/ms and share of the frame
-- [ ] Click pins a zone and shows its details
-- [ ] All UI changes go through the `Action` enum; headless UI tests cover them
-- [ ] `--remote-control` mode with screenshots, usable without a screen
+- [x] Window with a "Load demo" button that shows data at once; open a `.trace` file
+- [x] Timeline with all threads; zoom and pan at 60 FPS with 100,000 zones (measured)
+- [x] Coloured bars; tooltip with name, duration in µs/ms and share of the frame
+- [x] Click pins a zone and shows its details
+- [x] All UI changes go through the `Action` enum; headless UI tests cover them
+- [x] `--remote-control` mode with screenshots, usable without a screen
 
 ## Phase 3 – Analysis and flame graph
 - [ ] Frame-time bar chart at the top, spikes in red; a click jumps to the frame
