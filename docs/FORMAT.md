@@ -19,12 +19,13 @@ bits). `text` is a `varint` byte length followed by UTF-8. Times are nanoseconds
 |---|---|---|
 | tag | u16 | see below |
 | codec | u8 | 0 = raw, 1 = LZ4 block. Raw is always allowed. |
-| flags | u8 | bit 0 = required: a reader that does not know the tag must refuse the trace |
+| flags | u8 | bit 0 = required: a reader that does not know the tag must refuse the trace. Write 0 for the other bits; readers ignore them. |
 | stored length | u32 | at most 16 MiB |
 | raw length | u32 | at most 16 MiB; equals the stored length for raw chunks |
 | checksum | u32 | CRC-32 (as in zip) of the 12 bytes above and the stored bytes |
 
 Unknown chunks are skipped, unless they are marked as required.
+An unknown codec on a known chunk means that the reader is too old for the trace.
 
 | Tag | Chunk | Content |
 |---|---|---|
@@ -33,13 +34,27 @@ Unknown chunks are skipped, unless they are marked as required.
 | 3 | Events | `varint` thread id, `varint` base time, `varint` dropped count, then event records |
 | 4 | End | `varint` end time. The last chunk of a properly finished trace. |
 
-Strings and threads come before the events that use them. They may be repeated.
-Ids are at most 32 bits. The dropped count covers the time since the thread's previous chunk.
+### Ids and names
+- Ids are at most 32 bits. The writer counts them up itself; never use addresses or the thread
+  numbers of the operating system. The id of a finished thread is not used again.
+- Strings and threads come before the events that use them. They may be repeated; the last
+  definition of an id counts.
+- Several string ids may have the same text. Zones, frame series and counters with the same text
+  are the same thing to the user, so readers group by text.
+
+### Events
+- The chunks of one thread are in time order. Chunks of different threads may be mixed freely.
+- Zones may stay open across chunks. A zone without an end lasts until the end of the trace. An
+  end without a begin is ignored (its begin was before the start of a live connection).
+- The dropped count covers the time since the thread's previous chunk. A zone lost with both its
+  begin and its end counts as 1. A writer must never drop only one of the two.
+- A chunk may have a dropped count and no events. Its base time then means nothing.
 
 ## Event record
 
 `u8` kind, `varint` payload length, payload. The payload always starts with a `varint`: the
-nanoseconds since the event before it (since the base time for the first one).
+nanoseconds since the event before it (since the base time for the first one). It cannot be
+negative: if the clock went backwards, write 0.
 
 | Kind | Event | Rest of the payload |
 |---|---|---|
@@ -48,14 +63,18 @@ nanoseconds since the event before it (since the base time for the first one).
 | 3 | Frame mark | `varint` name of the frame series |
 | 4 | Counter | `varint` name, `f64` value |
 
-Unknown kinds are skipped, but their time still counts.
+Unknown kinds up to 127 are skipped, but their time still counts. A reader must refuse a trace
+with an unknown kind from 128 on.
 
 ## Changing the format
 - New fields go at the end of a record. Readers ignore bytes they do not know and use a default
   when the field is missing. New chunks and kinds get new numbers. Raise `minor`.
+- A new kind that starts or ends zones, or changes what other events mean, must be 128 or higher.
+  More data about a zone goes at the end of the payload of kind 1.
 - Numbers are never reused or given a new meaning.
 - Anything else needs a new `major`, and the owner's decision.
 
 ## Damaged and cut-off traces
 A trace without an End chunk was cut off, for example by a crash. Readers keep every complete
-chunk and warn the user. They stop at the first chunk with a wrong checksum.
+chunk and warn the user. They stop at the first chunk with a wrong checksum, an impossible size or
+impossible content. Damage to a length can look like a cut-off trace.

@@ -177,7 +177,7 @@ fn unknown_additions_are_skipped() {
     bytes.extend(plain_chunk(3, 0, &[
         1, 100, 0,
         2, 3, 1, 9, 9,
-        200, 2, 5, 9,
+        127, 2, 5, 9,
         2, 1, 1,
     ]));
     bytes.extend(plain_chunk(4, 0, &[127, 9]));
@@ -213,9 +213,24 @@ fn traces_that_need_a_newer_version_are_refused() {
     required_chunk.extend(plain_chunk(999, 1, b"future"));
     assert!(matches!(read(&required_chunk), Err(ReadError::TooNew)));
 
+    let mut required_event = HEADER.to_vec();
+    required_event.extend(plain_chunk(3, 0, &[1, 0, 0, 128, 1, 0]));
+    assert!(matches!(read(&required_event), Err(ReadError::TooNew)));
+
     let mut unknown_codec = HEADER.to_vec();
     unknown_codec.extend(raw_chunk(4, 77, 0, 1, &[1]));
     assert!(matches!(read(&unknown_codec), Err(ReadError::TooNew)));
+}
+
+#[test]
+fn an_error_is_final() {
+    let mut bytes = HEADER.to_vec();
+    bytes.extend(plain_chunk(999, 1, b"future"));
+    bytes.extend(plain_chunk(4, 0, &[1]));
+    let mut reader = TraceReader::new(&bytes[..]).unwrap();
+    assert!(reader.next_chunk().is_err());
+    assert_eq!(reader.next_chunk().unwrap(), None);
+    assert_eq!(reader.ending(), None);
 }
 
 #[test]
@@ -228,6 +243,9 @@ fn other_files_are_refused() {
     ] {
         assert!(matches!(read(bytes), Err(ReadError::NotATrace)));
     }
+    let mut version_zero = HEADER.to_vec();
+    version_zero[8] = 0;
+    assert!(matches!(read(&version_zero), Err(ReadError::NotATrace)));
     let mut huge_header = HEADER.to_vec();
     huge_header[14] = 1;
     assert!(matches!(read(&huge_header), Err(ReadError::NotATrace)));
@@ -263,7 +281,7 @@ fn every_damaged_byte_is_noticed() {
 
 #[test]
 fn impossible_contents_with_a_valid_checksum_are_damage() {
-    let bad: [Vec<u8>; 7] = [
+    let bad: [Vec<u8>; 8] = [
         plain_chunk(1, 0, &[200]),                  // record length cut off
         plain_chunk(2, 0, &[3, 1, 9, b'T']),        // text longer than its record
         plain_chunk(3, 0, &[1, 0, 0, 1, 1, 0]),     // zone without a name
@@ -271,6 +289,7 @@ fn impossible_contents_with_a_valid_checksum_are_damage() {
         raw_chunk(4, 0, 0, 2, &[1]),                // raw data with two lengths
         raw_chunk(4, 1, 0, 16 * 1024 * 1024, &[1]), // claims to unpack to 16 MiB
         raw_chunk(4, 1, 0, 3, &[0xff, 0xff]),       // broken LZ4 data
+        raw_chunk(4, 1, 0, 100, &[0x10, 1]),        // unpacks to 1 byte instead of 100
     ];
     for chunk in bad {
         let mut bytes = HEADER.to_vec();

@@ -82,7 +82,8 @@ pub struct ThreadDef {
 pub struct EventBlock {
     /// The thread that recorded the events.
     pub thread: ThreadId,
-    /// How many events or zones were lost on this thread since its previous block.
+    /// How many events were lost on this thread since its previous block. A zone lost with both
+    /// its begin and its end counts once.
     pub dropped: u64,
     /// The events in time order.
     pub events: Vec<Event>,

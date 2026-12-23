@@ -40,6 +40,8 @@ pub(crate) mod kind {
     pub(crate) const ZONE_END: u8 = 2;
     pub(crate) const FRAME_MARK: u8 = 3;
     pub(crate) const COUNTER: u8 = 4;
+    /// Readers must refuse a trace with an unknown kind from here on.
+    pub(crate) const FIRST_REQUIRED: u8 = 128;
 }
 
 /// Marks a stored colour as present; the lower 24 bits are red, green, blue.

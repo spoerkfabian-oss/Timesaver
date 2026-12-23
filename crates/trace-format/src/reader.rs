@@ -20,7 +20,8 @@ const MAX_LZ4_RATIO: u32 = 255;
 pub enum Ending {
     /// The recording was finished properly.
     Clean,
-    /// The data stops early, for example because the measured program crashed.
+    /// The data stops early, for example because the measured program crashed. A damaged length
+    /// can look the same.
     CutOff,
     /// A part is damaged. Everything before it was returned.
     Damaged,
@@ -31,11 +32,13 @@ pub enum Ending {
 pub struct TraceReader<R: Read> {
     input: R,
     ending: Option<Ending>,
+    failed: bool,
 }
 
 impl<R: Read> TraceReader<R> {
     /// Reads and checks the header.
     ///
+    /// The input must block until data arrives: a read that times out ends the reading.
     /// Wrap files in a [`std::io::BufReader`]; the reader makes many small reads.
     pub fn new(mut input: R) -> Result<Self, ReadError> {
         let header = read_up_to(&mut input, HEADER_LEN)?;
@@ -48,8 +51,10 @@ impl<R: Read> TraceReader<R> {
         else {
             return Err(ReadError::NotATrace);
         };
-        if u16::from_le_bytes(major) > FORMAT_MAJOR {
-            return Err(ReadError::TooNew);
+        match u16::from_le_bytes(major) {
+            0 => return Err(ReadError::NotATrace),
+            1..=FORMAT_MAJOR => {}
+            _ => return Err(ReadError::TooNew),
         }
         let header_len = u32::from_le_bytes(header_len);
         if !(HEADER_LEN..=MAX_HEADER_LEN).contains(&header_len) {
@@ -60,15 +65,16 @@ impl<R: Read> TraceReader<R> {
         Ok(Self {
             input,
             ending: None,
+            failed: false,
         })
     }
 
     /// The next chunk, or `None` at the end; then [`ending`](Self::ending) says how it ended.
     ///
-    /// Chunks of unknown type are skipped.
+    /// Chunks of unknown type are skipped. After an error there are no more chunks and no ending.
     pub fn next_chunk(&mut self) -> Result<Option<Chunk>, ReadError> {
-        while self.ending.is_none() {
-            match self.read_chunk()? {
+        while self.ending.is_none() && !self.failed {
+            match self.read_chunk().inspect_err(|_| self.failed = true)? {
                 Step::Chunk(chunk) => {
                     if matches!(chunk, Chunk::End(_)) {
                         self.ending = Some(Ending::Clean);
@@ -82,7 +88,8 @@ impl<R: Read> TraceReader<R> {
         Ok(None)
     }
 
-    /// How the trace ended, or `None` while there may be more chunks.
+    /// How the trace ended, or `None` if that is not known: there may be more chunks,
+    /// or reading failed.
     pub fn ending(&self) -> Option<Ending> {
         self.ending
     }
@@ -137,15 +144,35 @@ impl<R: Read> TraceReader<R> {
         let raw = match codec {
             codec::RAW if stored_len == raw_len => Ok(stored),
             codec::LZ4_BLOCK if raw_len <= stored_len.saturating_mul(MAX_LZ4_RATIO) => {
-                lz4_flex::block::decompress(&stored, raw_len as usize).map_err(|_| Malformed)
+                lz4_flex::block::decompress(&stored, raw_len as usize)
+                    .ok()
+                    .filter(|raw| raw.len() as u64 == u64::from(raw_len))
+                    .ok_or(Malformed)
             }
             codec::RAW | codec::LZ4_BLOCK => Err(Malformed),
             _ => return Err(ReadError::TooNew),
         };
-        Ok(match raw.and_then(|raw| decode_chunk(tag, &raw)) {
-            Ok(chunk) => Step::Chunk(chunk),
-            Err(Malformed) => Step::Stop(Ending::Damaged),
-        })
+        Ok(
+            match raw
+                .map_err(DecodeError::from)
+                .and_then(|raw| decode_chunk(tag, &raw))
+            {
+                Ok(chunk) => Step::Chunk(chunk),
+                Err(DecodeError::Malformed) => Step::Stop(Ending::Damaged),
+                Err(DecodeError::TooNew) => return Err(ReadError::TooNew),
+            },
+        )
+    }
+}
+
+enum DecodeError {
+    Malformed,
+    TooNew,
+}
+
+impl From<Malformed> for DecodeError {
+    fn from(_: Malformed) -> Self {
+        Self::Malformed
     }
 }
 
@@ -162,15 +189,15 @@ fn read_up_to(input: &mut impl Read, len: u32) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn decode_chunk(tag: u16, raw: &[u8]) -> Result<Chunk, Malformed> {
+fn decode_chunk(tag: u16, raw: &[u8]) -> Result<Chunk, DecodeError> {
     let mut cursor = Cursor::new(raw);
-    match tag {
-        tag::STRINGS => decode_records(cursor, decode_string).map(Chunk::Strings),
-        tag::THREADS => decode_records(cursor, decode_thread).map(Chunk::Threads),
-        tag::EVENTS => decode_events(cursor).map(Chunk::Events),
-        tag::END => Ok(Chunk::End(Timestamp(cursor.varint()?))),
-        _ => Err(Malformed),
-    }
+    Ok(match tag {
+        tag::STRINGS => Chunk::Strings(decode_records(cursor, decode_string)?),
+        tag::THREADS => Chunk::Threads(decode_records(cursor, decode_thread)?),
+        tag::EVENTS => Chunk::Events(decode_events(cursor)?),
+        tag::END => Chunk::End(Timestamp(cursor.varint()?)),
+        _ => return Err(DecodeError::Malformed),
+    })
 }
 
 fn decode_records<T>(
@@ -200,7 +227,7 @@ fn decode_thread(mut record: Cursor) -> Result<ThreadDef, Malformed> {
     })
 }
 
-fn decode_events(mut cursor: Cursor) -> Result<EventBlock, Malformed> {
+fn decode_events(mut cursor: Cursor) -> Result<EventBlock, DecodeError> {
     let thread = ThreadId(cursor.id()?);
     let mut time = cursor.varint()?;
     let dropped = cursor.varint()?;
@@ -222,6 +249,7 @@ fn decode_events(mut cursor: Cursor) -> Result<EventBlock, Malformed> {
                 name: StringId(payload.id()?),
                 value: f64::from_le_bytes(payload.array()?),
             },
+            kind::FIRST_REQUIRED.. => return Err(DecodeError::TooNew),
             _ => continue,
         };
         events.push(Event {
