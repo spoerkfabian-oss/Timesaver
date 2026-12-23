@@ -69,8 +69,11 @@ with `--features profiling`:
 profiling = ["dep:trace-client"]
 
 [dependencies]
-trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", tag = "v0.1.0", optional = true }
+trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", branch = "main", optional = true }
 ```
+
+There are no fixed versions yet. `Cargo.lock` remembers the exact state, and `cargo update -p trace-client`
+fetches the newest one.
 
 A small module keeps the rest of your code free of `#[cfg]`. Without the feature nothing is left of it:
 

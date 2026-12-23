@@ -14,11 +14,15 @@ use egui::{CentralPanel, Key, Panel, RichText, Ui};
 
 use crate::state::{Action, State};
 
+/// The timeline keeps at least this height next to an open analysis panel.
+const MIN_TIMELINE: f32 = 80.0;
+
 /// Draws one frame and returns the actions of the user.
 pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<Action> {
     let mut actions = Vec::new();
     Panel::top("toolbar").show(ui, |ui| toolbar::show(state, ui, cpu_seconds, &mut actions));
     if let Some(document) = &state.document {
+        let mut free = ui.available_height() - MIN_TIMELINE;
         // Always there and of the same height. If it came with the first click, it could cover
         // the bar that the user is double-clicking.
         Panel::bottom("details")
@@ -26,17 +30,19 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
             .show(ui, |ui| {
                 details::panel(document, state.pinned, ui, &mut actions)
             });
-        if let Some(tab) = state.tab {
-            Panel::bottom("analysis")
-                .exact_size(analysis::HEIGHT)
-                .show(ui, |ui| {
-                    analysis::panel(state, document, tab, ui, &mut actions)
-                });
-        }
+        free -= details::HEIGHT;
         if !document.trace.frame_series.is_empty() {
             Panel::top("chart")
                 .exact_size(chart::HEIGHT)
                 .show(ui, |ui| chart::show(state, document, ui, &mut actions));
+            free -= chart::HEIGHT;
+        }
+        if let Some(tab) = state.tab {
+            Panel::bottom("analysis")
+                .exact_size(free.clamp(analysis::MIN_HEIGHT, analysis::HEIGHT))
+                .show(ui, |ui| {
+                    analysis::panel(state, document, tab, ui, &mut actions)
+                });
         }
     }
     CentralPanel::no_frame().show(ui, |ui| match &state.document {

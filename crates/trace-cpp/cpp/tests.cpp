@@ -1,13 +1,14 @@
 // C++ test program, run by crates/trace-cpp/tests/cpp.rs:
 //   tests encode PATH     fixed definitions and events through the encoder only
 //   tests record PATH     four threads with zones and frame marks into a file
+//   tests second PATH     a second start_file must not touch the file of the running session
+//   tests lost -          threads registered while the output breaks are all let go
 //   tests overflow PATH   a buffer of 16 events overflows; zones must stay balanced
 //   tests noalloc PATH    recording neither allocates nor frees (file and waiting live session)
 //   tests live PORT       streams to a viewer at 127.0.0.1:PORT once it is connected
 //   tests reconnect PORT  keeps recording while the viewer hangs up and comes back
 //   tests adopt PATH      threads that the program does not start itself use a prepared buffer
 //   tests exit PATH       ends without finish(), writes PATH-ü.trace
-//   tests lost -          a failed write while threads are added loses none of them
 //   tests restart PORT    finish() on one thread while another starts the next session
 #define TIMESAVER_IMPLEMENTATION
 #include "trace_client.hpp"
@@ -17,6 +18,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <memory>
 #include <new>
 #include <string>
 #include <thread>
@@ -140,6 +143,60 @@ int Record(const char* path)
             return Fail("finish");
     }
     return 0;
+}
+
+// ---- second ------------------------------------------------------------------------------------
+
+long Size(const char* path)
+{
+    // Not by opening it: Windows does not let two open the file.
+    std::error_code error;
+    const auto      size = std::filesystem::file_size(path, error);
+    return error ? -1 : static_cast<long>(size);
+}
+
+int Second(const char* path)
+{
+    if (!timesaver::start_file(path))
+        return Fail("start_file");
+    timesaver::register_thread("Main");
+    // Until a part of the trace is in the file.
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (Size(path) < 1) {
+        if (std::chrono::steady_clock::now() > give_up)
+            return Fail("nothing was written");
+        TS_ZONE("Update");
+    }
+    if (timesaver::start_file(path))
+        return Fail("a second session started");
+    if (Size(path) < 1)
+        return Fail("the second start emptied the file");
+    return timesaver::finish() ? 0 : Fail("finish");
+}
+
+// ---- lost --------------------------------------------------------------------------------------
+
+/// Takes the header of a trace and nothing else.
+class BrokenOut final : public timesaver::detail::Output {
+public:
+    bool Write(const std::uint8_t*, std::size_t size) override { return size == 16; }
+};
+
+int Lost()
+{
+    using namespace timesaver::detail;
+    Drainer drainer(std::make_unique<BrokenOut>(), 0);
+    Ring*   rings[] = {new Ring(16, 1, 0, "First"), new Ring(16, 1, 1, "Second"), new Ring(16, 1, 2, "Third")};
+    for (Ring* ring : rings)
+        drainer.Add(ring);
+    drainer.Pump(false, std::chrono::steady_clock::now());
+    bool all = drainer.Failed();
+    for (Ring* ring : rings) {
+        // Only this test still owns it; a forgotten thread would still have two owners.
+        all = all && ring->refs.load() == 1;
+        ring->Release();
+    }
+    return all ? 0 : Fail("a thread was forgotten");
 }
 
 // ---- overflow ----------------------------------------------------------------------------------
@@ -362,39 +419,6 @@ int ExitWithoutFinish(const char* path)
     return 0;
 }
 
-// ---- lost --------------------------------------------------------------------------------------
-
-/// Takes the header, then fails.
-class BrokenOut final : public timesaver::detail::Output {
-public:
-    bool Write(const std::uint8_t*, std::size_t) override { return m_writes++ == 0; }
-
-private:
-    int m_writes = 0;
-};
-
-int Lost()
-{
-    using namespace timesaver::detail;
-    Ring* const rings[] = {new Ring(16, 1, 0, "A"), new Ring(16, 1, 1, "B"), new Ring(16, 1, 2, "C")};
-    {
-        Drainer drainer(std::make_unique<BrokenOut>(), 0);
-        if (drainer.Failed())
-            return Fail("the header was not taken");
-        for (Ring* ring : rings)
-            drainer.Add(ring);
-        drainer.Pump(true, std::chrono::steady_clock::now());
-        if (!drainer.Failed())
-            return Fail("the write did not fail");
-    }
-    for (Ring* ring : rings) {
-        if (ring->refs.load() != 1) // only our own
-            return Fail("a thread was lost");
-        ring->Release();
-    }
-    return 0;
-}
-
 // ---- restart -----------------------------------------------------------------------------------
 
 int Restart(const char* free_port)
@@ -419,12 +443,16 @@ int Restart(const char* free_port)
 int main(int argc, char** argv)
 {
     if (argc < 3)
-        return Fail("usage: tests encode|record|overflow|noalloc|live|reconnect|adopt|exit|lost|restart ARG [ARG]");
+        return Fail("usage: tests encode|record|second|lost|overflow|noalloc|live|reconnect|adopt|exit|restart ARG [ARG]");
     const std::string mode = argv[1];
     if (mode == "encode")
         return Encode(argv[2]);
     if (mode == "record")
         return Record(argv[2]);
+    if (mode == "second")
+        return Second(argv[2]);
+    if (mode == "lost")
+        return Lost();
     if (mode == "overflow")
         return Overflow(argv[2]);
     if (mode == "noalloc" && argc >= 4)
@@ -437,8 +465,6 @@ int main(int argc, char** argv)
         return Adopt(argv[2]);
     if (mode == "exit")
         return ExitWithoutFinish(argv[2]);
-    if (mode == "lost")
-        return Lost();
     if (mode == "restart")
         return Restart(argv[2]);
     return Fail("unknown mode");

@@ -13,9 +13,10 @@ use std::thread;
 
 use anyhow::{Context, Result, bail};
 use trace_core::live::{LiveStats, SecondReport};
-use trace_format::{Ending, TraceReader};
+use trace_format::{Ending, ReadError, TraceReader};
 
 use crate::format::duration;
+use crate::stream::HEADER_TIMEOUT;
 
 /// Settings of `trace-app live`.
 #[derive(Debug, PartialEq)]
@@ -92,12 +93,16 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
             }
             None => None,
         };
+        // Something that connects and stays silent must not keep others out.
+        stream.set_read_timeout(Some(HEADER_TIMEOUT))?;
+        let connection = stream.try_clone()?;
         let mut tee = Tee {
             input: stream,
             copy,
             error: None,
         };
-        receive(&mut tee, out)?;
+        // From then on it may be silent for as long as it likes.
+        receive(&mut tee, || connection.set_read_timeout(None), out)?;
         if let Some((error, path)) = tee.error {
             writeln!(
                 out,
@@ -113,16 +118,30 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// Reads one connection to its end.
-fn receive(input: impl Read, out: &mut impl Write) -> Result<()> {
+/// Reads one connection to its end. Calls `begun` once the input has proved to be a trace.
+fn receive(
+    input: impl Read,
+    begun: impl FnOnce() -> io::Result<()>,
+    out: &mut impl Write,
+) -> Result<()> {
     let mut stats = LiveStats::default();
     let mut reader = match TraceReader::new(input) {
         Ok(reader) => reader,
+        Err(ReadError::Io(error))
+            if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            writeln!(
+                out,
+                "No trace arrived in time, so the connection was closed."
+            )?;
+            return Ok(());
+        }
         Err(error) => {
             writeln!(out, "This was no trace ({error}).")?;
             return Ok(());
         }
     };
+    begun()?;
     loop {
         match reader.next_chunk() {
             Ok(Some(chunk)) => print(out, &stats.add(chunk))?,
@@ -340,7 +359,20 @@ mod tests {
     #[test]
     fn something_that_is_no_trace_is_reported() {
         let mut out = Vec::new();
-        receive(&b"GET / HTTP/1.1\r\n\r\n"[..], &mut out).unwrap();
+        let begun = || panic!("this was no trace");
+        receive(&b"GET / HTTP/1.1\r\n\r\n"[..], begun, &mut out).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("no trace"));
+    }
+
+    #[test]
+    fn the_start_of_a_trace_is_announced_once() {
+        let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
+        let mut lifted = 0;
+        let begun = || {
+            lifted += 1;
+            Ok(())
+        };
+        receive(&trace[..], begun, &mut Vec::new()).unwrap();
+        assert_eq!(lifted, 1);
     }
 }

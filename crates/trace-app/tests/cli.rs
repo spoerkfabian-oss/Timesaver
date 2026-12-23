@@ -184,7 +184,7 @@ fn the_viewer_and_the_client_agree_on_the_port() {
 
 #[test]
 fn live_turns_a_second_program_away_while_one_is_shown() {
-    use std::io::{BufRead, BufReader, Read};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpStream;
     use std::process::Stdio;
 
@@ -203,7 +203,10 @@ fn live_turns_a_second_program_away_while_one_is_shown() {
         .unwrap_or_else(|| panic!("no address in {first:?}"))
         .to_owned();
 
-    let shown = TcpStream::connect(&address).unwrap();
+    let mut shown = TcpStream::connect(&address).unwrap();
+    // The header of a trace, so that it may stay silent afterwards.
+    let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
+    shown.write_all(&trace[..16]).unwrap();
     let mut connected = String::new();
     out.read_line(&mut connected).unwrap(); // empty line
     out.read_line(&mut connected).unwrap();
@@ -226,4 +229,43 @@ fn live_refuses_an_existing_save_file_before_listening() {
     assert!(!ok && error.contains("--force"), "{error}");
     assert!(!out.contains("Listening"), "{out}");
     assert_eq!(fs::read(&file.0).unwrap(), b"keep me");
+}
+
+#[test]
+fn live_lets_go_of_a_silent_connection() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+    use std::process::Stdio;
+
+    let mut viewer = Command::new(env!("CARGO_BIN_EXE_trace-app"))
+        .args(["live", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(viewer.stdout.take().unwrap()).lines();
+    let first = lines.next().unwrap().unwrap();
+    let address = first.split_whitespace().nth(2).unwrap();
+    let address: std::net::SocketAddr = address.trim_end_matches('.').parse().unwrap();
+
+    let silent = TcpStream::connect(address).unwrap();
+    let let_go = lines.any(|line| line.unwrap().contains("No trace arrived"));
+    // The viewer may still turn away the first tries after that. A connection it keeps ends with it.
+    let program = std::thread::spawn(move || {
+        while let Ok(mut stream) = TcpStream::connect(address) {
+            let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
+            let _ = stream.write_all(&trace[..16]);
+            let _ = stream.read(&mut [0]);
+        }
+    });
+    let mut next = lines
+        .map(Result::unwrap)
+        .filter(|line| line.contains("connection"));
+    let found = next
+        .next()
+        .is_some_and(|line| line.contains("connection 2"));
+    viewer.kill().unwrap();
+    viewer.wait().unwrap();
+    program.join().unwrap();
+    drop(silent);
+    assert!(let_go && found);
 }

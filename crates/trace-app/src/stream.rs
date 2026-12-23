@@ -25,7 +25,7 @@ const REST: u32 = 4;
 /// A recording stops here: a few copies of it are in memory at the same time.
 const MAX_EVENTS: usize = 10_000_000;
 /// A program has to begin its trace within this time, or it is not one of ours.
-const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long waking up the listener may take.
 const WAKE_TIMEOUT: Duration = Duration::from_millis(200);
 
