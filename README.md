@@ -7,11 +7,14 @@ It shows what each thread did, how long it took, and which frames stuttered.
 Runs on Windows 10/11 and Linux.
 
 ## Status
-The window shows a trace as a timeline. Above it you see how long
-each frame took, below it a flame graph, the top 10 time consumers and a comparison of two frames. See [ROADMAP.md](ROADMAP.md).
+The window shows a trace as a timeline. Above it you see how long each frame took, below it a flame
+graph, the top 10 time consumers and a comparison of two frames. Running programs can be watched live
+on the command line; the live view in the window is still missing. See [ROADMAP.md](ROADMAP.md).
 
 ## Build
 Install Rust from <https://rustup.rs>. The right version is picked automatically.
+A C++ compiler is needed too, for the tests of the C++ client (on Windows the Visual Studio Build Tools,
+which Rust asks for anyway; on Debian and Ubuntu the package `g++`).
 
 ```bash
 cargo build --workspace
@@ -76,6 +79,25 @@ session.handle().register_thread("Main");
 trace_client::frame_mark!();
 session.finish()?;
 ```
+
+### Watch it live
+Start the viewer first. It prints a summary every second; Ctrl+C stops it:
+
+```bash
+cargo run --release -p trace-app -- live
+```
+
+Then start a pretend game in a second console:
+
+```bash
+cargo run --release -p trace-client --example live_demo
+```
+
+Your own program streams with `Session::live()` instead of `Session::start("my.trace")`. Add
+`--save my.trace` to the viewer to keep the trace and open it in the window later.
+
+## Measure your own C++ program
+Use the single header `cpp/trace_client.hpp`. See [cpp/README.md](cpp/README.md).
 
 ## Checks
 Run all checks (formatter, linter, tests):

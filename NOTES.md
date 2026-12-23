@@ -10,6 +10,10 @@
 | 2026-12-23 | Name: "Timesaver". The repository is public, so updates need no login. |
 | 2026-12-23 | Licence: MIT or Apache-2.0, as the user prefers. Crates keep `publish = false` for now. |
 
+## Waiting for the owner
+- **Live view in the window.** `trace-app live` prints text only. Recommended: show it in the window
+  too, before phase 4 counts as done.
+
 ## Technical decisions
 - 2026-12-23: Rust is pinned to 1.97.0. It is new enough for current `eframe` (needs 1.95).
 - 2026-12-23: CI runs on Windows and Linux, because Windows is the first target.
@@ -32,6 +36,13 @@
 - 2026-12-23: Measured (release build, 1920×1080, cloud container, without the graphics card): moving
   and zooming with 104,930 zones takes 0.9 ms per picture, 99 % below 4 ms. With 1.8 million
   zones 1.1 ms and 13 ms. 60 pictures per second allow 16 ms. Repeat with the `speed` tests.
+- 2026-12-23: Live data goes over TCP on `127.0.0.1` only, port 47800. The viewer listens and the
+  program connects, so a program without a viewer only tries once a second. Each connection is a
+  whole trace, so it can be saved as a normal file.
+- 2026-12-23: The C++ client is one header without dependencies (C++17). It is off unless
+  `ENABLE_TIMESAVER` is defined.
+- 2026-12-23: One spike rule everywhere: longer than 1.5 × the median (`frames::is_spike`). The
+  window takes the median of the whole trace, the live view that of the current second.
 
 ## Known issues
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
@@ -48,3 +59,5 @@
   pinned details, remote control with screenshots.
 - **Phase 3** (2026-12-23): chart of frame times, flame graph, top 10 and comparison of two frames.
   Three coders worked in parallel. The chart knows a spike as a frame longer than 1.5 × the median.
+- **Phase 4, first part** (2026-12-23): live connection, `trace-app live` and the C++ header. Built on
+  its own branch at the same time as phase 3, then joined with it. The live view in the window is open.
