@@ -103,9 +103,9 @@ impl Loader {
         self.start(move || {
             Some(Action::Update(match effect {
                 UpdateEffect::TidyUpAndCheck => {
-                    if installation.tidy_up() {
+                    if let Some(reason) = installation.tidy_up() {
                         // Fails only if the window is gone.
-                        let _ = sender.send(Action::Update(UpdateAction::FailedBefore));
+                        let _ = sender.send(Action::Update(UpdateAction::FailedBefore(reason)));
                         wake();
                     }
                     UpdateAction::Checked(installation.check())

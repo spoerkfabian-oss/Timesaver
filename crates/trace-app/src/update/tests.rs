@@ -196,7 +196,7 @@ fn a_failed_update_is_reported_once_and_old_files_are_deleted() {
         fs::create_dir_all(work.join(name)).unwrap();
         fs::write(work.join(name).join("file"), "").unwrap();
     }
-    fs::write(work.join("failed"), "").unwrap();
+    fs::write(work.join("failed"), "disk full").unwrap();
     let start = |installation: &Installation| {
         let mut program = Headless::new(vec2(1000.0, 700.0), 1.0);
         program.app.loader.installation = Arc::new(installation.clone());
@@ -205,7 +205,10 @@ fn a_failed_update_is_reported_once_and_old_files_are_deleted() {
         program
     };
     let program = start(&installation);
-    assert!(shows(&program, "The last update was not installed"));
+    assert!(shows(
+        &program,
+        "The last update was not installed (disk full)."
+    ));
     assert!(!shows(&start(&installation), "The last update"));
     // Build 12 may still be waiting for the password.
     let left = || -> Vec<_> {
@@ -214,7 +217,7 @@ fn a_failed_update_is_reported_once_and_old_files_are_deleted() {
     };
     assert_eq!(left(), ["build-12"]);
     let later = SystemTime::now() + Duration::from_secs(25 * 60 * 60);
-    assert!(!installation.tidy_up_at(later));
+    assert_eq!(installation.tidy_up_at(later), None);
     assert!(left().is_empty());
 }
 
@@ -330,15 +333,16 @@ fn a_portable_folder_gets_the_new_files() {
     let program = download(installation.clone());
     let package = package(&program);
     let mut install = installation.command(package, ended_process()).unwrap();
-    assert!(install.status().unwrap().success());
+    let result = install.status().unwrap();
+    let failed = folder.0.join("work").join("failed");
+    assert_eq!(fs::read_to_string(&failed).ok(), None);
+    assert!(result.success());
     let read = |name: &str| fs::read_to_string(target.join(name)).unwrap();
     assert_eq!(read("build.txt"), "12\n");
     assert_eq!(
         (read("inner/file"), read("mine")),
         ("new".into(), "stays".into())
     );
-    let failed = folder.0.join("work").join("failed");
-    assert!(!failed.exists());
 
     fs::write(&package.file, "no archive").unwrap();
     let mut install = installation.command(package, ended_process()).unwrap();

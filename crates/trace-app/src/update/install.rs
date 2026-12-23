@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::{Installation, Kind, Package};
 
-/// The script leaves this file behind if installing failed.
+/// The script leaves this file behind if installing failed, on Windows with the reason inside.
 const FAILED: &str = "failed";
 /// Files of an update that is still waiting for the password are younger than this.
 const OLD: Duration = Duration::from_secs(24 * 60 * 60);
@@ -37,18 +37,22 @@ impl Installation {
         Ok(folder)
     }
 
-    /// Deletes what earlier updates left behind. Returns whether the last one failed.
-    pub(crate) fn tidy_up(&self) -> bool {
+    /// Deletes what earlier updates left behind. Returns the reason if the last one failed, which
+    /// can be empty.
+    pub(crate) fn tidy_up(&self) -> Option<String> {
         self.tidy_up_at(SystemTime::now())
     }
 
-    pub(super) fn tidy_up_at(&self, now: SystemTime) -> bool {
+    pub(super) fn tidy_up_at(&self, now: SystemTime) -> Option<String> {
         // A copy without a number does not update itself. It must not touch the files of one that
         // does.
         let (Some(work), Some(current)) = (&self.work, self.build) else {
-            return false;
+            return None;
         };
-        let failed = fs::remove_file(work.join(FAILED)).is_ok();
+        let failed = work.join(FAILED);
+        let reason = fs::read(&failed).ok();
+        // If it cannot be deleted, the message comes again.
+        let _ = fs::remove_file(&failed);
         for entry in fs::read_dir(work).into_iter().flatten().flatten() {
             let name = entry.file_name();
             let build = name.to_str().and_then(|name| name.strip_prefix("build-"));
@@ -63,7 +67,7 @@ impl Installation {
                 let _ = fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path));
             }
         }
-        failed
+        reason.map(|reason| String::from_utf8_lossy(&reason).trim().to_owned())
     }
 
     /// Starts the script that installs `package` after this program has ended.
@@ -155,9 +159,10 @@ fn script(kind: Kind, paths: &Paths, process: u32) -> String {
             // robocopy waits for files that are still in use. From 8 on its result means failure.
             let install = format!(
                 "  if (Test-Path -LiteralPath {files}) {{ Remove-Item -LiteralPath {files} -Recurse -Force }}\r\n  \
-                   Expand-Archive -LiteralPath {file} -DestinationPath {files}\r\n  \
+                   Add-Type -AssemblyName System.IO.Compression.FileSystem\r\n  \
+                   [IO.Compression.ZipFile]::ExtractToDirectory({file}, {files})\r\n  \
                    robocopy {files} {folder} /E /R:15 /W:1 /NFL /NDL /NJH /NJS | Out-Null\r\n  \
-                   if ($LASTEXITCODE -ge 8) {{ throw 'copy' }}\r\n  \
+                   if ($LASTEXITCODE -ge 8) {{ throw \"robocopy: $LASTEXITCODE\" }}\r\n  \
                    Remove-Item -LiteralPath {files} -Recurse -Force\r\n"
             );
             windows(&install, paths, process)
@@ -167,7 +172,7 @@ fn script(kind: Kind, paths: &Paths, process: u32) -> String {
             // Shows only its progress, and does not bring back a deleted icon on the desktop.
             let install = format!(
                 "  $setup = Start-Process -FilePath {file} -ArgumentList '/P', '/NS' -Wait -PassThru\r\n  \
-                   if ($setup.ExitCode -ne 0) {{ throw 'setup' }}\r\n"
+                   if ($setup.ExitCode -ne 0) {{ throw \"setup: $($setup.ExitCode)\" }}\r\n"
             );
             windows(&install, paths, process)
         }
@@ -200,7 +205,7 @@ fn windows(install: &str, paths: &Paths, process: u32) -> String {
            $others = Get-Process -Name timesaver, trace-app -ErrorAction SilentlyContinue\r\n  \
            if ($others) {{ $others | Wait-Process -Timeout {OTHERS_SECONDS} }}\r\n\
          {install}}} catch {{\r\n  \
-           [IO.File]::WriteAllText({failed}, '')\r\n\
+           [IO.File]::WriteAllText({failed}, \"$_\")\r\n\
          }}\r\n\
          Start-Process -FilePath {program}\r\n"
     )

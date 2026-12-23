@@ -12,8 +12,8 @@ pub(crate) enum UpdateAction {
     /// The user wants to know whether there is an update.
     Check,
     Checked(Result<Option<Offer>, String>),
-    /// The update before this start could not be installed.
-    FailedBefore,
+    /// The update before this start could not be installed, maybe with a reason.
+    FailedBefore(String),
     Download,
     Downloaded(Arc<Progress>, Result<Package, String>),
     /// Close the program and install.
@@ -93,14 +93,18 @@ impl Updates {
                     Ok(None) | Err(_) => {}
                 }
             }
-            UpdateAction::FailedBefore => {
-                let reason = if cfg!(windows) {
+            UpdateAction::FailedBefore(reason) => {
+                let hint = if cfg!(windows) {
                     "Close all other Timesaver windows first"
                 } else {
                     "The password window was closed, or the system reported an error"
                 };
+                let reason = match &*reason {
+                    "" => String::new(),
+                    reason => format!(" ({reason})"),
+                };
                 self.notice = Some(format!(
-                    "The last update was not installed. {reason}. {TRY_AGAIN}"
+                    "The last update was not installed{reason}. {hint}. {TRY_AGAIN}"
                 ));
             }
             UpdateAction::Download => {
