@@ -21,6 +21,9 @@
   layout instead of a serialisation library, so that a C++ header can write it. Each chunk is
   compressed on its own, so a crash loses little.
 - 2026-12-23: The colour belongs to the name, not to each zone. That costs nothing while recording.
+- 2026-12-23: `allocation-counter` (test only) counts allocations per thread, so `unsafe` stays
+  limited to the ring buffer module.
+- 2026-12-23: There is no global recorder. Programs keep the `Session` and pass its `Handle` on.
 
 ## Known issues
 None.

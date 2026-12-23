@@ -25,6 +25,17 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
          └──► Action ──► one place that applies it
 ```
 
+## How recording works (`trace-client`)
+- `Session` owns the background thread. `Handle::register_thread` gives the current thread its own
+  ring buffer (32 bytes per event). Unregistered threads record nothing.
+- **Names** are constants. The hot path stores only their address; the background thread gives
+  each different text a `StringId`. `Name::intern` is for names built at run time (setup only).
+- **Balance:** a zone begins only if its end is sure to fit too. So a full buffer loses whole
+  zones, never just an end. A lost zone counts as one drop.
+- **Background thread:** looks into the buffers every 10 ms; recording threads never wake it. It
+  writes full blocks at once and the rest every 250 ms.
+- **Finish** never waits for the measured threads. Zones still open have no end in the file.
+
 ## Rules
 1. Dependencies point one way only, as in the table above.
 2. `trace-core` knows nothing about windows, `egui` or `trace-app`.

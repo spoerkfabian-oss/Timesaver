@@ -1,0 +1,87 @@
+//! Records zones, frame marks and counters from real-time programs into a `.trace` file.
+//!
+//! ```
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let path = std::env::temp_dir().join(format!("trace-client-doc-{}.trace", std::process::id()));
+//! use trace_client::{Session, counter, frame_mark, zone};
+//!
+//! let session = Session::start(&path)?;
+//! session.handle().register_thread("Main");
+//!
+//! for _ in 0..3 {
+//!     zone!("Frame work");
+//!     {
+//!         zone!("Physics", color: (80, 160, 255));
+//!     }
+//!     counter!("Draw calls", 1250.0);
+//!     frame_mark!();
+//! }
+//!
+//! session.finish()?;
+//! # std::fs::remove_file(&path)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Real-time threads
+//! `zone!`, `frame_mark!` and `counter!` never allocate, lock, wait, do I/O or panic.
+//! On a thread that is not registered they do nothing.
+//! [`Handle::register_thread`] and [`Name::intern`] are for setup: they allocate, so call them
+//! before the real-time loop starts.
+//!
+//! When a thread records faster than the background thread can write, events are dropped and
+//! counted. Zones always stay balanced.
+
+mod drain;
+mod name;
+mod recorder;
+mod ring;
+mod session;
+
+pub use name::Name;
+pub use recorder::{ZoneGuard, begin_zone, mark_frame, record_counter};
+pub use session::{Config, Handle, Session};
+pub use trace_format::{Color, WriteError};
+
+/// Measures from here to the end of the surrounding block.
+///
+/// `zone!("Physics")`, or with a colour `zone!("Physics", color: (80, 160, 255))`.
+/// The name must be a constant; use [`begin_zone`] with [`Name::intern`] for other names.
+#[macro_export]
+macro_rules! zone {
+    ($text:expr) => {
+        let _guard = {
+            static NAME: $crate::Name = $crate::Name::new($text);
+            $crate::begin_zone(&NAME)
+        };
+    };
+    ($text:expr, color: ($r:expr, $g:expr, $b:expr)) => {
+        let _guard = {
+            static NAME: $crate::Name = $crate::Name::new($text).with_color($r, $g, $b);
+            $crate::begin_zone(&NAME)
+        };
+    };
+}
+
+/// Marks the end of a frame. Call it once per frame, always on the same thread.
+///
+/// `frame_mark!()` uses the series "Frame"; `frame_mark!("Audio block")` starts another one.
+#[macro_export]
+macro_rules! frame_mark {
+    () => {
+        $crate::frame_mark!("Frame")
+    };
+    ($text:expr) => {{
+        static NAME: $crate::Name = $crate::Name::new($text);
+        $crate::mark_frame(&NAME)
+    }};
+}
+
+/// Records a value (`f64`), for example `counter!("Audio load %", load)`.
+#[macro_export]
+macro_rules! counter {
+    ($text:expr, $value:expr) => {{
+        static NAME: $crate::Name = $crate::Name::new($text);
+        $crate::record_counter(&NAME, $value)
+    }};
+}

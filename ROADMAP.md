@@ -19,10 +19,10 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] `trace-format`: typed ids, events, versioned header; write and read give the same data back
 - [x] Damaged, cut-off or too-new files give a clear error, never a crash
 - [x] A stored sample file is read by a test, so later versions keep loading old traces
-- [ ] `trace-client`: zones, frame marks and counters go through one lock-free ring buffer per thread
-- [ ] A test proves that the hot path does not allocate
-- [ ] A full buffer drops and counts events; it never waits
-- [ ] A background thread compresses the events and writes the `.trace` file
+- [x] `trace-client`: zones, frame marks and counters go through one lock-free ring buffer per thread
+- [x] A test proves that the hot path does not allocate
+- [x] A full buffer drops and counts events; it never waits
+- [x] A background thread compresses the events and writes the `.trace` file
 - [ ] `trace-core`: loads a trace into threads, nested zones, frames and counters
 - [ ] Frame statistics (min, max, average, p50/p95/p99), top time consumers, comparison of two frames
 - [ ] Demo generator: render, physics and audio threads with deliberate spikes; same seed, same data
