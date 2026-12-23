@@ -94,9 +94,13 @@ impl Updates {
                 }
             }
             UpdateAction::FailedBefore => {
+                let reason = if cfg!(windows) {
+                    "Close all other Timesaver windows first"
+                } else {
+                    "The password window was closed, or the system reported an error"
+                };
                 self.notice = Some(format!(
-                    "The last update was not installed: the password window was closed, or the \
-                     system reported an error. {TRY_AGAIN}"
+                    "The last update was not installed. {reason}. {TRY_AGAIN}"
                 ));
             }
             UpdateAction::Download => {

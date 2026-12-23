@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
 use super::{Installation, Kind, Package};
 
@@ -14,6 +14,8 @@ use super::{Installation, Kind, Package};
 const FAILED: &str = "failed";
 /// Files of an update that is still waiting for the password are younger than this.
 const OLD: Duration = Duration::from_secs(24 * 60 * 60);
+/// On Windows, how long other windows of the program have to close.
+const OTHERS_SECONDS: u32 = 15;
 
 impl Installation {
     /// The folder for downloads. Creates it, for this user only.
@@ -66,6 +68,11 @@ impl Installation {
 
     /// Starts the script that installs `package` after this program has ended.
     pub(crate) fn install(&self, package: &Package) -> Result<()> {
+        // Another window tidies up old downloads.
+        ensure!(
+            package.file.exists(),
+            "the downloaded file is gone; download it again"
+        );
         let mut command = self.command(package, std::process::id())?;
         command
             .stdin(Stdio::null())
@@ -183,11 +190,16 @@ fn windows(install: &str, paths: &Paths, process: u32) -> String {
     let [failed, program] = [&paths.failed, &paths.program].map(|path| quote_powershell(path));
     // Windows PowerShell takes a file without the mark at the beginning for an old encoding, and
     // would not find folders like "Jürgen".
+    // The setup would end other windows without asking, and files in use cannot be replaced. So
+    // nothing is installed while another Timesaver is open.
     format!(
         "\u{feff}$ErrorActionPreference = 'Stop'\r\n\
          $ProgressPreference = 'SilentlyContinue'\r\n\
          Wait-Process -Id {process} -ErrorAction SilentlyContinue\r\n\
-         try {{\r\n{install}}} catch {{\r\n  \
+         try {{\r\n  \
+           $others = Get-Process -Name timesaver, trace-app -ErrorAction SilentlyContinue\r\n  \
+           if ($others) {{ $others | Wait-Process -Timeout {OTHERS_SECONDS} }}\r\n\
+         {install}}} catch {{\r\n  \
            [IO.File]::WriteAllText({failed}, '')\r\n\
          }}\r\n\
          Start-Process -FilePath {program}\r\n"

@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -95,8 +95,10 @@ impl Installation {
         let folder = self.private_work_folder()?;
         let folder = folder.join(format!("build-{}", offer.build));
         fs::create_dir_all(&folder).context("the download could not be saved")?;
-        // Another window may download too.
-        let part = folder.join(format!("{}.part", std::process::id()));
+        // Another window may download too, and a cancelled download may still wait for the network.
+        static NUMBER: AtomicU32 = AtomicU32::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let part = folder.join(format!("{}-{number}.part", std::process::id()));
         let result = fetch(&self.newest, offer, &part, progress, wake);
         let file = folder.join(offer.kind.file_name());
         let result = result

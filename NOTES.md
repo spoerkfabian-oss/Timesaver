@@ -61,7 +61,7 @@
 ## Known issues
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has
   not been tried on real computers yet, nor on Fedora.
-- An update of the portable folder fails if another Timesaver of that folder is still open. The next start says so.
+- On Windows an update is not installed while another Timesaver window is open. The next start says so.
 - The Rust client has no `prepare_thread` yet. The audio callbacks of Musiton, Ambiton and Soundify may need it.
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The

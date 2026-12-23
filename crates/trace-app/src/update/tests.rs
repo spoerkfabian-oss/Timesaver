@@ -219,6 +219,18 @@ fn a_failed_update_is_reported_once_and_old_files_are_deleted() {
 }
 
 #[test]
+fn a_download_that_is_gone_is_not_installed() {
+    let folder = Folder::new("gone");
+    let newest = release(Kind::Setup, b"good", b"good");
+    let mut program = download(folder.installation(Kind::Setup, newest));
+    fs::remove_file(&package(&program).file).unwrap();
+    click(&mut program, "Restart and update");
+    program.wait();
+    assert!(shows(&program, "download it again"));
+    assert!(!updates(&program).quit);
+}
+
+#[test]
 fn later_hides_the_offer() {
     let folder = Folder::new("later");
     let newest = release(Kind::Setup, b"good", b"good");
@@ -279,9 +291,17 @@ fn linux_packages_are_installed_and_the_program_starts_again() {
     }
 }
 
+/// The scripts for Windows look for other programs called `timesaver`, so one test at a time.
+#[cfg(windows)]
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 #[cfg(windows)]
 #[test]
 fn a_portable_folder_gets_the_new_files() {
+    let _alone = alone();
     let folder = Folder::new("portable");
     let new = folder.0.join("new");
     fs::create_dir_all(new.join("inner")).unwrap();
@@ -330,6 +350,7 @@ fn a_portable_folder_gets_the_new_files() {
 #[cfg(windows)]
 #[test]
 fn a_setup_that_fails_is_noticed() {
+    let _alone = alone();
     let folder = Folder::new("setup");
     let harmless = PathBuf::from(env::var_os("SystemRoot").unwrap()).join(r"System32\hostname.exe");
     // It does not know the options of the setup and reports an error.
@@ -342,4 +363,33 @@ fn a_setup_that_fails_is_noticed() {
         .unwrap();
     assert!(install.status().unwrap().success());
     assert!(folder.0.join("work").join("failed").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn nothing_is_installed_while_another_window_is_open() {
+    let _alone = alone();
+    let folder = Folder::new("open");
+    let system = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32");
+    // Waits for a very long time, under the name of the program.
+    let other = folder.0.join("timesaver.exe");
+    fs::copy(system.join("PING.EXE"), &other).unwrap();
+    let installation = folder.installation(Kind::Portable, release(Kind::Portable, b"zip", b"zip"));
+    fs::copy(system.join("hostname.exe"), &installation.program).unwrap();
+    let program = download(installation.clone());
+    let mut other = Command::new(other)
+        .args(["-t", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut install = installation
+        .command(package(&program), ended_process())
+        .unwrap();
+    let result = install.status();
+    let still_open = other.try_wait().unwrap().is_none();
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(result.unwrap().success() && still_open);
+    let work = folder.0.join("work");
+    assert!(work.join("failed").exists() && !work.join("files").exists());
 }

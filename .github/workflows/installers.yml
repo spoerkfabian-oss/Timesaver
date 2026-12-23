@@ -69,6 +69,8 @@ jobs:
           name: windows
           path: dist/*
           if-no-files-found: error
+          # For another attempt of the same run.
+          overwrite: true
 
   linux:
     # An old system, so that the packages also run on others that are not new.
@@ -99,6 +101,8 @@ jobs:
           name: linux
           path: target/packages/*
           if-no-files-found: error
+          # For another attempt of the same run.
+          overwrite: true
 
   release:
     # A failed Linux build does not hold back Windows. Then the release has no Linux files, and
@@ -120,6 +124,8 @@ jobs:
           name: Timesaver-all
           path: all/*
           if-no-files-found: error
+          # For another attempt of the same run.
+          overwrite: true
       - name: Publish
         if: github.ref == 'refs/heads/main'
         shell: bash
