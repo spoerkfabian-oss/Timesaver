@@ -8,15 +8,24 @@ use trace_core::demo::{DemoConfig, MAX_FRAMES};
 
 pub(crate) const HELP: &str = "\
 Usage:
+  trace-app [view [FILE]]
+      Open the window, with a trace if a file is given.
   trace-app demo FILE [--frames N] [--seed N] [--force]
       Create a demo trace. --force replaces an existing file.
   trace-app stats FILE
       Show frame times and the top time consumers of a trace.
+  trace-app --remote-control
+      Run without a screen and take commands from the standard input.
+      Send \"help\" to list them.
 ";
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
     Help,
+    View {
+        path: Option<PathBuf>,
+    },
+    RemoteControl,
     Demo {
         path: PathBuf,
         config: DemoConfig,
@@ -31,12 +40,14 @@ pub(crate) enum Command {
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
     let mut args = args.into_iter();
     let Some(command) = args.next() else {
-        return Ok(Command::Help);
+        return Ok(Command::View { path: None });
     };
-    let is_demo = match command.to_str() {
+    let command = match command.to_str() {
         Some("help" | "--help" | "-h") => return Ok(Command::Help),
-        Some("demo") => true,
-        Some("stats") => false,
+        Some("--remote-control") => return Ok(Command::RemoteControl),
+        Some("view") => Kind::View,
+        Some("demo") => Kind::Demo,
+        Some("stats") => Kind::Stats,
         _ => bail!("unknown command {}\n\n{HELP}", command.display()),
     };
 
@@ -46,9 +57,9 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command>
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--help" | "-h") => return Ok(Command::Help),
-            Some("--force") if is_demo => replace = true,
-            Some("--seed") if is_demo => config.seed = number("--seed", args.next())?,
-            Some("--frames") if is_demo => {
+            Some("--force") if command == Kind::Demo => replace = true,
+            Some("--seed") if command == Kind::Demo => config.seed = number("--seed", args.next())?,
+            Some("--frames") if command == Kind::Demo => {
                 let frames = number("--frames", args.next())?;
                 if !(1..=u64::from(MAX_FRAMES)).contains(&frames) {
                     bail!("--frames must be between 1 and {MAX_FRAMES}");
@@ -61,8 +72,11 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command>
         }
     }
     let path = path.filter(|path| !path.as_os_str().is_empty());
+    if command == Kind::View {
+        return Ok(Command::View { path });
+    }
     let path = path.with_context(|| format!("the file name is missing\n\n{HELP}"))?;
-    Ok(if is_demo {
+    Ok(if command == Kind::Demo {
         Command::Demo {
             path,
             config,
@@ -71,6 +85,13 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command>
     } else {
         Command::Stats { path }
     })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    View,
+    Demo,
+    Stats,
 }
 
 fn number(option: &str, value: Option<OsString>) -> Result<u64> {
@@ -89,7 +110,13 @@ mod tests {
 
     #[test]
     fn understands_all_commands() {
-        assert_eq!(parse_text("").unwrap(), Command::Help);
+        let view = |path| Command::View { path };
+        assert_eq!(parse_text("").unwrap(), view(None));
+        assert_eq!(parse_text("view").unwrap(), view(None));
+        let file = Some("a.trace".into());
+        assert_eq!(parse_text("view a.trace").unwrap(), view(file));
+        let remote = parse_text("--remote-control").unwrap();
+        assert_eq!(remote, Command::RemoteControl);
         assert_eq!(parse_text("demo --help").unwrap(), Command::Help);
         let stats = Command::Stats {
             path: "a.trace".into(),

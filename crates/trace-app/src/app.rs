@@ -1,0 +1,62 @@
+//! Connects the state, the user interface and the background work.
+
+use std::path::PathBuf;
+
+use egui::{Context, Ui};
+
+use crate::loading::{FileDialog, Loader};
+use crate::state::{Action, State};
+use crate::ui;
+
+/// The program without the window around it, so that it also runs in tests and without a screen.
+pub(crate) struct App {
+    pub(crate) state: State,
+    loader: Loader,
+}
+
+impl App {
+    pub(crate) fn new(ctx: &Context, dialog: Option<FileDialog>) -> Self {
+        ctx.set_theme(egui::Theme::Dark);
+        let repaint = ctx.clone();
+        Self {
+            state: State::default(),
+            loader: Loader::new(move || repaint.request_repaint(), dialog),
+        }
+    }
+
+    /// Runs one frame of the user interface. `cpu_seconds` is how long the last one took.
+    pub(crate) fn ui(&mut self, ui: &mut Ui, cpu_seconds: Option<f32>) {
+        while let Some(action) = self.loader.poll() {
+            self.act(action);
+        }
+        let dropped = ui.input(|input| input.raw.dropped_files.first().cloned());
+        if let Some(file) = dropped {
+            self.open(file.path().to_owned());
+        }
+        for action in ui::show(&self.state, ui, cpu_seconds) {
+            self.act(action);
+            // Show the result at once, not only when the mouse moves again.
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(crate) fn open(&mut self, path: PathBuf) {
+        self.act(Action::Open(path));
+    }
+
+    /// Waits until nothing is being loaded any more.
+    pub(crate) fn finish_loading(&mut self) {
+        while self.state.loading.is_some() {
+            let Some(action) = self.loader.wait() else {
+                return;
+            };
+            self.act(action);
+        }
+    }
+
+    fn act(&mut self, action: Action) {
+        if let Some(effect) = self.state.apply(action) {
+            self.loader.run(effect);
+        }
+    }
+}

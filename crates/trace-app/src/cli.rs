@@ -1,32 +1,23 @@
-//! The profiler program. Until the window arrives in phase 2 it works on the command line.
-
-mod args;
-mod output;
-mod report;
+//! What the command line program does.
 
 use std::io::{ErrorKind, Write};
 use std::path::Path;
-use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use trace_core::demo::{DemoConfig, write_demo};
 use trace_core::load_file;
 
-use args::Command;
+use crate::args::{self, Command};
+use crate::{output, remote, report, window};
 
-fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn run() -> Result<()> {
+/// Runs the program with the arguments it was started with.
+pub fn run() -> Result<()> {
     let text = match args::parse(std::env::args_os().skip(1))? {
         Command::Help => args::HELP.to_owned(),
+        Command::View { path } => return window::run(path),
+        Command::RemoteControl => {
+            return remote::run(std::io::stdin().lock(), std::io::stdout().lock());
+        }
         Command::Demo {
             path,
             config,

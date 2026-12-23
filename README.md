@@ -7,7 +7,7 @@ It shows what each thread did, how long it took, and which frames stuttered.
 Runs on Windows 10/11 and Linux.
 
 ## Status
-There is no window yet; it comes in phase 2. The program works on the command line. See [ROADMAP.md](ROADMAP.md).
+The window shows a trace as a timeline. Charts and the flame graph come next. See [ROADMAP.md](ROADMAP.md).
 
 ## Build
 Install Rust from <https://rustup.rs>. The right version is picked automatically.
@@ -17,6 +17,31 @@ cargo build --workspace
 ```
 
 ## Try it
+Open the window:
+
+```bash
+cargo run --release -p trace-app
+```
+
+Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutters.
+
+| Do this | To |
+|---|---|
+| Turn the mouse wheel | zoom around the pointer |
+| Drag, or Shift + wheel | move; dragging up and down scrolls the threads |
+| Point at a bar | see its name, duration and share of the frame |
+| Click a bar | pin it and see its details below; Esc unpins |
+| Double-click a bar | zoom to it |
+| Home, arrow keys, + and - | show everything, move, zoom |
+| "Open…", or drop a file on the window | open a `.trace` file |
+
+There are two programs: `trace-viewer` only opens the window, without a console (for
+double-clicking). `trace-app` also has the commands below.
+
+On Linux the window needs `libxkbcommon-x11` (package `libxkbcommon-x11-0` on Debian and Ubuntu) and
+an OpenGL driver.
+
+### On the command line
 Create a demo trace with deliberate stutters, then look at its numbers:
 
 ```bash

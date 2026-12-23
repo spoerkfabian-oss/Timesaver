@@ -1,0 +1,68 @@
+//! Draws the window. Reads the state and returns what the user wants; never changes anything.
+
+mod details;
+#[cfg(test)]
+mod tests;
+mod timeline;
+mod toolbar;
+
+use egui::{CentralPanel, Key, Panel, RichText, Ui};
+
+use crate::state::{Action, State};
+
+/// Draws one frame and returns the actions of the user.
+pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<Action> {
+    let mut actions = Vec::new();
+    Panel::top("toolbar").show(ui, |ui| toolbar::show(state, ui, cpu_seconds, &mut actions));
+    if let (Some(document), Some(zone)) = (&state.document, state.pinned) {
+        Panel::bottom("details").show(ui, |ui| details::panel(document, zone, ui, &mut actions));
+    }
+    CentralPanel::no_frame().show(ui, |ui| match &state.document {
+        Some(document) => timeline::show(state, document, ui, &mut actions),
+        None => welcome(state, ui),
+    });
+    keys(state, ui, &mut actions);
+    actions
+}
+
+fn welcome(state: &State, ui: &mut Ui) {
+    let text = if state.loading.is_some() {
+        "Loading…"
+    } else {
+        "Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here."
+    };
+    ui.centered_and_justified(|ui| ui.label(RichText::new(text).size(18.0)));
+}
+
+fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {
+    // A focused button may use the keys itself.
+    if state.document.is_none() || ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    let step = state.width / 8.0;
+    let zoom = |factor| Action::Zoom {
+        factor,
+        x: state.width / 2.0,
+    };
+    ui.input(|input| {
+        // Together with Ctrl these keys change the size of the user interface.
+        if input.modifiers.any() && !input.modifiers.shift_only() {
+            return;
+        }
+        for (key, action) in [
+            (Key::Home, Action::ShowAll),
+            (Key::Escape, Action::Unpin),
+            (Key::ArrowLeft, Action::Move { dx: step, dy: 0.0 }),
+            (Key::ArrowRight, Action::Move { dx: -step, dy: 0.0 }),
+            (Key::ArrowUp, Action::Move { dx: 0.0, dy: 60.0 }),
+            (Key::ArrowDown, Action::Move { dx: 0.0, dy: -60.0 }),
+            (Key::Plus, zoom(1.5)),
+            (Key::Equals, zoom(1.5)),
+            (Key::Minus, zoom(1.0 / 1.5)),
+        ] {
+            if input.key_pressed(key) {
+                actions.push(action);
+            }
+        }
+    });
+}

@@ -1,0 +1,432 @@
+//! The timeline: a ruler, the zones of all threads and the counters.
+
+use egui::{
+    Align2, Color32, CursorIcon, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape,
+    Stroke, Ui, Vec2, pos2, vec2,
+};
+use trace_core::timeline::{Bar, CounterIndex, Extremes, Lanes};
+use trace_core::{Counter, FrameSeries, Thread, TimeRange};
+use trace_format::Timestamp;
+
+use super::details;
+use crate::document::{CURVE_HEIGHT, Content, Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
+use crate::format::{duration, value};
+use crate::state::{Action, State};
+use crate::view::{View, ruler_step};
+use crate::{color, state};
+
+const RULER_HEIGHT: f32 = 22.0;
+/// Bars narrower than this are joined with their neighbours.
+const MIN_BAR: f64 = 2.0;
+/// Bars narrower than this have no text.
+const MIN_LABEL: f32 = 40.0;
+/// Longer names are cut before they are drawn; no bar is wide enough for them anyway.
+const MAX_LABEL_CHARS: usize = 200;
+/// Frame lines closer than this would only make everything grey.
+const MIN_FRAME_LINE: f64 = 4.0;
+
+const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 30);
+const TITLE_BACKGROUND: Color32 = Color32::from_rgb(36, 39, 45);
+const LINE: Color32 = Color32::from_rgb(62, 67, 76);
+const TEXT: Color32 = Color32::from_rgb(205, 210, 218);
+const FRAME_COLORS: [Color32; 2] = [Color32::from_rgb(58, 68, 84), Color32::from_rgb(48, 56, 70)];
+
+pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let rect = ui.available_rect_before_wrap();
+    // A fixed id: the automatic one changes when the details appear, and then the second click
+    // of a double click would get lost.
+    let response = ui.interact(rect, Id::unique("timeline"), Sense::click_and_drag());
+    let (ruler, area) = rect.split_top_bottom_at_y(rect.top() + RULER_HEIGHT);
+    let size = (f64::from(area.width()), f64::from(area.height()));
+    if size != (state.width, state.height) {
+        let (width, height) = size;
+        actions.push(Action::Resize { width, height });
+    }
+
+    let canvas = Canvas {
+        painter: ui.painter().with_clip_rect(area.intersect(ui.clip_rect())),
+        area,
+        view: state.view,
+        range: state.view.range(size.0),
+        pointer: response.hover_pos().filter(|pos| area.contains(*pos)),
+    };
+    ui.painter().rect_filled(rect, 0.0, BACKGROUND);
+    draw_ruler(&canvas, ui.painter(), ruler);
+    if let Some(series) = document.trace.frame_series.first() {
+        draw_frame_lines(&canvas, series);
+    }
+    let mut hovered = None;
+    for row in document.rows_between(state.scroll, state.scroll + size.1) {
+        // The difference is small, even if there are millions of rows.
+        let top = area.top() + (row.top - state.scroll) as f32;
+        match row.content {
+            Content::Thread(index) => {
+                let thread = &document.trace.threads[index];
+                let below = draw_thread_title(&canvas, document, index, thread, top);
+                let lanes = &document.lanes[index];
+                let found = draw_lanes(&canvas, state, document, thread, lanes, below);
+                hovered = hovered.or(found);
+            }
+            Content::Counter(index) => {
+                if let Some((counter, extremes)) = document.counter(index) {
+                    draw_counter(&canvas, document, counter, extremes, top);
+                }
+            }
+        }
+    }
+
+    navigate(ui, &response, &canvas, actions);
+    if let Some(bar) = hovered
+        && !response.dragged()
+    {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        if response.clicked() || response.double_clicked() {
+            click(bar, response.double_clicked(), actions);
+        }
+        show_tooltip(ui, &response, document, bar);
+    } else if response.clicked() {
+        actions.push(Action::Unpin);
+    }
+}
+
+/// Where and what to draw.
+struct Canvas {
+    painter: Painter,
+    /// The timeline without the ruler.
+    area: Rect,
+    view: View,
+    /// The visible times.
+    range: TimeRange,
+    pointer: Option<Pos2>,
+}
+
+impl Canvas {
+    /// The horizontal position of a time. Positions far outside are moved near the edge, because
+    /// huge coordinates are inexact.
+    fn x(&self, time: Timestamp) -> f32 {
+        let width = f64::from(self.area.width());
+        self.area.left() + self.view.x_of(time).clamp(-10.0, width + 10.0) as f32
+    }
+
+    /// Bars shorter than this are joined.
+    fn min_ns(&self) -> u64 {
+        (self.view.ns_per_px * MIN_BAR) as u64
+    }
+
+    fn text(&self, pos: Pos2, align: Align2, text: impl ToString, color: Color32) {
+        self.painter
+            .text(pos, align, text, FontId::proportional(12.0), color);
+    }
+
+    /// A name inside a bar, at its left end or, if that is not visible, at the left edge.
+    fn label(&self, bar: Rect, text: &str, color: Color32) {
+        let visible = bar.intersect(self.area);
+        if visible.width() < MIN_LABEL {
+            return;
+        }
+        let end = text.char_indices().nth(MAX_LABEL_CHARS);
+        let text = end.map_or(text, |(end, _)| &text[..end]);
+        self.painter.with_clip_rect(visible).text(
+            visible.left_center() + vec2(4.0, 0.0),
+            Align2::LEFT_CENTER,
+            text,
+            FontId::proportional(12.0),
+            color,
+        );
+    }
+
+    fn title(&self, top: f32, text: &str, right: Option<String>) {
+        let rect = Rect::from_min_size(
+            pos2(self.area.left(), top),
+            vec2(self.area.width(), TITLE_HEIGHT as f32),
+        );
+        self.painter.rect_filled(rect, 0.0, TITLE_BACKGROUND);
+        self.label(rect, text, TEXT);
+        if let Some(right) = right {
+            let pos = rect.right_center() - vec2(6.0, 0.0);
+            self.text(pos, Align2::RIGHT_CENTER, right, TEXT);
+        }
+    }
+}
+
+fn draw_ruler(canvas: &Canvas, painter: &Painter, ruler: Rect) {
+    let painter = painter.with_clip_rect(ruler.union(canvas.area));
+    painter.rect_filled(ruler, 0.0, TITLE_BACKGROUND);
+    let step = ruler_step(canvas.view.ns_per_px, 110.0);
+    let first = (canvas.range.start.0 as f64 / step).ceil();
+    let count = canvas.range.duration() as f64 / step;
+    for i in 0..=count as u32 {
+        let time = Timestamp(((first + f64::from(i)) * step) as u64);
+        let x = canvas.x(time);
+        painter.vline(x, ruler.y_range(), Stroke::new(1.0, LINE));
+        painter.text(
+            pos2(x + 4.0, ruler.center().y),
+            Align2::LEFT_CENTER,
+            ruler_text(time.0, step),
+            FontId::proportional(12.0),
+            TEXT,
+        );
+    }
+}
+
+/// The time with as many decimals as the distance of the marks needs.
+fn ruler_text(time: u64, step: f64) -> String {
+    let (unit, name) = match step {
+        1e9.. => (1e9, "s"),
+        1e6.. => (1e6, "ms"),
+        1e3.. => (1e3, "µs"),
+        _ => (1.0, "ns"),
+    };
+    format!("{:.0} {name}", time as f64 / unit)
+}
+
+fn draw_frame_lines(canvas: &Canvas, series: &FrameSeries) {
+    let min = (canvas.view.ns_per_px * MIN_FRAME_LINE) as u64;
+    let bars: Vec<_> = series.bars(canvas.range, min).collect();
+    // Zoomed out, only the few long frames would have lines, which looks like noise.
+    let joined = bars.iter().filter(|bar| bar.count > 1).count();
+    if joined > bars.len() / 4 {
+        return;
+    }
+    let lines = bars.iter().map(|bar| bar.frame.range.start);
+    for time in lines.chain(bars.last().map(|bar| bar.frame.range.end)) {
+        let stroke = Stroke::new(1.0, LINE);
+        let height = canvas.area.y_range();
+        canvas.painter.vline(canvas.x(time), height, stroke);
+    }
+}
+
+/// Draws the name of a thread and its frames. Returns where the lanes begin.
+fn draw_thread_title(
+    canvas: &Canvas,
+    document: &Document,
+    index: usize,
+    thread: &Thread,
+    top: f32,
+) -> f32 {
+    let lost = (thread.dropped > 0).then(|| format!("⚠ {} events lost", thread.dropped));
+    canvas.title(top, &thread.name, lost);
+    let top = top + TITLE_HEIGHT as f32;
+    let Some(series) = document.series_of(index) else {
+        return top;
+    };
+    let bottom = top + FRAMES_HEIGHT as f32;
+    if top < canvas.area.bottom() && bottom > canvas.area.top() {
+        let name = &document.trace.name(series.name).text;
+        for bar in series.bars(canvas.range, canvas.min_ns()) {
+            let range = bar.frame.range;
+            let rect = Rect::from_min_max(
+                pos2(canvas.x(range.start), top + 1.0),
+                pos2(canvas.x(range.end), bottom - 1.0),
+            );
+            let color = FRAME_COLORS[bar.frame.id.0 as usize % 2];
+            canvas.painter.rect_filled(rect, 0.0, color);
+            if bar.count == 1 {
+                let time = duration(range.duration());
+                canvas.label(rect, &format!("{name} {}  {time}", bar.frame.id.0), TEXT);
+            }
+        }
+    }
+    bottom
+}
+
+/// Draws the zones of a thread. Returns the bar under the pointer.
+fn draw_lanes(
+    canvas: &Canvas,
+    state: &state::State,
+    document: &Document,
+    thread: &Thread,
+    lanes: &Lanes,
+    top: f32,
+) -> Option<Bar> {
+    let height = LANE_HEIGHT as f32;
+    // Only the visible lanes; there can be very many.
+    let lane_at = |y: f32| ((y - top) / height).max(0.0) as usize;
+    let first = lane_at(canvas.area.top());
+    let end = (lane_at(canvas.area.bottom()) + 1).min(lanes.depths());
+
+    let mut hovered = None;
+    let mut mesh = Mesh::default();
+    let mut labels = Vec::new();
+    let mut outline = None;
+    for depth in first..end {
+        let y = top + depth as f32 * height;
+        for bar in lanes.bars(thread, depth, canvas.range, canvas.min_ns()) {
+            let left = canvas.x(bar.range.start);
+            let right = canvas.x(bar.range.end).max(left + 1.0);
+            // A gap between neighbours, unless that would make the bar too thin.
+            let gap = if right - left > 3.0 { 1.0 } else { 0.0 };
+            let rect = Rect::from_min_max(pos2(left, y), pos2(right - gap, y + height - 1.0));
+            let Some(zone) = thread.zones.get(bar.zone.index as usize) else {
+                continue;
+            };
+            let name = document.trace.name(zone.name);
+            let mut color = color::of_name(name);
+            if bar.count > 1 {
+                color = color.lerp_to_gamma(BACKGROUND, 0.35);
+            } else if rect.width() >= MIN_LABEL {
+                labels.push((rect, &name.text, color::text_on(color)));
+            }
+            mesh.add_colored_rect(rect, color);
+            // The whole height counts, so that there are no dead lines between the lanes.
+            let target = Rect::from_min_max(pos2(left, y), pos2(right.max(left + 2.0), y + height));
+            if canvas
+                .pointer
+                .is_some_and(|pointer| target.contains(pointer))
+            {
+                hovered = Some(bar);
+                outline = Some((rect, Color32::from_white_alpha(140)));
+            }
+            if bar.count == 1 && state.pinned == Some(bar.zone) {
+                outline = Some((rect, Color32::WHITE));
+            }
+        }
+    }
+    canvas.painter.add(Shape::mesh(mesh));
+    for (rect, text, color) in labels {
+        canvas.label(rect, text, color);
+    }
+    if let Some((rect, color)) = outline {
+        let stroke = Stroke::new(2.0, color);
+        canvas
+            .painter
+            .rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+    }
+    hovered
+}
+
+fn draw_counter(
+    canvas: &Canvas,
+    document: &Document,
+    counter: &Counter,
+    index: &CounterIndex,
+    top: f32,
+) {
+    let name = document.trace.name(counter.name);
+    let Some(overall) = index.overall else {
+        return canvas.title(top, &name.text, None);
+    };
+    let at_pointer = canvas.pointer.and_then(|pointer| {
+        let time = canvas
+            .view
+            .time_at(f64::from(pointer.x - canvas.area.left())) as u64;
+        let range = TimeRange {
+            start: Timestamp(time),
+            end: Timestamp(time.saturating_add(1)),
+        };
+        // Before the first sample there is no value.
+        let begun = counter.samples.first()?.time <= range.start;
+        begun.then(|| index.extremes(counter, range)).flatten()
+    });
+    let (min, max) = (value(overall.min), value(overall.max));
+    let mut text = format!("{min} to {max}");
+    if let Some(now) = at_pointer {
+        text = format!("{} here, {text}", value(now.max));
+    }
+    canvas.title(top, &name.text, Some(text));
+
+    let top = top + TITLE_HEIGHT as f32 + 2.0;
+    let height = CURVE_HEIGHT as f32 - 4.0;
+    // Halves, because the difference of two huge numbers may not be a number.
+    let span = overall.max / 2.0 - overall.min / 2.0;
+    let y = |value: f64| {
+        let share = if span > 0.0 {
+            (value / 2.0 - overall.min / 2.0) / span
+        } else {
+            0.5
+        };
+        top + height * (1.0 - share as f32)
+    };
+    let color = color::of_name(name);
+    let mut mesh = Mesh::default();
+    let first = counter.samples.first().map_or(Timestamp(0), |s| s.time);
+    for column in 0..canvas.area.width().ceil() as u32 {
+        let time = |x: u32| canvas.view.time_at(f64::from(x)).max(0.0) as u64;
+        let start = time(column);
+        let range = TimeRange {
+            start: Timestamp(start),
+            end: Timestamp(time(column + 1).max(start.saturating_add(1))),
+        };
+        if range.end <= first || range.start > document.trace.end {
+            continue;
+        }
+        // Outside of the samples the curve ends; without a normal number there is a gap.
+        if let Some(Extremes { min, max }) = index.extremes(counter, range) {
+            let left = canvas.area.left() + column as f32;
+            let corner = |x: f32, y: f32| pos2(left + x, y);
+            let upper = y(max);
+            let line = Rect::from_min_max(corner(0.0, upper - 0.75), corner(1.0, y(min) + 0.75));
+            let below = Rect::from_min_max(corner(0.0, upper), corner(1.0, top + height + 2.0));
+            mesh.add_colored_rect(below, color.gamma_multiply(0.25));
+            mesh.add_colored_rect(line, color);
+        }
+    }
+    canvas.painter.add(Shape::mesh(mesh));
+}
+
+/// Moves and zooms with the mouse.
+fn navigate(ui: &Ui, response: &Response, canvas: &Canvas, actions: &mut Vec<Action>) {
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        let delta = response.drag_delta();
+        if delta != Vec2::ZERO {
+            actions.push(Action::Move {
+                dx: delta.x.into(),
+                dy: delta.y.into(),
+            });
+        }
+    }
+    let Some(pointer) = response.hover_pos() else {
+        return;
+    };
+    let (wheel, pinch) = ui.input(|input| (input.smooth_scroll_delta(), input.zoom_delta()));
+    // The wheel turns by 40 to 120 points per step; this makes a step about a third wider.
+    let factor = f64::from(pinch) * (f64::from(wheel.y) / 200.0).exp();
+    if factor != 1.0 {
+        actions.push(Action::Zoom {
+            factor,
+            x: (pointer.x - canvas.area.left()).into(),
+        });
+    }
+    // Shift turns the wheel sideways.
+    if wheel.x != 0.0 {
+        actions.push(Action::Move {
+            dx: wheel.x.into(),
+            dy: 0.0,
+        });
+    }
+}
+
+fn click(bar: Bar, double: bool, actions: &mut Vec<Action>) {
+    if double || bar.count > 1 {
+        actions.push(Action::Show(bar.range));
+    }
+    if bar.count == 1 {
+        actions.push(Action::Pin(bar.zone));
+    }
+}
+
+fn show_tooltip(ui: &Ui, response: &Response, document: &Document, bar: Bar) {
+    let Some((_, zone)) = document.zone(bar.zone) else {
+        return;
+    };
+    egui::Tooltip::always_open(
+        ui.ctx().clone(),
+        ui.layer_id(),
+        response.id.with("tooltip"),
+        egui::PopupAnchor::Pointer,
+    )
+    .gap(12.0)
+    .show(|ui| {
+        if bar.count == 1 {
+            ui.strong(&document.trace.name(zone.name).text);
+            for line in details::summary(document, bar.zone) {
+                ui.label(line);
+            }
+        } else {
+            ui.strong(format!("{} short zones", bar.count));
+            ui.label(format!("Together {}", duration(bar.range.duration())));
+            ui.label("Click to zoom in");
+        }
+    });
+}

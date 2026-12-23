@@ -17,6 +17,10 @@ thiserror = "2.0"
 trace-client = { path = "crates/trace-client" }
 trace-core = { path = "crates/trace-core" }
 anyhow = "1.0"
+egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+png = "0.18"
+rfd = "0.18"
 allocation-counter = "0.8.1"
 
 [workspace.lints.rust]
@@ -25,3 +29,11 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
+
+# Without this, debug builds of the window are too slow to use.
+[profile.dev.package]
+ecolor.opt-level = 2
+egui.opt-level = 2
+emath.opt-level = 2
+epaint.opt-level = 2
+trace-app.opt-level = 1

@@ -1,0 +1,193 @@
+//! An opened trace with everything prepared for drawing.
+
+use std::collections::HashMap;
+
+use trace_core::timeline::{CounterIndex, Lanes};
+use trace_core::{Counter, FrameSeries, Thread, TimeRange, Trace, Zone};
+use trace_format::{Timestamp, ZoneId};
+
+/// Height of one lane of zones.
+pub(crate) const LANE_HEIGHT: f64 = 20.0;
+/// Height of the line with the name of a thread or counter.
+pub(crate) const TITLE_HEIGHT: f64 = 22.0;
+/// Height of the strip that shows the frames of a thread.
+pub(crate) const FRAMES_HEIGHT: f64 = 16.0;
+/// Height of the curve of a counter.
+pub(crate) const CURVE_HEIGHT: f64 = 40.0;
+/// Space below each row.
+const GAP: f64 = 8.0;
+
+/// How many frames of the first series are shown after opening.
+const FIRST_FRAMES: usize = 5;
+
+/// An opened trace with everything prepared for drawing.
+#[derive(Debug)]
+pub(crate) struct Document {
+    /// Where it came from, for the user.
+    pub(crate) title: String,
+    pub(crate) trace: Trace,
+    /// For each thread.
+    pub(crate) lanes: Vec<Lanes>,
+    /// For each thread, the position of its first frame series.
+    series: Vec<Option<usize>>,
+    /// For each counter.
+    pub(crate) counters: Vec<CounterIndex>,
+    rows: Vec<Row>,
+    /// Height of all rows together.
+    pub(crate) height: f64,
+}
+
+/// What a row shows, as a position in the lists of the trace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Content {
+    Thread(usize),
+    Counter(usize),
+}
+
+/// A row of the timeline.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Row {
+    /// Distance from the top of the first row.
+    pub(crate) top: f64,
+    pub(crate) content: Content,
+}
+
+impl Document {
+    pub(crate) fn new(title: String, trace: Trace) -> Self {
+        let lanes: Vec<_> = trace.threads.iter().map(Lanes::new).collect();
+        let mut first_series = HashMap::new();
+        for (position, series) in trace.frame_series.iter().enumerate() {
+            first_series.entry(series.thread).or_insert(position);
+        }
+        let series: Vec<_> = trace
+            .threads
+            .iter()
+            .map(|thread| first_series.get(&thread.id).copied())
+            .collect();
+
+        let mut rows = Vec::new();
+        let mut height = 0.0;
+        for (index, lanes) in lanes.iter().enumerate() {
+            rows.push(Row {
+                top: height,
+                content: Content::Thread(index),
+            });
+            let frames = series[index].map_or(0.0, |_| FRAMES_HEIGHT);
+            height += TITLE_HEIGHT + frames + lanes.depths() as f64 * LANE_HEIGHT + GAP;
+        }
+        for index in 0..trace.counters.len() {
+            rows.push(Row {
+                top: height,
+                content: Content::Counter(index),
+            });
+            height += TITLE_HEIGHT + CURVE_HEIGHT + GAP;
+        }
+        Self {
+            title,
+            counters: trace.counters.iter().map(CounterIndex::new).collect(),
+            trace,
+            lanes,
+            series,
+            rows,
+            height,
+        }
+    }
+
+    /// The rows that touch the stretch from `top` to `bottom`.
+    pub(crate) fn rows_between(&self, top: f64, bottom: f64) -> &[Row] {
+        let first = self.rows.partition_point(|row| row.top <= top);
+        let end = self.rows.partition_point(|row| row.top < bottom);
+        self.rows.get(first.saturating_sub(1)..end).unwrap_or(&[])
+    }
+
+    /// The first frame series that this thread marked.
+    pub(crate) fn series_of(&self, thread: usize) -> Option<&FrameSeries> {
+        self.trace.frame_series.get((*self.series.get(thread)?)?)
+    }
+
+    /// A zone and its thread.
+    pub(crate) fn zone(&self, id: ZoneId) -> Option<(&Thread, &Zone)> {
+        Some((self.trace.thread(id.thread)?, self.trace.zone(id)?))
+    }
+
+    /// The frames that a zone is measured against: those of its own thread, else the main ones.
+    pub(crate) fn series_for_zone(&self, id: ZoneId) -> Option<&FrameSeries> {
+        let own = self.trace.frame_series.iter();
+        let own = own.into_iter().find(|series| series.thread == id.thread);
+        own.or(self.trace.frame_series.first())
+    }
+
+    /// The part that is shown after opening: the first frames, or everything without frames.
+    pub(crate) fn first_view(&self) -> TimeRange {
+        let series = self.trace.frame_series.first();
+        let marks = series.map_or(&[][..], |series| &series.marks);
+        match (marks.first(), marks.get(FIRST_FRAMES).or(marks.last())) {
+            (Some(&start), Some(&end)) if start < end => TimeRange { start, end },
+            _ => TimeRange {
+                start: Timestamp(0),
+                end: self.trace.end,
+            },
+        }
+    }
+
+    pub(crate) fn counter(&self, index: usize) -> Option<(&Counter, &CounterIndex)> {
+        Some((self.trace.counters.get(index)?, self.counters.get(index)?))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use trace_core::demo::{DemoConfig, write_demo};
+    use trace_core::load;
+
+    pub(crate) fn demo() -> Document {
+        let config = DemoConfig {
+            seed: 1,
+            frames: 100,
+        };
+        let bytes = write_demo(Vec::new(), config).unwrap();
+        Document::new("Demo".to_owned(), load(&bytes[..]).unwrap())
+    }
+
+    #[test]
+    fn rows_are_found_by_height() {
+        let document = demo();
+        let contents = |top, bottom| -> Vec<_> {
+            let rows = document.rows_between(top, bottom).iter();
+            rows.map(|row| row.content).collect()
+        };
+        assert_eq!(contents(0.0, 1.0), [Content::Thread(0)]);
+        // Render has a title, a frame strip and three lanes.
+        let physics = TITLE_HEIGHT + FRAMES_HEIGHT + 3.0 * LANE_HEIGHT + GAP;
+        assert_eq!(contents(physics, physics + 1.0), [Content::Thread(1)]);
+        assert_eq!(
+            contents(physics - 1.0, physics + 1.0),
+            [Content::Thread(0), Content::Thread(1)]
+        );
+        assert_eq!(contents(0.0, 1e9).len(), 6);
+        assert_eq!(contents(document.height - 1.0, 1e9), [Content::Counter(2)]);
+    }
+
+    #[test]
+    fn the_first_view_shows_five_frames() {
+        let document = demo();
+        let range = document.first_view();
+        let marks = &document.trace.frame_series[0].marks;
+        assert_eq!((range.start, range.end), (marks[0], marks[5]));
+    }
+
+    #[test]
+    fn zones_use_the_frames_of_their_thread() {
+        let document = demo();
+        let name = |thread: usize| {
+            let id = ZoneId {
+                thread: document.trace.threads[thread].id,
+                index: 0,
+            };
+            let series = document.series_for_zone(id).unwrap();
+            &*document.trace.name(series.name).text
+        };
+        assert_eq!([0, 1, 2].map(name), ["Frame", "Frame", "Audio Block"]);
+    }
+}

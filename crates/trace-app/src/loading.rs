@@ -1,0 +1,147 @@
+//! Slow work outside of the window's thread, so that the window never freezes.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+
+use trace_core::demo::{DemoConfig, write_demo};
+use trace_core::{Trace, load, load_file};
+
+use crate::document::Document;
+use crate::state::{Action, Effect};
+
+/// Where a trace comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    Demo,
+    File(PathBuf),
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Demo => write!(f, "Demo"),
+            Self::File(path) => match path.file_name() {
+                Some(name) => write!(f, "{}", name.display()),
+                None => write!(f, "{}", path.display()),
+            },
+        }
+    }
+}
+
+/// Asks the user for a file. Returns `None` if they cancel.
+pub(crate) type FileDialog = fn() -> Option<PathBuf>;
+
+/// Carries out effects on threads of their own and delivers the resulting actions.
+pub(crate) struct Loader {
+    sender: Sender<Action>,
+    results: Receiver<Action>,
+    /// Called when a result is ready.
+    wake: Arc<dyn Fn() + Send + Sync>,
+    dialog: Option<FileDialog>,
+}
+
+impl Loader {
+    pub(crate) fn new(wake: impl Fn() + Send + Sync + 'static, dialog: Option<FileDialog>) -> Self {
+        let (sender, results) = channel();
+        Self {
+            sender,
+            results,
+            wake: Arc::new(wake),
+            dialog,
+        }
+    }
+
+    pub(crate) fn run(&self, effect: Effect) {
+        match effect {
+            Effect::Load(request, source) => {
+                self.start(move || Some(Action::Loaded(request, open(&source))));
+            }
+            Effect::PickFile => {
+                if let Some(dialog) = self.dialog {
+                    self.start(move || dialog().map(Action::Open));
+                }
+            }
+            Effect::Discard(document) => self.start(move || {
+                drop(document);
+                None
+            }),
+        }
+    }
+
+    /// The next result, if one is ready.
+    pub(crate) fn poll(&self) -> Option<Action> {
+        self.results.try_recv().ok()
+    }
+
+    /// Waits for the next result.
+    pub(crate) fn wait(&self) -> Option<Action> {
+        self.results.recv().ok()
+    }
+
+    fn start(&self, work: impl FnOnce() -> Option<Action> + Send + 'static) {
+        let sender = self.sender.clone();
+        let wake = Arc::clone(&self.wake);
+        thread::spawn(move || {
+            if let Some(action) = work() {
+                // Fails only if the window is gone.
+                let _ = sender.send(action);
+                wake();
+            }
+        });
+    }
+}
+
+fn open(source: &Source) -> Result<Box<Document>, String> {
+    let trace = read(source).map_err(|error| format!("{source}: {error:#}"))?;
+    Ok(Box::new(Document::new(source.to_string(), trace)))
+}
+
+fn read(source: &Source) -> anyhow::Result<Trace> {
+    Ok(match source {
+        Source::Demo => load(&write_demo(Vec::new(), DemoConfig::default())?[..])?,
+        Source::File(path) => load_file(path)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loader() -> Loader {
+        Loader::new(|| {}, Some(|| Some("picked.trace".into())))
+    }
+
+    #[test]
+    fn the_demo_loads_in_the_background() {
+        let loader = loader();
+        loader.run(Effect::Load(7, Source::Demo));
+        let Some(Action::Loaded(7, Ok(document))) = loader.wait() else {
+            panic!("the demo did not load")
+        };
+        assert_eq!(document.title, "Demo");
+        assert_eq!(document.trace.threads.len(), 3);
+    }
+
+    #[test]
+    fn a_bad_file_gives_a_readable_error() {
+        let loader = loader();
+        loader.run(Effect::Load(1, Source::File("no/such.trace".into())));
+        let Some(Action::Loaded(1, Err(error))) = loader.wait() else {
+            panic!("expected an error")
+        };
+        assert!(error.starts_with("such.trace: the trace could not be read"));
+    }
+
+    #[test]
+    fn a_picked_file_is_opened() {
+        let loader = loader();
+        loader.run(Effect::PickFile);
+        let Some(Action::Open(path)) = loader.wait() else {
+            panic!("expected a file")
+        };
+        assert_eq!(path, PathBuf::from("picked.trace"));
+    }
+}

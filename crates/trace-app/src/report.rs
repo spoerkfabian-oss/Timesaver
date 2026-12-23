@@ -6,6 +6,8 @@ use trace_core::stats::{compare, frame_closest_to, frame_stats, longest_frame, t
 use trace_core::{FrameSeries, Trace};
 use trace_format::Ending;
 
+use crate::format::duration;
+
 const ROWS: usize = 10;
 
 /// Describes a whole trace.
@@ -125,29 +127,12 @@ fn write_slowest_frame(out: &mut String, trace: &Trace, series: &FrameSeries) ->
     Ok(())
 }
 
-/// Nanoseconds in a unit that is easy to read.
-fn duration(nanoseconds: u64) -> String {
-    let value = nanoseconds as f64;
-    match nanoseconds {
-        0..1_000 => format!("{nanoseconds} ns"),
-        1_000..1_000_000 => format!("{:.1} µs", value / 1e3),
-        1_000_000..1_000_000_000 => format!("{:.2} ms", value / 1e6),
-        _ => format!("{:.2} s", value / 1e9),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use trace_core::demo::{DemoConfig, write_demo};
     use trace_core::{TraceBuilder, load};
     use trace_format::{Chunk, EventBlock, ThreadId};
-
-    #[test]
-    fn durations_are_easy_to_read() {
-        let texts = [999, 1_500, 16_670_000, 2_500_000_000].map(duration);
-        assert_eq!(texts, ["999 ns", "1.5 µs", "16.67 ms", "2.50 s"]);
-    }
 
     #[test]
     fn the_demo_report_explains_the_slowest_frame() {

@@ -49,6 +49,31 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
   in blocks of 64 samples.
 - `stats` has only pure functions. Zones that stick out of a time range count with the part inside.
 
+## The program (`trace-app`)
+A library with two small executables: `trace-app` (command line) and `trace-viewer` (no console on
+Windows).
+
+| Module | Job |
+|---|---|
+| `state` | everything the window shows; `State::apply(Action)` is the only place that changes it |
+| `view` | maths of zooming and moving |
+| `document` | an opened trace with its rows and lanes |
+| `ui/` | draws the state and returns actions; changes nothing |
+| `loading` | slow work on other threads: loading, file dialog, freeing memory |
+| `app` | connects these, without knowing about a real window |
+| `window` | the real window (`eframe` with OpenGL) |
+| `headless`, `raster` | the same program without a window: made-up input and time, own drawing into an image |
+| `remote` | commands on standard input for `--remote-control` |
+
+```text
+input ─► ui::show(&State) ─► Vec<Action> ─► State::apply ─► Option<Effect> ─► loading
+                                                 ▲                              │
+                                                 └────────── Action::Loaded ◄───┘
+```
+
+`State::apply` only calculates. Work that takes time or touches files is returned as an `Effect`.
+Tests in `ui/tests.rs` use the program through `headless` with real mouse and key events.
+
 ## Rules
 1. Dependencies point one way only, as in the table above.
 2. `trace-core` knows nothing about windows, `egui` or `trace-app`.

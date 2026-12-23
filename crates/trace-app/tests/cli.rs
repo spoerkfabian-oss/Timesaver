@@ -69,3 +69,55 @@ fn problems_give_an_error_message() {
     assert!(!run(&["nonsense"]).0);
     assert!(run(&["--help"]).1.contains("Usage"));
 }
+
+#[test]
+fn the_remote_control_makes_screenshots() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let picture = TempFile::new("picture.png");
+    let script = format!(
+        "size 400 300 2\nclick \"Load demo\"\nwait\nstate\nnonsense\nclick \"Missing\"\n\
+         move 1 x\nopen no-such.trace\nscreenshot {}\nquit\nstate\n",
+        picture.text()
+    );
+    let mut program = Command::new(env!("CARGO_BIN_EXE_trace-app"))
+        .arg("--remote-control")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = program.stdin.take().unwrap();
+    input.write_all(script.as_bytes()).unwrap();
+    drop(input);
+    let output = program.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let answers = String::from_utf8(output.stdout).unwrap();
+    let answers: Vec<_> = answers.lines().collect();
+    assert_eq!(answers.len(), 10, "{answers:?}");
+    assert!(answers[3].contains("trace=Some(\"Demo\")"), "{answers:?}");
+    for (answer, start) in answers.iter().zip([
+        "ok",
+        "ok",
+        "ok",
+        "ok",
+        "error unknown command",
+        "error there is no button",
+        "error \"x\" is not a number",
+        "error no-such.trace",
+        "ok",
+        "ok",
+    ]) {
+        assert!(answer.starts_with(start), "{answer} instead of {start}");
+    }
+
+    let file = fs::File::open(&picture.0).unwrap();
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width, info.height), (800, 600));
+    let colors: std::collections::HashSet<_> = pixels.chunks(4).collect();
+    assert!(colors.len() > 50, "the picture is nearly empty");
+}

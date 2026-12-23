@@ -15,7 +15,9 @@ Read `ARCHITECTURE.md`, `ROADMAP.md` and `NOTES.md` before every session.
   - `cargo fmt --all --check`
   - `cargo clippy --workspace --all-targets -- -D warnings`
   - `cargo test --workspace`
-- Look at a screenshot of every visible UI change before committing it.
+- Look at a screenshot of every visible UI change before committing it:
+  `printf 'click "Load demo"\nwait\nscreenshot a.png\n' | cargo run -p trace-app -- --remote-control`
+  (send `help` for all commands).
 - At the end of each phase: tick the boxes in `ROADMAP.md`, add a short entry to `NOTES.md`
   (what was built, decisions, known issues), push.
 - Only ask the owner when a decision is irreversible (file format, licence, public API, final
