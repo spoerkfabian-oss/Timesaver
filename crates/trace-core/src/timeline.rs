@@ -29,7 +29,12 @@ impl<F: Fn(usize) -> TimeRange> Runs<F> {
         let min_ns = min_ns.max(1);
         // From the start of a stretch, so that its run is complete.
         let start = Timestamp(range.start.0 / min_ns * min_ns);
-        let next = partition_point(0, len, |i| interval(i).end < start);
+        let mut next = partition_point(0, len, |i| interval(i).end < start);
+        // A short interval may reach in from the stretch before. Its run begins further left.
+        if next < len && interval(next).start < start && interval(next).duration() < min_ns {
+            let stretch = interval(next).start.0 / min_ns;
+            next = partition_point(0, next, |i| interval(i).start.0 / min_ns < stretch);
+        }
         Self {
             interval,
             len,
@@ -91,10 +96,13 @@ fn partition_point(from: usize, to: usize, before: impl Fn(usize) -> bool) -> us
     low
 }
 
+/// How many zones of a joined bar are compared to find a long one.
+const COMPARED: usize = 16;
+
 /// Something to draw in a lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bar {
-    /// The zone, or the first one of several.
+    /// The zone, or a long one of several. (Only the first few are compared, to stay fast.)
     pub zone: ZoneId,
     /// How many zones this bar stands for; more than one if they are too short to tell apart.
     pub count: usize,
@@ -158,10 +166,16 @@ impl Lanes {
                 end: zone.end,
             }
         };
+        // The first of the longest zones.
+        let representative = move |run: Run| {
+            let candidates = run.first..run.first + run.count.min(COMPARED);
+            let longest = candidates.rev().max_by_key(|&i| interval(i).duration());
+            longest.unwrap_or(run.first)
+        };
         Runs::new(interval, lane.len(), range, min_ns).map(move |run| Bar {
             zone: ZoneId {
                 thread: thread.id,
-                index: lane[run.first],
+                index: lane[representative(run)],
             },
             count: run.count,
             range: TimeRange {
@@ -372,7 +386,7 @@ mod tests {
             (0, 100, 0),
             (0, 2, 1),
             (3, 3, 1),
-            (4, 6, 1),
+            (4, 7, 1),
             (7, 40, 1),
             (41, 42, 1),
             (50, 51, 1),
@@ -382,7 +396,7 @@ mod tests {
         assert_eq!(bars(&thread, 0, all, 10), [(0, 1, 100)]);
         assert_eq!(
             bars(&thread, 1, all, 10),
-            [(1, 3, 6), (4, 1, 40), (5, 1, 42), (6, 2, 53)]
+            [(3, 3, 7), (4, 1, 40), (5, 1, 42), (6, 2, 53)]
         );
         assert_eq!(bars(&thread, 1, all, 0).len(), 7);
         assert_eq!(bars(&thread, 2, all, 10), []);
@@ -436,6 +450,15 @@ mod tests {
         let (a, b) = (bars(200_000_000), bars(212_345_678));
         let first = a.iter().position(|bar| *bar == b[0]).unwrap();
         assert_eq!(a[first..], b[..a.len() - first]);
+    }
+
+    #[test]
+    fn a_joined_bar_reaching_in_from_the_left_is_complete() {
+        let thread = thread(&[(1, 2, 0), (3, 4, 0), (8, 12, 0), (15, 16, 0)]);
+        for start in [0, 9, 10, 11, 12] {
+            let bars = bars(&thread, 0, range(start, 30), 10);
+            assert_eq!(bars, [(2, 3, 12), (3, 1, 16)], "from {start}");
+        }
     }
 
     #[test]

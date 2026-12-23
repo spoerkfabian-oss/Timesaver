@@ -45,7 +45,8 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
 - A frame is the time between two marks of the same series on the same thread.
 - `timeline` prepares a trace for drawing. Zones are sorted by depth; within a depth they never
   overlap, so binary search finds the visible ones. Neighbours too short to see become one bar.
-  The work depends on the number of pixels, not on the number of zones.
+  The work depends on the number of pixels, not on the number of zones. Counters are summarised
+  in blocks of 64 samples.
 - `stats` has only pure functions. Zones that stick out of a time range count with the part inside.
 
 ## Rules
