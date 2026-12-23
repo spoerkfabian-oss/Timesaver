@@ -126,7 +126,7 @@ fn write_slowest_frame(out: &mut String, trace: &Trace, series: &FrameSeries) ->
 }
 
 /// Nanoseconds in a unit that is easy to read.
-fn duration(nanoseconds: u64) -> String {
+pub(crate) fn duration(nanoseconds: u64) -> String {
     let value = nanoseconds as f64;
     match nanoseconds {
         0..1_000 => format!("{nanoseconds} ns"),

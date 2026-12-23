@@ -69,3 +69,59 @@ fn problems_give_an_error_message() {
     assert!(!run(&["nonsense"]).0);
     assert!(run(&["--help"]).1.contains("Usage"));
 }
+
+#[test]
+fn live_shows_a_running_program_and_saves_its_trace() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::SocketAddr;
+    use std::process::Stdio;
+    use trace_client::{Config, Session, counter, frame_mark, zone};
+
+    let file = TempFile::new("live.trace");
+    let mut viewer = Command::new(env!("CARGO_BIN_EXE_trace-app"))
+        .args(["live", "--port", "0", "--once", "--save", file.text()])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(viewer.stdout.take().unwrap());
+    let mut first = String::new();
+    out.read_line(&mut first).unwrap();
+    let port: u16 = first
+        .split_once("127.0.0.1:")
+        .and_then(|(_, rest)| rest.split('.').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no port in {first:?}"));
+
+    let session =
+        Session::connect(SocketAddr::from(([127, 0, 0, 1], port)), Config::default()).unwrap();
+    session.handle().register_thread("Main");
+    // Recording starts with the connection; the zone counts once it is there.
+    for _ in 0..10_000 {
+        zone!("Update");
+        counter!("Voices", 3.0);
+        frame_mark!();
+    }
+    session.finish().unwrap();
+    let mut rest = String::new();
+    out.read_to_string(&mut rest).unwrap();
+    assert!(viewer.wait().unwrap().success());
+    assert!(rest.contains("Connected (connection 1)"), "{rest}");
+    assert!(rest.contains("finished the recording"), "{rest}");
+
+    let (ok, stats, _) = run(&["stats", file.text()]);
+    assert!(ok && stats.contains("Main"), "{stats}");
+}
+
+#[test]
+fn live_explains_a_port_in_use() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    let (ok, _, error) = run(&["live", "--port", &port, "--once"]);
+    assert!(!ok && error.contains("in use"), "{error}");
+}
+
+#[test]
+fn the_viewer_and_the_client_agree_on_the_port() {
+    let (_, help, _) = run(&["help"]);
+    let port = trace_client::DEFAULT_PORT.to_string();
+    assert!(help.contains(&port), "{help}");
+}

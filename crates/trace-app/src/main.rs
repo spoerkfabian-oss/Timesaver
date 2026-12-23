@@ -1,6 +1,7 @@
 //! The profiler program. Until the window arrives in phase 2 it works on the command line.
 
 mod args;
+mod live;
 mod output;
 mod report;
 
@@ -36,12 +37,25 @@ fn run() -> Result<()> {
             let trace = load_file(&path).with_context(|| format!("\"{}\"", path.display()))?;
             report::report(&trace)
         }
+        Command::Live(options) => {
+            return match live::run(&options, &mut std::io::stdout().lock()) {
+                // The output went away, such as `head` that has seen enough.
+                Err(error) if is_broken_pipe(&error) => Ok(()),
+                result => result,
+            };
+        }
     };
     match std::io::stdout().write_all(text.as_bytes()) {
         // The reader, such as `head`, has seen enough.
         Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
         result => result.context("the result could not be printed"),
     }
+}
+
+fn is_broken_pipe(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == ErrorKind::BrokenPipe)
 }
 
 fn create_demo(path: &Path, config: DemoConfig, replace: bool) -> Result<String> {

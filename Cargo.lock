@@ -89,6 +89,7 @@ name = "trace-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "trace-client",
  "trace-core",
  "trace-format",
 ]
