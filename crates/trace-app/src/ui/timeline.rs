@@ -272,7 +272,7 @@ fn draw_lanes(
                 hovered = Some(bar);
                 outline = Some((rect, Color32::from_white_alpha(140)));
             }
-            if bar.count == 1 && state.pinned == Some(bar.zone) {
+            if (bar.count == 1 || is_moment(bar)) && state.pinned == Some(bar.zone) {
                 outline = Some((rect, Color32::WHITE));
             }
         }

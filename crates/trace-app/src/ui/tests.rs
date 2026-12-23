@@ -258,6 +258,12 @@ fn zones_without_a_duration_can_be_pinned() {
     );
     program.click(bar, 1);
     assert_eq!(state(&program).pinned.map(|zone| zone.index), Some(1));
+
+    // It is marked, also without the pointer.
+    program.move_to(pos2(5.0, HEIGHT - 100.0));
+    let image = program.screenshot();
+    let near = (0..4).map(|x| image.pixels()[92 * image.width() + bar.x as usize - 2 + x]);
+    assert!(near.into_iter().any(|pixel| pixel == egui::Color32::WHITE));
 }
 
 #[test]

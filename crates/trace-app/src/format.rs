@@ -11,15 +11,18 @@ pub(crate) fn duration(nanoseconds: u64) -> String {
     }
 }
 
-/// A name that fits into one line: without line breaks and not endless.
+/// A name that fits into one line: without line breaks and not endless. The middle is left out,
+/// because long names often differ only at the end.
 pub(crate) fn one_line(text: &str) -> String {
-    const MAX_CHARS: usize = 120;
+    const END_CHARS: usize = 60;
     let clean = |c: char| if c.is_control() { ' ' } else { c };
-    let mut line: String = text.chars().take(MAX_CHARS).map(clean).collect();
-    if text.chars().nth(MAX_CHARS).is_some() {
-        line.push('…');
+    let count = text.chars().count();
+    if count <= 2 * END_CHARS {
+        return text.chars().map(clean).collect();
     }
-    line
+    let start = text.chars().take(END_CHARS);
+    let end = text.chars().skip(count - END_CHARS);
+    start.chain(['…']).chain(end).map(clean).collect()
 }
 
 /// A counter value: whole numbers without decimals.
@@ -46,9 +49,10 @@ mod tests {
     #[test]
     fn names_become_one_short_line() {
         assert_eq!(one_line("Load\nTexture"), "Load Texture");
-        let long = one_line(&"ä".repeat(1_000));
+        assert_eq!(one_line(&"ä".repeat(120)), "ä".repeat(120));
+        let long = one_line(&format!("{}Solver", "ä".repeat(1_000)));
         assert_eq!(long.chars().count(), 121);
-        assert!(long.ends_with('…'));
+        assert!(long.ends_with("Solver"));
     }
 
     #[test]
