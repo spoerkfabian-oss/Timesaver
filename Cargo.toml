@@ -17,6 +17,7 @@ thiserror = "2.0"
 trace-client = { path = "crates/trace-client" }
 trace-core = { path = "crates/trace-core" }
 anyhow = "1.0"
+cc = "1.2"
 allocation-counter = "0.8.1"
 
 [workspace.lints.rust]
