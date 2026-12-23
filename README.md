@@ -61,14 +61,37 @@ cargo run -p trace-app -- stats demo.trace
 ```
 
 ## Measure your own Rust program
-Add `trace-client` to the `Cargo.toml` of your program, with the path to this folder:
+Add `trace-client` to the `Cargo.toml` of your program. As an optional dependency it is only built
+with `--features profiling`:
 
 ```toml
+[features]
+profiling = ["dep:trace-client"]
+
 [dependencies]
-trace-client = { path = "../Timesaver/crates/trace-client" }
+trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", tag = "v0.1.0", optional = true }
 ```
 
-Then record like this. The documentation of the crate has a full example:
+A small module keeps the rest of your code free of `#[cfg]`. Without the feature nothing is left of it:
+
+```rust
+// profiling.rs, included with `#[macro_use] mod profiling;` before the other modules
+macro_rules! profile_zone {
+    ($($name:tt)*) => {
+        #[cfg(feature = "profiling")]
+        trace_client::zone!($($name)*);
+    };
+}
+macro_rules! profile_frame {
+    ($($name:tt)*) => {
+        #[cfg(feature = "profiling")]
+        trace_client::frame_mark!($($name)*);
+    };
+}
+```
+
+Start a session once, register each thread before its loop, then record. This is the direct way,
+without the module. The documentation of the crate has a full example:
 
 ```rust
 let session = trace_client::Session::start("my.trace")?;

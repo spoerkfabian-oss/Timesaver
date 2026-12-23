@@ -51,7 +51,7 @@
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
-- The live view in the window stops after 10 million events (about half an hour of the demo), to
+- The live view in the window stops after 10 million events (hours for a small program, much less for a busy one), to
   protect the memory. "Live" starts a new recording.
 - The window cannot save a live recording yet; `trace-app live --save FILE` can.
 
