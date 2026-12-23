@@ -1,0 +1,67 @@
+# Timesaver C++ client
+
+`trace_client.hpp` records zones, frame marks and counters from C++ programs, into a `.trace`
+file or live to `trace-app live`. One header, no dependencies, C++17, Windows / Linux / macOS.
+It writes the same format as the Rust `trace-client`; a test checks byte for byte that its
+encoder matches the Rust writer.
+
+## Switching it on
+
+Everything is compiled only with `ENABLE_TIMESAVER` defined. Without it the macros expand to
+nothing and the functions are empty inline stubs, so a normal build has **zero overhead** and the
+call sites need no `#ifdef`.
+
+With CMake:
+
+```cmake
+add_subdirectory(path/to/timesaver/cpp timesaver)
+target_link_libraries(my_program PRIVATE timesaver::client)
+```
+
+and configure with `-DTIMESAVER_ENABLE=ON`. Without CMake, define `TIMESAVER_IMPLEMENTATION` in
+exactly one `.cpp` file before including the header (or compile `trace_client.cpp`), define
+`ENABLE_TIMESAVER` for the whole program and, on Windows with MinGW, link `ws2_32`.
+
+## Use
+
+```cpp
+#include "trace_client.hpp"
+
+timesaver::start_live();                  // or timesaver::start_file("run.trace")
+timesaver::register_thread("Main");       // once per thread, before its loop
+while (running) {
+    TS_ZONE("Update");
+    { TS_ZONE_COLOR("Render", 80, 160, 255); render(); }
+    TS_COUNTER("Draw calls", drawCalls);
+    TS_FRAME();                           // or TS_FRAME_NAMED("Audio block")
+}
+timesaver::finish();
+```
+
+Names must be string literals; use `timesaver::intern(text)` with `timesaver::ZoneGuard` for
+names made at run time (setup only).
+
+## Real-time rules
+
+`TS_ZONE`, `TS_ZONE_COLOR`, `TS_FRAME`, `TS_FRAME_NAMED` and `TS_COUNTER` never allocate, lock,
+wait, do I/O or throw; a test replaces `operator new` and proves it. A zone costs about 80–90 ns
+(most of it reading the clock). On a thread that is not registered they do nothing. When a thread
+records faster than the background thread writes (it empties the buffers every 10 ms), events are
+dropped and counted; zones always stay balanced. `start_file`, `start_live`, `register_thread`,
+`intern` and `finish` are setup calls: they allocate and may wait.
+
+`TS_COUNTER`'s value is not evaluated in a build without `ENABLE_TIMESAVER`.
+
+## Live
+
+`start_live(port = 47800)` connects to `trace-app live` on 127.0.0.1 only. It never fails because
+no viewer is there: the background thread tries once a second (at most 0.2 s each time), and
+threads record only while a viewer is connected. A viewer that goes away costs the program
+nothing; a new one gets a complete trace from then on. `finish` may wait up to 1 s for a viewer
+that stopped taking data. `is_connected()` says whether a viewer is there now.
+
+## Tests
+
+`crates/trace-cpp` compiles test programs with the C++ compiler the `cc` crate finds (warnings as
+errors) and runs them from `cargo test`: byte equality with the Rust writer, several threads,
+overflow, no allocation, live streaming and reconnecting, and a build without `ENABLE_TIMESAVER`.

@@ -40,7 +40,7 @@ mod session;
 
 pub use name::Name;
 pub use recorder::{ZoneGuard, begin_zone, mark_frame, record_counter};
-pub use session::{Config, Handle, Session};
+pub use session::{Config, DEFAULT_PORT, Handle, Session};
 pub use trace_format::{Color, WriteError};
 
 /// Measures from here to the end of the surrounding block.

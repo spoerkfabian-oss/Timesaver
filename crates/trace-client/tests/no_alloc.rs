@@ -54,3 +54,15 @@ fn an_unregistered_thread_does_not_allocate() {
     let info = thread::spawn(|| measure(record_a_lot)).join().unwrap();
     assert_no_allocation("not registered", info);
 }
+
+#[test]
+fn waiting_for_a_viewer_does_not_allocate() {
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let session = Session::connect(address, Config::default()).unwrap();
+    session.handle().register_thread("Test");
+    assert_no_allocation("no viewer", measure(record_a_lot));
+    session.finish().unwrap();
+}

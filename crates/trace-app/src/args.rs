@@ -6,6 +6,11 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use trace_core::demo::{DemoConfig, MAX_FRAMES};
 
+use crate::live::LiveOptions;
+
+/// The port of `trace-app live` unless `--port` says otherwise; programs connect to it.
+pub(crate) const DEFAULT_PORT: u16 = 47800;
+
 pub(crate) const HELP: &str = "\
 Usage:
   trace-app [view [FILE]]
@@ -14,6 +19,10 @@ Usage:
       Create a demo trace. --force replaces an existing file.
   trace-app stats FILE
       Show frame times and the top time consumers of a trace.
+  trace-app live [--port N] [--save FILE] [--force] [--once]
+      Wait for programs that stream their trace (default port 47800) and sum up
+      every second. --save keeps each connection (FILE, FILE-2, ...); --force
+      replaces existing files; --once stops after the first connection.
   trace-app --remote-control
       Run without a screen and take commands from the standard input.
       Send \"help\" to list them.
@@ -34,6 +43,7 @@ pub(crate) enum Command {
     Stats {
         path: PathBuf,
     },
+    Live(LiveOptions),
 }
 
 /// Understands the arguments after the program name.
@@ -45,6 +55,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command>
     let command = match command.to_str() {
         Some("help" | "--help" | "-h") => return Ok(Command::Help),
         Some("--remote-control") => return Ok(Command::RemoteControl),
+        Some("live") => return parse_live(args),
         Some("view") => Kind::View,
         Some("demo") => Kind::Demo,
         Some("stats") => Kind::Stats,
@@ -94,6 +105,34 @@ enum Kind {
     Stats,
 }
 
+fn parse_live(args: impl Iterator<Item = OsString>) -> Result<Command> {
+    let mut args = args;
+    let mut options = LiveOptions {
+        port: DEFAULT_PORT,
+        save: None,
+        replace: false,
+        once: false,
+    };
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--help" | "-h") => return Ok(Command::Help),
+            Some("--force") => options.replace = true,
+            Some("--once") => options.once = true,
+            Some("--port") => {
+                let port = number("--port", args.next())?;
+                // 0 lets the system choose, which tests use.
+                options.port = u16::try_from(port).context("--port must be at most 65535")?;
+            }
+            Some("--save") => {
+                let path = args.next().filter(|path| !path.is_empty());
+                options.save = Some(PathBuf::from(path.context("--save needs a file name")?));
+            }
+            _ => bail!("unknown option {}\n\n{HELP}", arg.display()),
+        }
+    }
+    Ok(Command::Live(options))
+}
+
 fn number(option: &str, value: Option<OsString>) -> Result<u64> {
     value
         .and_then(|value| value.to_str()?.parse().ok())
@@ -128,6 +167,19 @@ mod tests {
             replace,
         };
         assert_eq!(parse_text("demo a.trace").unwrap(), demo(600, 1, false));
+        let live = |port, save: Option<&str>, replace, once| {
+            Command::Live(LiveOptions {
+                port,
+                save: save.map(PathBuf::from),
+                replace,
+                once,
+            })
+        };
+        assert_eq!(parse_text("live").unwrap(), live(47800, None, false, false));
+        assert_eq!(
+            parse_text("live --port 0 --save a.trace --force --once").unwrap(),
+            live(0, Some("a.trace"), true, true)
+        );
         assert_eq!(
             parse_text("demo --seed 9 a.trace --force --frames 36000").unwrap(),
             demo(36_000, 9, true)
@@ -145,6 +197,10 @@ mod tests {
             ("demo a --seed x", "--seed needs a whole number"),
             ("demo a --frames 0", "between 1 and"),
             ("demo a --frames 36001", "between 1 and"),
+            ("live --port 70000", "at most 65535"),
+            ("live --port", "--port needs a whole number"),
+            ("live --save", "--save needs a file name"),
+            ("live a.trace", "unknown option a.trace"),
         ] {
             let error = parse_text(line).unwrap_err().to_string();
             assert!(error.contains(message), "{line}: {error}");

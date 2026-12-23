@@ -1,0 +1,236 @@
+//! Runs the C++ test programs and reads what they wrote with the Rust crates.
+
+use std::io::Read;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::{env, fs, thread};
+
+use trace_core::load;
+use trace_format::{
+    Color, Compression, Ending, Event, EventKind, StringDef, StringId, ThreadDef, ThreadId,
+    Timestamp, TraceWriter,
+};
+
+fn run(program: &str, args: &[&str]) -> Output {
+    let output = Command::new(program).args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{program} {args:?}: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+fn tests(args: &[&str]) -> Output {
+    run(env!("TRACE_CPP_TESTS"), args)
+}
+
+/// A file name of our own that is removed at the end.
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn new(name: &str) -> Self {
+        Self(env::temp_dir().join(format!("trace-cpp-{}-{name}", std::process::id())))
+    }
+
+    fn text(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn the_cpp_encoder_writes_the_same_bytes_as_the_rust_writer() {
+    let file = TempFile::new("encode.trace");
+    tests(&["encode", file.text()]);
+    let cpp = fs::read(&file.0).unwrap();
+
+    let event = |time, kind| Event {
+        time: Timestamp(time),
+        kind,
+    };
+    let mut writer = TraceWriter::new(Vec::new(), Compression::None).unwrap();
+    writer
+        .write_strings(&[
+            StringDef {
+                id: StringId(0),
+                text: "Frame".to_owned(),
+                color: None,
+            },
+            StringDef {
+                id: StringId(1),
+                text: "Render".to_owned(),
+                color: Some(Color {
+                    r: 80,
+                    g: 160,
+                    b: 255,
+                }),
+            },
+            StringDef {
+                id: StringId(2),
+                text: "ü".repeat(3000),
+                color: None,
+            },
+        ])
+        .unwrap();
+    writer
+        .write_threads(&[
+            ThreadDef {
+                id: ThreadId(0),
+                name: "Main".to_owned(),
+            },
+            ThreadDef {
+                id: ThreadId(1),
+                name: "Audio".to_owned(),
+            },
+        ])
+        .unwrap();
+    let first = [
+        event(100, EventKind::ZoneBegin { name: StringId(1) }),
+        event(
+            150,
+            EventKind::Counter {
+                name: StringId(0),
+                value: 2.5,
+            },
+        ),
+        event(90, EventKind::ZoneEnd),
+        event(1000, EventKind::FrameMark { name: StringId(0) }),
+    ];
+    writer.write_events(ThreadId(0), 3, &first).unwrap();
+    writer.write_events(ThreadId(1), 5, &[]).unwrap();
+    let many: Vec<_> = (0..100_001)
+        .map(|i| event(2000 + i * 3, EventKind::FrameMark { name: StringId(0) }))
+        .collect();
+    writer.write_events(ThreadId(0), 0, &many).unwrap();
+    let rust = writer.finish(Timestamp(500_000)).unwrap();
+
+    assert_eq!(cpp.len(), rust.len());
+    let first_difference = cpp.iter().zip(&rust).position(|(a, b)| a != b);
+    assert_eq!(first_difference, None);
+}
+
+#[test]
+fn threads_of_a_cpp_program_end_up_in_one_trace() {
+    let file = TempFile::new("record.trace");
+    tests(&["record", file.text()]);
+    let trace = load(&fs::read(&file.0).unwrap()[..]).unwrap();
+    assert_eq!(trace.ending, Ending::Clean);
+    assert_eq!(trace.dropped(), 0);
+    let mut names: Vec<_> = trace.threads.iter().map(|t| t.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["Main", "Worker 0", "Worker 1", "Worker 2", "Worker 3"]
+    );
+    for thread in &trace.threads {
+        let zones = if thread.name == "Main" { 1 } else { 10_000 };
+        assert_eq!(thread.zones.len(), zones, "{}", thread.name);
+    }
+    let main = trace.threads.iter().find(|t| t.name == "Main").unwrap();
+    // Still open at the end: it ends with the trace.
+    assert!(main.zones[0].unfinished);
+    let open = trace.name(main.zones[0].name);
+    assert_eq!(open.text, "Open at the end");
+    assert_eq!(open.color, Some(Color { r: 1, g: 2, b: 3 }));
+    assert_eq!(trace.counters.len(), 1);
+}
+
+#[test]
+fn a_full_cpp_buffer_drops_whole_zones() {
+    let file = TempFile::new("overflow.trace");
+    tests(&["overflow", file.text()]);
+    let trace = load(&fs::read(&file.0).unwrap()[..]).unwrap();
+    assert_eq!(trace.ending, Ending::Clean);
+    assert!(trace.dropped() > 0, "a buffer of 16 must overflow");
+    let thread = &trace.threads[0];
+    assert!(thread.zones.iter().all(|zone| !zone.unfinished));
+    assert!(!thread.zones.is_empty());
+}
+
+#[test]
+fn recording_in_cpp_does_not_allocate() {
+    let file = TempFile::new("noalloc.trace");
+    // A free port: bound once, then let go; nobody listens there.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    tests(&["noalloc", file.text(), &port]);
+}
+
+#[test]
+fn a_cpp_program_streams_live_to_a_viewer() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let program = thread::spawn(move || tests(&["live", &port]));
+    let (mut viewer, _) = listener.accept().unwrap();
+    let mut bytes = Vec::new();
+    viewer.read_to_end(&mut bytes).unwrap();
+    program.join().unwrap();
+
+    let trace = load(&bytes[..]).unwrap();
+    assert_eq!(trace.ending, Ending::Clean);
+    assert_eq!(trace.threads[0].name, "Main");
+    assert_eq!(trace.threads[0].zones.len(), 1000);
+    assert_eq!(trace.frame_series[0].marks.len(), 1000);
+}
+
+#[test]
+fn without_enable_timesaver_nothing_is_recorded() {
+    let output = run(env!("TRACE_CPP_DISABLED"), &[]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ok");
+}
+
+#[test]
+fn a_cpp_program_reconnects_with_a_whole_trace_and_balanced_zones() {
+    use trace_format::{Chunk, TraceReader};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let program = thread::spawn(move || tests(&["reconnect", &port]));
+    // The first viewer reads a little, then hangs up.
+    let (mut first, _) = listener.accept().unwrap();
+    first.read_exact(&mut [0; 16]).unwrap();
+    drop(first);
+    let (mut second, _) = listener.accept().unwrap();
+    let mut bytes = Vec::new();
+    second.read_to_end(&mut bytes).unwrap();
+    program.join().unwrap();
+
+    let mut reader = TraceReader::new(&bytes[..]).unwrap();
+    let (mut threads, mut depth, mut after) = (0, 0i64, 0);
+    let mut names = std::collections::HashMap::new();
+    while let Some(chunk) = reader.next_chunk().unwrap() {
+        match chunk {
+            Chunk::Threads(new) => threads += new.len(),
+            Chunk::Strings(strings) => names.extend(strings.into_iter().map(|s| (s.id, s.text))),
+            Chunk::Events(block) => {
+                for event in block.events {
+                    match event.kind {
+                        EventKind::ZoneBegin { name } => {
+                            depth += 1;
+                            after += usize::from(names[&name] == "After");
+                        }
+                        EventKind::ZoneEnd => depth -= 1,
+                        _ => {}
+                    }
+                    // The zone begun for the first viewer does not end in this trace.
+                    assert!(depth >= 0, "an end without a begin");
+                }
+            }
+            Chunk::End(_) => {}
+        }
+    }
+    assert_eq!(reader.ending(), Some(Ending::Clean));
+    assert_eq!((threads, depth, after), (1, 0, 100));
+}

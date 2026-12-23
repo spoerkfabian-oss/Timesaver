@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -11,9 +12,36 @@ use std::time::{Duration, Instant};
 
 use trace_format::{ThreadId, Timestamp, WriteError};
 
-use crate::drain::{Drainer, NewThread};
-use crate::recorder::{self, Clock, Record, RecordKind};
+use crate::drain::{Drainer, NewThread, Once, Sink};
+use crate::recorder::{self, Clock, FINISHED, RECORDING, Record, RecordKind, State, phase};
 use crate::ring::ring;
+
+/// The port the viewer listens on for live sessions (`trace-app live`).
+pub const DEFAULT_PORT: u16 = 47800;
+/// A connection attempt gives up after this time, so that `finish` never waits long.
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
+/// A viewer that takes no data for this long is treated as gone.
+const SEND_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Connects to a viewer; asked again every second while there is none.
+struct Viewer {
+    address: SocketAddr,
+}
+
+impl Sink for Viewer {
+    type Output = TcpStream;
+
+    fn open(&mut self) -> io::Result<TcpStream> {
+        let stream = TcpStream::connect_timeout(&self.address, CONNECT_TIMEOUT)?;
+        stream.set_write_timeout(Some(SEND_TIMEOUT))?;
+        stream.set_nodelay(true)?;
+        Ok(stream)
+    }
+
+    fn reconnects(&self) -> bool {
+        true
+    }
+}
 
 /// How often the background thread empties the buffers.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -50,7 +78,7 @@ pub struct Session {
 #[derive(Clone, Debug)]
 pub struct Handle {
     clock: Clock,
-    active: Arc<AtomicBool>,
+    state: State,
     next_thread: Arc<AtomicU32>,
     new_threads: Sender<NewThread>,
     config: Config,
@@ -69,10 +97,35 @@ impl Session {
         output: impl Write + Send + 'static,
         config: Config,
     ) -> Result<Self, WriteError> {
+        Self::spawn(Once(Some(output)), config)
+    }
+
+    /// Streams to a viewer on this computer (`trace-app live`) at [`DEFAULT_PORT`].
+    ///
+    /// See [`connect`](Self::connect).
+    pub fn live() -> Result<Self, WriteError> {
+        Self::connect(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)),
+            Config::default(),
+        )
+    }
+
+    /// Streams to a viewer listening at `address`.
+    ///
+    /// Never fails because no viewer is there: the background thread tries to connect once a
+    /// second and the threads record only while a viewer is connected. A viewer that goes away
+    /// costs the measured program nothing; a new one gets a complete trace from then on.
+    /// `finish` may wait up to 0.2 s for a connection attempt that is under way, and up to 1 s
+    /// for a viewer that stopped taking data.
+    pub fn connect(address: SocketAddr, config: Config) -> Result<Self, WriteError> {
+        Self::spawn(Viewer { address }, config)
+    }
+
+    fn spawn(sink: impl Sink, config: Config) -> Result<Self, WriteError> {
         let (new_threads, receiver) = channel();
-        let mut drainer = Drainer::new(receiver, output)?;
+        let state: State = Arc::new(AtomicU32::new(FINISHED));
+        let mut drainer = Drainer::new(receiver, sink, Arc::clone(&state))?;
         let clock = Clock::start_now();
-        let active = Arc::new(AtomicBool::new(true));
         let stop = Arc::new(AtomicBool::new(false));
         let should_stop = Arc::clone(&stop);
         let worker = thread::Builder::new()
@@ -84,15 +137,15 @@ impl Session {
                     if write_all {
                         last_write = Instant::now();
                     }
-                    drainer.pump(write_all);
+                    drainer.pump(write_all, Instant::now());
                     thread::park_timeout(POLL_INTERVAL);
                 }
-                drainer.finish(clock.now()).map(drop)
+                drainer.finish(clock.now(), Instant::now()).map(drop)
             })?;
         Ok(Self {
             handle: Handle {
                 clock,
-                active,
+                state,
                 next_thread: Arc::new(AtomicU32::new(0)),
                 new_threads,
                 config,
@@ -119,7 +172,7 @@ impl Session {
         let Some(worker) = self.worker.take() else {
             return Ok(());
         };
-        self.handle.active.store(false, Ordering::Relaxed);
+        self.handle.state.store(FINISHED, Ordering::Relaxed);
         self.stop.store(true, Ordering::Release);
         worker.thread().unpark();
         worker
@@ -136,12 +189,18 @@ impl Drop for Session {
 }
 
 impl Handle {
+    /// Whether events are recorded now: a live session has a viewer, or a file session runs.
+    pub fn is_connected(&self) -> bool {
+        phase(self.state.load(Ordering::Relaxed)) == RECORDING
+    }
+
     /// Makes the current thread record under `name`, instead of any earlier registration.
     ///
     /// **Setup only**: allocates the thread's buffer. Call it before the real-time loop starts.
     /// The registration ends with the thread. After the session has finished this does nothing.
     pub fn register_thread(&self, name: &str) {
-        if !self.active.load(Ordering::Relaxed) {
+        // While a live session waits for a viewer, threads still register.
+        if phase(self.state.load(Ordering::Relaxed)) == FINISHED {
             return;
         }
         let filler = Record {
@@ -156,7 +215,7 @@ impl Handle {
         };
         // Fails only if the session has just finished.
         if self.new_threads.send(new).is_ok() {
-            recorder::bind(producer, self.clock, Arc::clone(&self.active));
+            recorder::bind(producer, self.clock, Arc::clone(&self.state));
         }
     }
 }

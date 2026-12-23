@@ -12,6 +12,7 @@ mod color;
 mod document;
 mod format;
 mod headless;
+mod live;
 mod loading;
 mod output;
 mod raster;
