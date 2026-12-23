@@ -28,7 +28,14 @@ cargo run -p trace-app -- stats demo.trace
 ```
 
 ## Measure your own Rust program
-Add `trace-client` as a dependency. Its documentation has a full example:
+Add `trace-client` to the `Cargo.toml` of your program, with the path to this folder:
+
+```toml
+[dependencies]
+trace-client = { path = "../Timesaver/crates/trace-client" }
+```
+
+Then record like this. The documentation of the crate has a full example:
 
 ```rust
 let session = trace_client::Session::start("my.trace")?;

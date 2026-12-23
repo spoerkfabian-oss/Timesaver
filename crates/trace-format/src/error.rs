@@ -1,4 +1,5 @@
 //! Errors of reading and writing traces. The texts tell the user what to do.
+//! The cause given by the system is the error's `source`, as usual in Rust.
 
 use std::io;
 
@@ -15,7 +16,7 @@ pub enum ReadError {
     #[error("this trace was recorded by a newer version; update the viewer to open it")]
     TooNew,
     /// The system could not read the data.
-    #[error("the trace could not be read: {0}; check the file and try again")]
+    #[error("the trace could not be read; check the file and try again")]
     Io(#[from] io::Error),
 }
 
@@ -23,6 +24,6 @@ pub enum ReadError {
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
     /// The system could not write the data.
-    #[error("the trace could not be written: {0}; check the free disk space and the folder")]
+    #[error("the trace could not be written; check the free disk space and the folder")]
     Io(#[from] io::Error),
 }

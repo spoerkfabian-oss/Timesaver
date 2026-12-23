@@ -60,6 +60,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command>
             _ => path = Some(PathBuf::from(arg)),
         }
     }
+    let path = path.filter(|path| !path.as_os_str().is_empty());
     let path = path.with_context(|| format!("the file name is missing\n\n{HELP}"))?;
     Ok(if is_demo {
         Command::Demo {
@@ -121,5 +122,6 @@ mod tests {
             let error = parse_text(line).unwrap_err().to_string();
             assert!(error.contains(message), "{line}: {error}");
         }
+        assert!(parse(["stats", ""].map(OsString::from)).is_err());
     }
 }

@@ -1,14 +1,14 @@
 //! The profiler program. Until the window arrives in phase 2 it works on the command line.
 
 mod args;
+mod output;
 mod report;
 
-use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use trace_core::demo::{DemoConfig, write_demo};
 use trace_core::load_file;
 
@@ -33,7 +33,7 @@ fn run() -> Result<()> {
             replace,
         } => create_demo(&path, config, replace)?,
         Command::Stats { path } => {
-            let trace = load_file(&path).with_context(|| path.display().to_string())?;
+            let trace = load_file(&path).with_context(|| format!("\"{}\"", path.display()))?;
             report::report(&trace)
         }
     };
@@ -45,21 +45,13 @@ fn run() -> Result<()> {
 }
 
 fn create_demo(path: &Path, config: DemoConfig, replace: bool) -> Result<String> {
-    let name = path.display();
-    let file = if replace {
-        File::create(path)
-    } else {
-        OpenOptions::new().write(true).create_new(true).open(path)
-    };
-    let file = match file {
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            bail!("{name} already exists; choose another name or add --force to replace it")
-        }
-        file => file.with_context(|| format!("{name} could not be created"))?,
-    };
-    write_demo(file, config).with_context(|| name.to_string())?;
+    output::create_file(path, replace, |file| {
+        write_demo(file, config)?;
+        Ok(())
+    })?;
     Ok(format!(
-        "Created {name} with {} frames.\nTo look at it: trace-app stats {name}\n",
+        "Created \"{}\" with {} frames.\nNow use the stats command with this file.\n",
+        path.display(),
         config.frames
     ))
 }

@@ -64,6 +64,8 @@ fn problems_give_an_error_message() {
     assert!(!ok && error.contains("not a .trace file"), "{error}");
     let (ok, _, error) = run(&["stats", "does-not-exist.trace"]);
     assert!(!ok && error.contains("could not be read"), "{error}");
+    // The system's message appears once.
+    assert_eq!(error.matches("os error").count(), 1, "{error}");
     assert!(!run(&["nonsense"]).0);
     assert!(run(&["--help"]).1.contains("Usage"));
 }
