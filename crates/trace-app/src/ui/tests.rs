@@ -1,12 +1,13 @@
 //! Uses the program like a person: with real mouse and key events.
 
 use egui::{Key, Pos2, pos2, vec2};
-use trace_format::{ThreadId, ZoneId};
+use trace_format::{
+    Chunk, Ending, Event, EventBlock, EventKind, StringDef, StringId, ThreadId, Timestamp, ZoneId,
+};
 
-use crate::color;
 use crate::document::{Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
 use crate::headless::{Headless, wheel};
-use crate::state::State;
+use crate::state::{Action, State};
 
 const WIDTH: f32 = 1000.0;
 const HEIGHT: f32 = 700.0;
@@ -42,14 +43,13 @@ fn render_zone(program: &Headless, name: &str) -> ZoneId {
     }
 }
 
-/// The middle of a zone of the render thread, which is the first row. No zone may be pinned,
-/// because the details take up space.
+/// The middle of a zone of the render thread, which is the first row.
 fn middle(program: &Headless, id: ZoneId) -> Pos2 {
     let state = state(program);
     let (_, zone) = document(program).zone(id).unwrap();
     let x = (state.view.x_of(zone.start) + state.view.x_of(zone.end)) / 2.0;
     let lane = TITLE_HEIGHT + FRAMES_HEIGHT + (f64::from(zone.depth) + 0.5) * LANE_HEIGHT;
-    let top = f64::from(HEIGHT) - state.height;
+    let top = f64::from(program.height() - super::details::HEIGHT) - state.height;
     pos2(x as f32, (top + lane - state.scroll) as f32)
 }
 
@@ -65,7 +65,7 @@ fn load_demo_shows_bars_in_their_colors() {
     for name in ["Render Frame", "Shadows", "Present"] {
         let id = render_zone(&program, name);
         let document = document(&program);
-        let expected = color::of_name(document.trace.name(document.zone(id).unwrap().1.name));
+        let expected = document.label(document.zone(id).unwrap().1.name).color;
         // Near the upper edge, where there is no text.
         let pos = middle(&program, id) - vec2(0.0, 8.0);
         let pixel = image.pixels()[pos.y as usize * image.width() + pos.x as usize];
@@ -135,7 +135,7 @@ fn dragging_moves_the_view_and_pins_nothing() {
 fn dragging_up_scrolls_the_threads() {
     let mut program = with_demo();
     program.resize(vec2(WIDTH, 300.0), 1.0);
-    program.drag(pos2(500.0, 250.0), pos2(500.0, 200.0));
+    program.drag(pos2(500.0, 200.0), pos2(500.0, 150.0));
     assert_eq!(state(&program).scroll, 50.0);
 }
 
@@ -171,7 +171,7 @@ fn a_double_click_fits_a_zone_and_home_shows_everything() {
 }
 
 #[test]
-fn a_click_on_joined_zones_zooms_in() {
+fn a_double_click_on_joined_zones_zooms_in_once() {
     let mut program = with_demo();
     click_button(&mut program, "Show all");
     let before = state(&program).view.ns_per_px;
@@ -179,8 +179,85 @@ fn a_click_on_joined_zones_zooms_in() {
     program.move_to(meshes);
     assert!(shows(&program, "short zones"), "{:?}", program.texts());
     program.click(meshes, 1);
+    assert_eq!(state(&program).view.ns_per_px, before);
+    program.click(meshes, 2);
     assert!(state(&program).view.ns_per_px < before / 10.0);
     assert_eq!(state(&program).pinned, None);
+}
+
+#[test]
+fn a_double_click_works_at_the_bottom_of_the_window() {
+    let mut program = with_demo();
+    // The lane with the shadows is the last visible one.
+    program.resize(vec2(WIDTH, 200.0), 1.0);
+    let shadows = render_zone(&program, "Shadows");
+    let before = state(&program).view.ns_per_px;
+    let pos = middle(&program, shadows);
+    assert!(pos.y > 200.0 - super::details::HEIGHT - 30.0, "{pos}");
+    program.click(pos, 2);
+    assert!(state(&program).view.ns_per_px < before / 10.0);
+    assert_eq!(state(&program).pinned, Some(shadows));
+}
+
+/// Opens a trace with zones on one thread, given as start and end.
+fn with_zones(name: &str, zones: &[(u64, u64)]) -> Headless {
+    let mut builder = trace_core::TraceBuilder::default();
+    let strings = vec![StringDef {
+        id: StringId(1),
+        text: name.to_owned(),
+        color: None,
+    }];
+    let begin = EventKind::ZoneBegin { name: StringId(1) };
+    let events = zones.iter().flat_map(|&(start, end)| {
+        [(start, begin), (end, EventKind::ZoneEnd)].map(|(time, kind)| Event {
+            time: Timestamp(time),
+            kind,
+        })
+    });
+    let block = EventBlock {
+        thread: ThreadId(0),
+        dropped: 0,
+        events: events.collect(),
+    };
+    for chunk in [Chunk::Strings(strings), Chunk::Events(block)] {
+        builder.add(chunk).unwrap();
+    }
+    let trace = builder.finish(Ending::Clean);
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    let document = Document::new("Test".to_owned(), trace);
+    let old = program
+        .app
+        .state
+        .apply(Action::Loaded(0, Ok(document.into())));
+    assert!(old.is_none());
+    program.key(Key::Home);
+    program
+}
+
+#[test]
+fn long_names_with_line_breaks_do_not_cover_the_window() {
+    let name = "many words\n".repeat(300);
+    let mut program = with_zones(&name, &[(0, 1_000)]);
+    let height = state(&program).height;
+    program.click(pos2(500.0, 92.0), 1);
+    assert!(state(&program).pinned.is_some());
+    assert_eq!(state(&program).height, height);
+    assert!(program.button("Unpin").is_some());
+}
+
+#[test]
+fn zones_without_a_duration_can_be_pinned() {
+    let mut program = with_zones("Quick", &[(0, 10), (500, 500), (500, 500), (990, 1_000)]);
+    let view = state(&program).view;
+    let bar = pos2(view.x_of(Timestamp(500)) as f32 + 0.5, 92.0);
+    program.move_to(bar);
+    assert!(
+        shows(&program, "All at the same moment"),
+        "{:?}",
+        program.texts()
+    );
+    program.click(bar, 1);
+    assert_eq!(state(&program).pinned.map(|zone| zone.index), Some(1));
 }
 
 #[test]
@@ -196,7 +273,7 @@ fn keys_zoom_and_move() {
 
 #[test]
 fn a_very_deep_trace_can_be_drawn() {
-    use trace_format::{Compression, Event, EventKind, StringId, Timestamp, TraceWriter};
+    use trace_format::{Compression, TraceWriter};
 
     let mut events: Vec<_> = (0..100_000)
         .map(|time| Event {
@@ -250,12 +327,7 @@ fn speed_of_moving_and_zooming() {
             })
             .collect();
         times.sort();
-        let zones: usize = document(&program)
-            .trace
-            .threads
-            .iter()
-            .map(|t| t.zones.len())
-            .sum();
+        let zones = document(&program).zones;
         println!(
             "{zones} zones: median {:?}, p99 {:?}, max {:?}",
             times[300], times[594], times[599]

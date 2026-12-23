@@ -20,8 +20,6 @@ const RULER_HEIGHT: f32 = 22.0;
 const MIN_BAR: f64 = 2.0;
 /// Bars narrower than this have no text.
 const MIN_LABEL: f32 = 40.0;
-/// Longer names are cut before they are drawn; no bar is wide enough for them anyway.
-const MAX_LABEL_CHARS: usize = 200;
 /// Frame lines closer than this would only make everything grey.
 const MIN_FRAME_LINE: f64 = 4.0;
 
@@ -33,8 +31,7 @@ const FRAME_COLORS: [Color32; 2] = [Color32::from_rgb(58, 68, 84), Color32::from
 
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
     let rect = ui.available_rect_before_wrap();
-    // A fixed id: the automatic one changes when the details appear, and then the second click
-    // of a double click would get lost.
+    // A fixed id: the automatic one could change between the clicks of a double click.
     let response = ui.interact(rect, Id::unique("timeline"), Sense::click_and_drag());
     let (ruler, area) = rect.split_top_bottom_at_y(rect.top() + RULER_HEIGHT);
     let size = (f64::from(area.width()), f64::from(area.height()));
@@ -124,8 +121,6 @@ impl Canvas {
         if visible.width() < MIN_LABEL {
             return;
         }
-        let end = text.char_indices().nth(MAX_LABEL_CHARS);
-        let text = end.map_or(text, |(end, _)| &text[..end]);
         self.painter.with_clip_rect(visible).text(
             visible.left_center() + vec2(4.0, 0.0),
             Align2::LEFT_CENTER,
@@ -205,14 +200,14 @@ fn draw_thread_title(
     top: f32,
 ) -> f32 {
     let lost = (thread.dropped > 0).then(|| format!("⚠ {} events lost", thread.dropped));
-    canvas.title(top, &thread.name, lost);
+    canvas.title(top, &document.thread_names[index], lost);
     let top = top + TITLE_HEIGHT as f32;
-    let Some(series) = document.series_of(index) else {
+    let Some(series) = document.series_of(thread.id) else {
         return top;
     };
     let bottom = top + FRAMES_HEIGHT as f32;
     if top < canvas.area.bottom() && bottom > canvas.area.top() {
-        let name = &document.trace.name(series.name).text;
+        let name = &document.label(series.name).text;
         for bar in series.bars(canvas.range, canvas.min_ns()) {
             let range = bar.frame.range;
             let rect = Rect::from_min_max(
@@ -260,12 +255,12 @@ fn draw_lanes(
             let Some(zone) = thread.zones.get(bar.zone.index as usize) else {
                 continue;
             };
-            let name = document.trace.name(zone.name);
-            let mut color = color::of_name(name);
+            let label = document.label(zone.name);
+            let mut color = label.color;
             if bar.count > 1 {
                 color = color.lerp_to_gamma(BACKGROUND, 0.35);
             } else if rect.width() >= MIN_LABEL {
-                labels.push((rect, &name.text, color::text_on(color)));
+                labels.push((rect, &label.text, color::text_on(color)));
             }
             mesh.add_colored_rect(rect, color);
             // The whole height counts, so that there are no dead lines between the lanes.
@@ -302,9 +297,9 @@ fn draw_counter(
     index: &CounterIndex,
     top: f32,
 ) {
-    let name = document.trace.name(counter.name);
+    let label = document.label(counter.name);
     let Some(overall) = index.overall else {
-        return canvas.title(top, &name.text, None);
+        return canvas.title(top, &label.text, None);
     };
     let at_pointer = canvas.pointer.and_then(|pointer| {
         let time = canvas
@@ -323,7 +318,7 @@ fn draw_counter(
     if let Some(now) = at_pointer {
         text = format!("{} here, {text}", value(now.max));
     }
-    canvas.title(top, &name.text, Some(text));
+    canvas.title(top, &label.text, Some(text));
 
     let top = top + TITLE_HEIGHT as f32 + 2.0;
     let height = CURVE_HEIGHT as f32 - 4.0;
@@ -337,7 +332,7 @@ fn draw_counter(
         };
         top + height * (1.0 - share as f32)
     };
-    let color = color::of_name(name);
+    let color = label.color;
     let mut mesh = Mesh::default();
     let first = counter.samples.first().map_or(Timestamp(0), |s| s.time);
     for column in 0..canvas.area.width().ceil() as u32 {
@@ -398,12 +393,18 @@ fn navigate(ui: &Ui, response: &Response, canvas: &Canvas, actions: &mut Vec<Act
 }
 
 fn click(bar: Bar, double: bool, actions: &mut Vec<Action>) {
-    if double || bar.count > 1 {
+    if double {
         actions.push(Action::Show(bar.range));
     }
-    if bar.count == 1 {
+    if bar.count == 1 || is_moment(bar) {
         actions.push(Action::Pin(bar.zone));
     }
+}
+
+/// Whether nothing in this bar lasted long enough to be measured, so that zooming in does not
+/// help.
+fn is_moment(bar: Bar) -> bool {
+    bar.range.duration() == 0
 }
 
 fn show_tooltip(ui: &Ui, response: &Response, document: &Document, bar: Bar) {
@@ -419,14 +420,18 @@ fn show_tooltip(ui: &Ui, response: &Response, document: &Document, bar: Bar) {
     .gap(12.0)
     .show(|ui| {
         if bar.count == 1 {
-            ui.strong(&document.trace.name(zone.name).text);
+            ui.strong(&document.label(zone.name).text);
             for line in details::summary(document, bar.zone) {
                 ui.label(line);
             }
         } else {
             ui.strong(format!("{} short zones", bar.count));
-            ui.label(format!("Together {}", duration(bar.range.duration())));
-            ui.label("Click to zoom in");
+            if is_moment(bar) {
+                ui.label("All at the same moment, too short to measure");
+            } else {
+                ui.label(format!("Together {}", duration(bar.range.duration())));
+                ui.label("Double-click to zoom in");
+            }
         }
     });
 }

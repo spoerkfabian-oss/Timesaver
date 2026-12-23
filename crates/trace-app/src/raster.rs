@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 
 use egui::epaint::{ImageData, ImageDelta, Mesh, Primitive, Vertex};
-use egui::{ClippedPrimitive, Color32, ColorImage, Rect, TextureId, TexturesDelta, pos2, vec2};
+use egui::{
+    ClippedPrimitive, Color32, ColorImage, Pos2, Rect, TextureId, TexturesDelta, pos2, vec2,
+};
 
 /// The textures that the user interface has created.
 #[derive(Default)]
@@ -89,7 +91,13 @@ fn paint_mesh(image: &mut ColorImage, mesh: &Mesh, texture: &ColorImage, clip: R
 }
 
 /// Twice the area of the triangle; positive if it turns clockwise on the screen.
-fn area(a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> f32 {
+///
+/// Swapping `a` and `b` gives exactly the negative number, in spite of rounding. Otherwise pixels
+/// on the edge between two triangles could belong to neither.
+fn area(a: Pos2, b: Pos2, c: Pos2) -> f32 {
+    if (a.x, a.y) > (b.x, b.y) {
+        return -area(b, a, c);
+    }
     (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 }
 
@@ -271,6 +279,23 @@ mod tests {
         // The texture is transparent instead of the colour.
         let image = paint_rect(square, pos2(1.0, 0.0), Color32::WHITE, EVERYTHING, 1.0);
         assert_eq!(image.pixels()[0].r(), 128);
+    }
+
+    #[test]
+    fn there_is_no_gap_between_two_triangles() {
+        let mut mesh = Mesh::with_texture(TEXTURE);
+        let long = rect(0.3, 0.1, 1279.7, 19.3);
+        mesh.add_rect_with_uv(
+            long,
+            Rect::from_min_max(Pos2::ZERO, Pos2::ZERO),
+            Color32::RED,
+        );
+        let primitive = ClippedPrimitive {
+            clip_rect: EVERYTHING,
+            primitive: Primitive::Mesh(mesh),
+        };
+        let image = paint(&[primitive], &textures(), [1280, 19], 1.0);
+        assert!(image.pixels().iter().all(|pixel| *pixel == Color32::RED));
     }
 
     #[test]

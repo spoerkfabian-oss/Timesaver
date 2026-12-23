@@ -31,7 +31,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Drag, or Shift + wheel | move; dragging up and down scrolls the threads |
 | Point at a bar | see its name, duration and share of the frame |
 | Click a bar | pin it and see its details below; Esc unpins |
-| Double-click a bar | zoom to it |
+| Double-click a bar | zoom to it (dimmed bars are several short ones) |
 | Home, arrow keys, + and - | show everything, move, zoom |
 | "Open…", or drop a file on the window | open a `.trace` file |
 

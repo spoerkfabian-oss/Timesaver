@@ -122,7 +122,7 @@ fn describe(program: &Headless) -> String {
     let pinned = state.document.as_ref().zip(state.pinned);
     let pinned = pinned.and_then(|(document, id)| {
         let (_, zone) = document.zone(id)?;
-        Some(&*document.trace.name(zone.name).text)
+        Some(&*document.label(zone.name).text)
     });
     format!(
         "trace={title:?} start_ns={:.0} ns_per_px={:.3} scroll={:.0} pinned={pinned:?} error={:?}",

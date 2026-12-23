@@ -165,6 +165,11 @@ impl Headless {
         ))
     }
 
+    #[cfg(test)]
+    pub(crate) fn height(&self) -> f32 {
+        self.size.y
+    }
+
     /// All texts that a screen reader would read.
     #[cfg(test)]
     pub(crate) fn texts(&self) -> Vec<&str> {

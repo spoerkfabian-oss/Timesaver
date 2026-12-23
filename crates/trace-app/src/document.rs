@@ -2,9 +2,13 @@
 
 use std::collections::HashMap;
 
+use egui::Color32;
 use trace_core::timeline::{CounterIndex, Lanes};
-use trace_core::{Counter, FrameSeries, Thread, TimeRange, Trace, Zone};
-use trace_format::{Timestamp, ZoneId};
+use trace_core::{Counter, FrameSeries, Name, Thread, TimeRange, Trace, Zone};
+use trace_format::{StringId, ThreadId, Timestamp, ZoneId};
+
+use crate::color;
+use crate::format::one_line;
 
 /// Height of one lane of zones.
 pub(crate) const LANE_HEIGHT: f64 = 20.0;
@@ -28,13 +32,37 @@ pub(crate) struct Document {
     pub(crate) trace: Trace,
     /// For each thread.
     pub(crate) lanes: Vec<Lanes>,
-    /// For each thread, the position of its first frame series.
-    series: Vec<Option<usize>>,
+    /// Names of the threads, ready to show.
+    pub(crate) thread_names: Vec<String>,
+    labels: HashMap<StringId, Label>,
+    unknown_label: Label,
+    /// The position of the first frame series of each thread that has one.
+    first_series: HashMap<ThreadId, usize>,
+    /// Number of zones of all threads.
+    pub(crate) zones: usize,
+    /// Number of lost events of all threads.
+    pub(crate) dropped: u64,
     /// For each counter.
     pub(crate) counters: Vec<CounterIndex>,
     rows: Vec<Row>,
     /// Height of all rows together.
     pub(crate) height: f64,
+}
+
+/// How a name is shown. Prepared once, because it is needed for every bar.
+#[derive(Clone, Debug)]
+pub(crate) struct Label {
+    pub(crate) text: String,
+    pub(crate) color: Color32,
+}
+
+impl Label {
+    fn new(name: &Name) -> Self {
+        Self {
+            text: one_line(&name.text),
+            color: color::of_name(name),
+        }
+    }
 }
 
 /// What a row shows, as a position in the lists of the trace.
@@ -59,20 +87,14 @@ impl Document {
         for (position, series) in trace.frame_series.iter().enumerate() {
             first_series.entry(series.thread).or_insert(position);
         }
-        let series: Vec<_> = trace
-            .threads
-            .iter()
-            .map(|thread| first_series.get(&thread.id).copied())
-            .collect();
-
         let mut rows = Vec::new();
         let mut height = 0.0;
-        for (index, lanes) in lanes.iter().enumerate() {
+        for (index, (thread, lanes)) in trace.threads.iter().zip(&lanes).enumerate() {
             rows.push(Row {
                 top: height,
                 content: Content::Thread(index),
             });
-            let frames = series[index].map_or(0.0, |_| FRAMES_HEIGHT);
+            let frames = first_series.get(&thread.id).map_or(0.0, |_| FRAMES_HEIGHT);
             height += TITLE_HEIGHT + frames + lanes.depths() as f64 * LANE_HEIGHT + GAP;
         }
         for index in 0..trace.counters.len() {
@@ -84,10 +106,18 @@ impl Document {
         }
         Self {
             title,
+            thread_names: trace.threads.iter().map(|t| one_line(&t.name)).collect(),
+            labels: trace
+                .names()
+                .map(|(id, name)| (id, Label::new(name)))
+                .collect(),
+            unknown_label: Label::new(trace.unknown_name()),
+            zones: trace.threads.iter().map(|thread| thread.zones.len()).sum(),
+            dropped: trace.dropped(),
             counters: trace.counters.iter().map(CounterIndex::new).collect(),
             trace,
             lanes,
-            series,
+            first_series,
             rows,
             height,
         }
@@ -100,9 +130,22 @@ impl Document {
         self.rows.get(first.saturating_sub(1)..end).unwrap_or(&[])
     }
 
+    /// How to show a name.
+    pub(crate) fn label(&self, name: StringId) -> &Label {
+        self.labels.get(&name).unwrap_or(&self.unknown_label)
+    }
+
     /// The first frame series that this thread marked.
-    pub(crate) fn series_of(&self, thread: usize) -> Option<&FrameSeries> {
-        self.trace.frame_series.get((*self.series.get(thread)?)?)
+    pub(crate) fn series_of(&self, thread: ThreadId) -> Option<&FrameSeries> {
+        self.trace
+            .frame_series
+            .get(*self.first_series.get(&thread)?)
+    }
+
+    /// The name of a thread, ready to show.
+    pub(crate) fn thread_name(&self, id: ThreadId) -> Option<&str> {
+        let position = self.trace.thread_position(id)?;
+        Some(self.thread_names.get(position)?)
     }
 
     /// A zone and its thread.
@@ -112,9 +155,8 @@ impl Document {
 
     /// The frames that a zone is measured against: those of its own thread, else the main ones.
     pub(crate) fn series_for_zone(&self, id: ZoneId) -> Option<&FrameSeries> {
-        let own = self.trace.frame_series.iter();
-        let own = own.into_iter().find(|series| series.thread == id.thread);
-        own.or(self.trace.frame_series.first())
+        self.series_of(id.thread)
+            .or(self.trace.frame_series.first())
     }
 
     /// The part that is shown after opening: the first frames, or everything without frames.

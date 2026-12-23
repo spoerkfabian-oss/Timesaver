@@ -11,6 +11,17 @@ pub(crate) fn duration(nanoseconds: u64) -> String {
     }
 }
 
+/// A name that fits into one line: without line breaks and not endless.
+pub(crate) fn one_line(text: &str) -> String {
+    const MAX_CHARS: usize = 120;
+    let clean = |c: char| if c.is_control() { ' ' } else { c };
+    let mut line: String = text.chars().take(MAX_CHARS).map(clean).collect();
+    if text.chars().nth(MAX_CHARS).is_some() {
+        line.push('…');
+    }
+    line
+}
+
 /// A counter value: whole numbers without decimals.
 pub(crate) fn value(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
@@ -30,6 +41,14 @@ mod tests {
     fn durations_are_easy_to_read() {
         let texts = [999, 1_500, 16_670_000, 2_500_000_000].map(duration);
         assert_eq!(texts, ["999 ns", "1.5 µs", "16.67 ms", "2.50 s"]);
+    }
+
+    #[test]
+    fn names_become_one_short_line() {
+        assert_eq!(one_line("Load\nTexture"), "Load Texture");
+        let long = one_line(&"ä".repeat(1_000));
+        assert_eq!(long.chars().count(), 121);
+        assert!(long.ends_with('…'));
     }
 
     #[test]

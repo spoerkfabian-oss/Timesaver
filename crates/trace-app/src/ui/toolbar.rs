@@ -30,15 +30,11 @@ pub(super) fn show(
             }
             ui.separator();
             ui.strong(&document.title);
-            let zones = document
-                .trace
-                .threads
-                .iter()
-                .map(|thread| thread.zones.len());
+
             ui.label(format!(
                 "{}, {} zones",
                 duration(document.trace.end.0),
-                zones.sum::<usize>()
+                document.zones
             ));
             warnings(document, ui);
         }
@@ -78,7 +74,7 @@ fn warnings(document: &Document, ui: &mut Ui) {
             "Part of the file is damaged. Everything before that is shown.",
         ),
     }
-    let dropped = document.trace.dropped();
+    let dropped = document.dropped;
     if dropped > 0 {
         warn(
             format!("⚠ {dropped} events lost"),

@@ -4,6 +4,8 @@ A trace is a header followed by chunks. Files and the live connection use the sa
 Numbers are little-endian. `varint` is unsigned LEB128 (7 bits per byte, lowest first, at most 64
 bits). `text` is a `varint` byte length followed by UTF-8. Times are nanoseconds since the start.
 
+A text has at most 4096 bytes. Readers shorten longer ones.
+
 ## Header (16 bytes)
 
 | Field | Type | Meaning |

@@ -14,8 +14,14 @@ use crate::state::{Action, State};
 pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<Action> {
     let mut actions = Vec::new();
     Panel::top("toolbar").show(ui, |ui| toolbar::show(state, ui, cpu_seconds, &mut actions));
-    if let (Some(document), Some(zone)) = (&state.document, state.pinned) {
-        Panel::bottom("details").show(ui, |ui| details::panel(document, zone, ui, &mut actions));
+    if let Some(document) = &state.document {
+        // Always there and of the same height. If it came with the first click, it could cover
+        // the bar that the user is double-clicking.
+        Panel::bottom("details")
+            .exact_size(details::HEIGHT)
+            .show(ui, |ui| {
+                details::panel(document, state.pinned, ui, &mut actions)
+            });
     }
     CentralPanel::no_frame().show(ui, |ui| match &state.document {
         Some(document) => timeline::show(state, document, ui, &mut actions),

@@ -149,6 +149,16 @@ impl Trace {
         self.names.get(&id).unwrap_or(&self.unknown_name)
     }
 
+    /// What [`name`](Self::name) returns for ids without a name.
+    pub fn unknown_name(&self) -> &Name {
+        &self.unknown_name
+    }
+
+    /// All names with their ids, in no particular order.
+    pub fn names(&self) -> impl Iterator<Item = (StringId, &Name)> {
+        self.names.iter().map(|(id, name)| (*id, name))
+    }
+
     /// The zone with this id.
     pub fn zone(&self, id: ZoneId) -> Option<&Zone> {
         self.thread(id.thread)?.zones.get(id.index as usize)
@@ -156,7 +166,12 @@ impl Trace {
 
     /// The thread with this id.
     pub fn thread(&self, id: ThreadId) -> Option<&Thread> {
-        self.threads.get(*self.thread_positions.get(&id)?)
+        self.threads.get(self.thread_position(id)?)
+    }
+
+    /// The position of the thread with this id in [`threads`](Self::threads).
+    pub fn thread_position(&self, id: ThreadId) -> Option<usize> {
+        self.thread_positions.get(&id).copied()
     }
 
     /// The whole trace as a range.

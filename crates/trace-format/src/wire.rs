@@ -1,5 +1,7 @@
 //! Reading and writing of the basic values: little-endian numbers, varints (LEB128) and texts.
 
+use crate::layout::MAX_TEXT_BYTES;
+
 /// The bytes do not form a valid value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Malformed;
@@ -68,10 +70,14 @@ impl<'a> Cursor<'a> {
         u32::try_from(self.varint()?).map_err(|_| Malformed)
     }
 
-    /// A text. Bytes that are not UTF-8 are replaced instead of failing.
+    /// A text. Bytes that are not UTF-8 are replaced instead of failing. Too long texts, which
+    /// only other writers make, are shortened.
     pub(crate) fn text(&mut self) -> Result<String, Malformed> {
         let len = self.varint()?;
-        Ok(String::from_utf8_lossy(self.bytes(len)?).into_owned())
+        let mut text = String::from_utf8_lossy(self.bytes(len)?).into_owned();
+        text.truncate(text.floor_char_boundary(MAX_TEXT_BYTES));
+        text.shrink_to_fit();
+        Ok(text)
     }
 
     /// A part with its length in front; a reader may ignore bytes at its end.
@@ -134,5 +140,9 @@ mod tests {
             Cursor::new(&[2, b'a', 0xff]).text().as_deref(),
             Ok("a\u{fffd}")
         );
+        let mut long = Vec::new();
+        put_text(&mut long, &"x".repeat(MAX_TEXT_BYTES + 1));
+        let text = Cursor::new(&long).text().unwrap();
+        assert_eq!(text.len(), MAX_TEXT_BYTES);
     }
 }

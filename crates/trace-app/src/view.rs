@@ -30,9 +30,16 @@ impl View {
     /// Shows `range` with a little space around it.
     pub(crate) fn of(range: TimeRange, limits: Limits) -> Self {
         let length = range.duration() as f64;
+        let width = limits.width_px.max(1.0);
         let view = Self {
-            start_ns: range.start.0 as f64 - length * MARGIN,
-            ns_per_px: length * (1.0 + 2.0 * MARGIN) / limits.width_px.max(1.0),
+            start_ns: 0.0,
+            ns_per_px: length * (1.0 + 2.0 * MARGIN) / width,
+        };
+        // A very short range fills only the middle.
+        let ns_per_px = view.limited(limits).ns_per_px;
+        let view = Self {
+            start_ns: range.start.0 as f64 + (length - ns_per_px * width) / 2.0,
+            ns_per_px,
         };
         view.limited(limits)
     }
@@ -172,6 +179,13 @@ mod tests {
         let view = View::of(range, LIMITS);
         assert!((view.x_of(range.start) - 45.45).abs() < 0.01);
         assert!((view.x_of(range.end) - 954.55).abs() < 0.01);
+
+        let moment = TimeRange {
+            start: Timestamp(500_000),
+            end: Timestamp(500_000),
+        };
+        let view = View::of(moment, LIMITS);
+        assert!((view.x_of(moment.start) - 500.0).abs() < 1.0);
     }
 
     #[test]
