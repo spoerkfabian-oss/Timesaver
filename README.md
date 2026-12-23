@@ -85,3 +85,10 @@ scripts/check.sh
 - [docs/FORMAT.md](docs/FORMAT.md): the `.trace` file format
 - [NOTES.md](NOTES.md): decisions and open questions
 - [CLAUDE.md](CLAUDE.md): rules for working on this repo
+
+## Licence
+Either of these, as you prefer:
+- [Apache License, Version 2.0](LICENSE-APACHE)
+- [MIT licence](LICENSE-MIT)
+
+Contributions are accepted under the same two licences, without further conditions.

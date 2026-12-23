@@ -7,12 +7,11 @@
 | 2026-12-23 | Target systems: Windows 10/11 first, Linux too. |
 | 2026-12-23 | File format: own versioned binary format, extension `.trace`; new fields are optional. |
 | 2026-12-23 | Crates: `trace-format`, `trace-client`, `trace-core`, `trace-app` (`eframe`/`egui`). |
+| 2026-12-23 | Licence: MIT or Apache-2.0, as the user prefers. Crates keep `publish = false` for now. |
 
 ## Waiting for the owner
 - **Final name.** Working title is "Timesaver", the name of the repository. Needed before phase 5,
   because installers and update folders use it.
-- **Licence.** None chosen, so all rights are reserved. All crates have `publish = false`. Needed
-  before anyone else gets the code or the C++ header.
 
 ## Technical decisions
 - 2026-12-23: Rust is pinned to 1.97.0. It is new enough for current `eframe` (needs 1.95).
