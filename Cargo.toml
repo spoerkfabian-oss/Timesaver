@@ -15,6 +15,8 @@ crc32fast = "1.5"
 lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 thiserror = "2.0"
 trace-client = { path = "crates/trace-client" }
+trace-core = { path = "crates/trace-core" }
+anyhow = "1.0"
 allocation-counter = "0.8.1"
 
 [workspace.lints.rust]

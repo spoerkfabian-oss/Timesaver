@@ -1,0 +1,17 @@
+[package]
+name = "trace-core"
+description = "Data model, statistics and demo data for traces, without any user interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+trace-format.workspace = true
+
+[dev-dependencies]
+trace-client.workspace = true
+
+[lints]
+workspace = true

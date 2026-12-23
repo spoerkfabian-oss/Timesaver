@@ -87,6 +87,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "trace-core"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "trace-client",
+ "trace-format",
+]
+
+[[package]]
 name = "trace-format"
 version = "0.1.0"
 dependencies = [

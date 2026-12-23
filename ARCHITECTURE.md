@@ -36,6 +36,15 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
   writes full blocks at once and the rest every 250 ms.
 - **Finish** never waits for the measured threads. Zones still open have no end in the file.
 
+## The data model (`trace-core`)
+- `TraceBuilder` takes chunks one by one (later also from a live connection) and ends in a `Trace`.
+- Each thread has one flat list of zones in the order they began. Parents come before children.
+  A `ZoneId` is the thread and the position in this list.
+- Unbalanced input is repaired: open zones end with the trace, ends without a begin are counted.
+- `Name::group` joins names with the same text. Statistics always group by it.
+- A frame is the time between two marks of the same series on the same thread.
+- `stats` has only pure functions. Zones that stick out of a time range count with the part inside.
+
 ## Rules
 1. Dependencies point one way only, as in the table above.
 2. `trace-core` knows nothing about windows, `egui` or `trace-app`.
