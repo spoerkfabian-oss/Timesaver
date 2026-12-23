@@ -24,5 +24,6 @@ scripts/check.sh
 
 ## More
 - [ARCHITECTURE.md](ARCHITECTURE.md): how the code is organised
+- [docs/FORMAT.md](docs/FORMAT.md): the `.trace` file format
 - [NOTES.md](NOTES.md): decisions and open questions
 - [CLAUDE.md](CLAUDE.md): rules for working on this repo

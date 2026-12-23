@@ -1,1 +1,19 @@
 //! Events, typed ids and the versioned binary format of `.trace` files.
+//!
+//! The byte layout is described in `docs/FORMAT.md`. The same bytes go into files and, later,
+//! over a local TCP connection.
+
+mod error;
+mod event;
+mod ids;
+mod layout;
+mod reader;
+mod wire;
+mod writer;
+
+pub use error::{ReadError, WriteError};
+pub use event::{Chunk, Color, Event, EventBlock, EventKind, StringDef, ThreadDef, Timestamp};
+pub use ids::{FrameId, StringId, ThreadId, ZoneId};
+pub use layout::{FORMAT_MAJOR, FORMAT_MINOR, MAX_TEXT_BYTES};
+pub use reader::{Ending, TraceReader};
+pub use writer::{Compression, TraceWriter};

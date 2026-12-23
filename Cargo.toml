@@ -11,6 +11,9 @@ publish = false
 
 [workspace.dependencies]
 trace-format = { path = "crates/trace-format" }
+crc32fast = "1.5"
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+thiserror = "2.0"
 
 [workspace.lints.rust]
 missing_docs = "warn"

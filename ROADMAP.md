@@ -16,9 +16,9 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] CI runs formatter, linter and tests on Windows and Linux on every push
 
 ## Phase 1 – Foundation, format and demo generator
-- [ ] `trace-format`: typed ids, events, versioned header; write and read give the same data back
-- [ ] Damaged, cut-off or too-new files give a clear error, never a crash
-- [ ] A stored sample file is read by a test, so later versions keep loading old traces
+- [x] `trace-format`: typed ids, events, versioned header; write and read give the same data back
+- [x] Damaged, cut-off or too-new files give a clear error, never a crash
+- [x] A stored sample file is read by a test, so later versions keep loading old traces
 - [ ] `trace-client`: zones, frame marks and counters go through one lock-free ring buffer per thread
 - [ ] A test proves that the hot path does not allocate
 - [ ] A full buffer drops and counts events; it never waits

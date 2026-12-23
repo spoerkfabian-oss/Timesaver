@@ -17,6 +17,10 @@
 ## Technical decisions
 - 2026-12-23: Rust is pinned to 1.97.0. It is new enough for current `eframe` (needs 1.95).
 - 2026-12-23: CI runs on Windows and Linux, because Windows is the first target.
+- 2026-12-23: File format 1 is described in `docs/FORMAT.md` and frozen by `v1.trace`. Own simple
+  layout instead of a serialisation library, so that a C++ header can write it. Each chunk is
+  compressed on its own, so a crash loses little.
+- 2026-12-23: The colour belongs to the name, not to each zone. That costs nothing while recording.
 
 ## Known issues
 None.
