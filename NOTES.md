@@ -46,7 +46,13 @@
 - 2026-12-23: A trace begins with its first event, not at time 0 (`Trace::start`). A viewer may connect
   to a program that has run for hours.
 
+- 2026-12-23: The C++ session is never destroyed at program exit; only `finish` ends it. A destructor
+  that runs at exit would end the program with an error, because the background thread still runs.
+- 2026-12-23: C++ audio callbacks use `prepare_thread` + `adopt_thread`. The buffer of a token is never
+  freed (65,536 events of 32 bytes: 2 MB per token and session), so no callback can ever touch freed memory.
+
 ## Known issues
+- The Rust client has no `prepare_thread` yet. The audio callbacks of Musiton, Ambiton and Soundify may need it.
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.

@@ -5,6 +5,10 @@
 //   tests noalloc PATH    recording neither allocates nor frees (file and waiting live session)
 //   tests live PORT       streams to a viewer at 127.0.0.1:PORT once it is connected
 //   tests reconnect PORT  keeps recording while the viewer hangs up and comes back
+//   tests adopt PATH      threads that the program does not start itself use a prepared buffer
+//   tests exit PATH       ends without finish()
+//   tests lost -          a failed write while threads are added loses none of them
+//   tests restart PORT    finish() on one thread while another starts the next session
 #define TIMESAVER_IMPLEMENTATION
 #include "trace_client.hpp"
 
@@ -232,6 +236,8 @@ int Live(const char* port)
     }
     for (int i = 0; i < 1000; ++i) {
         TS_ZONE("Update");
+        if (i % 2 == 0)
+            TS_ZONE("Only statement");
         TS_COUNTER("Voices", 3);
         TS_FRAME();
     }
@@ -264,7 +270,7 @@ int Reconnect(const char* port)
             }
             TS_ZONE("Update");
             TS_FRAME();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::this_thread::yield();
         }
     }
     for (int i = 0; i < 100; ++i) {
@@ -274,12 +280,109 @@ int Reconnect(const char* port)
     return timesaver::finish() ? 0 : Fail("finish");
 }
 
+// ---- adopt -------------------------------------------------------------------------------------
+
+int Adopt(const char* path)
+{
+    if (timesaver::prepare_thread("Too early") != nullptr)
+        return Fail("a token without a session");
+    timesaver::adopt_thread(nullptr); // does nothing
+    if (!timesaver::start_file(path))
+        return Fail("start_file");
+    timesaver::ThreadToken* const token = timesaver::prepare_thread("Audio");
+    if (token == nullptr)
+        return Fail("no token");
+    // The sound system may replace its thread: one after the other records into the same buffer.
+    for (int device = 0; device < 2; ++device) {
+        std::thread([token] {
+            t_counting = true;
+            for (int block = 0; block < 100; ++block) {
+                timesaver::adopt_thread(token);
+                TS_ZONE("Audio block");
+                TS_FRAME_NAMED("Audio");
+            }
+            t_counting = false;
+        }).join();
+    }
+    if (g_allocations != 0 || g_frees != 0)
+        return Fail("adopting allocates");
+    if (!timesaver::finish())
+        return Fail("finish");
+    // A token of a finished session records nothing and is harmless.
+    timesaver::adopt_thread(token);
+    TS_FRAME();
+    return 0;
+}
+
+// ---- exit --------------------------------------------------------------------------------------
+
+int ExitWithoutFinish(const char* path)
+{
+    if (!timesaver::start_file(path))
+        return Fail("start_file");
+    timesaver::register_thread("Main");
+    TS_FRAME();
+    return 0;
+}
+
+// ---- lost --------------------------------------------------------------------------------------
+
+/// Takes the header, then fails.
+class BrokenOut final : public timesaver::detail::Output {
+public:
+    bool Write(const std::uint8_t*, std::size_t) override { return m_writes++ == 0; }
+
+private:
+    int m_writes = 0;
+};
+
+int Lost()
+{
+    using namespace timesaver::detail;
+    Ring* const rings[] = {new Ring(16, 1, 0, "A"), new Ring(16, 1, 1, "B"), new Ring(16, 1, 2, "C")};
+    {
+        Drainer drainer(std::make_unique<BrokenOut>(), 0);
+        if (drainer.Failed())
+            return Fail("the header was not taken");
+        for (Ring* ring : rings)
+            drainer.Add(ring);
+        drainer.Pump(true, std::chrono::steady_clock::now());
+        if (!drainer.Failed())
+            return Fail("the write did not fail");
+    }
+    for (Ring* ring : rings) {
+        if (ring->refs.load() != 1) // only our own
+            return Fail("a thread was lost");
+        ring->Release();
+    }
+    return 0;
+}
+
+// ---- restart -----------------------------------------------------------------------------------
+
+int Restart(const char* free_port)
+{
+    const auto port = static_cast<std::uint16_t>(std::atoi(free_port));
+    if (!timesaver::start_live(port))
+        return Fail("start_live");
+    for (int i = 0; i < 300; ++i) {
+        std::thread other([] { timesaver::finish(); });
+        while (!timesaver::start_live(port)) // refused until the old session is finished
+            std::this_thread::yield();
+        other.join();
+        using namespace timesaver::detail;
+        if (Phase(g_state.load()) == kFinished)
+            return Fail("the new session was finished by the old one");
+    }
+    return timesaver::finish() ? 0 : Fail("finish");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 3)
-        return Fail("usage: tests encode|record|overflow|noalloc|live|reconnect ARG [ARG]");
+        return Fail("usage: tests encode|record|overflow|noalloc|live|reconnect|adopt|exit|lost|restart ARG [ARG]");
     const std::string mode = argv[1];
     if (mode == "encode")
         return Encode(argv[2]);
@@ -293,5 +396,13 @@ int main(int argc, char** argv)
         return Live(argv[2]);
     if (mode == "reconnect")
         return Reconnect(argv[2]);
+    if (mode == "adopt")
+        return Adopt(argv[2]);
+    if (mode == "exit")
+        return ExitWithoutFinish(argv[2]);
+    if (mode == "lost")
+        return Lost();
+    if (mode == "restart")
+        return Restart(argv[2]);
     return Fail("unknown mode");
 }

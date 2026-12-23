@@ -79,9 +79,10 @@ bool start_file(const char* path, const Config& config = Config{});
 /// Streams to a viewer at 127.0.0.1:`port`. False only if a session is already running or the
 /// network cannot be used at all.
 bool start_live(std::uint16_t port = kDefaultPort, const Config& config = Config{});
-/// Stops recording on all threads and writes the rest. Waits for the background thread (for a
-/// live session at most about 0.2 s longer), never for the measured threads. False if a file
-/// could not be written completely.
+/// Stops recording on all threads and writes the rest. Waits for the background thread, never
+/// for the measured threads: for a live session up to 1 s for a viewer that stopped taking data.
+/// False if a file could not be written completely. A program that ends without calling it
+/// keeps what was written so far (the trace ends cut off but can be read).
 bool finish();
 /// Whether a live session has a viewer now (a file session: whether it is running).
 bool is_connected() noexcept;
@@ -89,6 +90,16 @@ bool is_connected() noexcept;
 /// Makes the current thread record under `name`, replacing an earlier registration.
 /// Setup only: allocates the thread's buffer. Does nothing without a running session.
 void register_thread(const char* name);
+/// For threads the program does not start itself, such as an audio callback: prepare the
+/// buffer during setup on any thread, then call adopt_thread at the start of every callback.
+/// adopt_thread never allocates and costs a few nanoseconds once the thread has adopted the token.
+/// One thread at a time may use a token; its buffer lives until the program ends.
+class ThreadToken;
+/// Setup only: allocates. Null without a running session.
+ThreadToken* prepare_thread(const char* name);
+/// Hot path: makes the current thread record into the token's buffer. Null does nothing.
+void adopt_thread(ThreadToken* token) noexcept;
+
 /// A name for a text made at run time. Setup only. Equal texts and colours give the same name.
 const Name* intern(const char* text);
 const Name* intern(const char* text, std::uint8_t r, std::uint8_t g, std::uint8_t b);
@@ -114,9 +125,16 @@ private:
 
 #    define TIMESAVER_CONCAT2(a, b) a##b
 #    define TIMESAVER_CONCAT(a, b) TIMESAVER_CONCAT2(a, b)
-#    define TIMESAVER_ZONE_IMPL(id, ...)                                                       \
-        static constexpr ::timesaver::Name TIMESAVER_CONCAT(timesaver_name_, id){__VA_ARGS__}; \
-        const ::timesaver::ZoneGuard TIMESAVER_CONCAT(timesaver_zone_, id){&TIMESAVER_CONCAT(timesaver_name_, id)}
+// One declaration, so that it also works as the only statement after `if (...)`. Like any
+// variable with a destructor it cannot stand under a `case` label without braces.
+#    define TIMESAVER_ZONE_IMPL(id, ...)                                         \
+        const ::timesaver::ZoneGuard TIMESAVER_CONCAT(timesaver_zone_, id)       \
+        {                                                                        \
+            [] {                                                                 \
+                static constexpr ::timesaver::Name timesaver_name_{__VA_ARGS__}; \
+                return &timesaver_name_;                                         \
+            }()                                                                  \
+        }
 
 /// Measures from here to the end of the surrounding block.
 #    define TS_ZONE(text) TIMESAVER_ZONE_IMPL(__COUNTER__, text)
@@ -142,6 +160,9 @@ inline bool        start_live(std::uint16_t = kDefaultPort, const Config& = Conf
 inline bool        finish() { return true; }
 inline bool        is_connected() noexcept { return false; }
 inline void        register_thread(const char*) {}
+class ThreadToken;
+inline ThreadToken* prepare_thread(const char*) { return nullptr; }
+inline void         adopt_thread(ThreadToken*) noexcept {}
 inline const Name* intern(const char*) { return nullptr; }
 inline const Name* intern(const char*, std::uint8_t, std::uint8_t, std::uint8_t) { return nullptr; }
 inline void        mark_frame(const Name*) noexcept {}
@@ -151,10 +172,11 @@ public:
     explicit ZoneGuard(const Name*) noexcept {}
 };
 
-#    define TS_ZONE(text) static_cast<void>(0)
-#    define TS_ZONE_COLOR(text, r, g, b) static_cast<void>(0)
+// The arguments are not evaluated, only looked at, so that names kept in variables count as used.
+#    define TS_ZONE(text) static_cast<void>(sizeof(text))
+#    define TS_ZONE_COLOR(text, r, g, b) static_cast<void>(sizeof(text) + sizeof(r) + sizeof(g) + sizeof(b))
 #    define TS_FRAME() static_cast<void>(0)
-#    define TS_FRAME_NAMED(text) static_cast<void>(0)
+#    define TS_FRAME_NAMED(text) static_cast<void>(sizeof(text))
 // The value is not evaluated: only its type is looked at, so variables count as used.
 #    define TS_COUNTER(text, value) static_cast<void>(sizeof(value))
 
@@ -372,7 +394,9 @@ public:
         m_raw.clear();
         PutVarint(m_raw, end);
         FlushChunk(kTagEnd);
-        return m_ok && (m_ok = m_out.Flush());
+        if (m_ok)
+            m_ok = m_out.Flush();
+        return m_ok;
     }
 
 private:
@@ -517,6 +541,9 @@ struct ThreadSlot {
     Ring*         ring         = nullptr;
     std::uint64_t registration = 0;
     std::size_t   openZones    = 0;
+    /// From register_thread: this thread holds the ring and lets go of it when it ends. Else the
+    /// ring belongs to a ThreadToken.
+    bool          owned        = false;
 };
 
 /// Trivially destructible: touching it on the hot path never allocates.
@@ -563,7 +590,7 @@ struct ThreadCloser {
     ThreadCloser& operator=(const ThreadCloser&) = delete;
     ~ThreadCloser()
     {
-        if (Ring* ring = t_slot.ring) {
+        if (Ring* ring = t_slot.ring; ring != nullptr && t_slot.owned) {
             t_slot.ring = nullptr;
             ring->closed.store(true, std::memory_order_release);
             ring->Release();
@@ -723,6 +750,16 @@ public:
     Drainer& operator=(const Drainer&) = delete;
 
     bool Failed() const noexcept { return m_failed; }
+    /// After an exception (out of memory): nothing is written any more, buffers are let go.
+    void MarkFailed() noexcept
+    {
+        m_failed = true;
+        m_encoder.reset();
+        m_output.reset();
+        for (Source& source : m_sources)
+            source.ring->Release();
+        m_sources.clear();
+    }
     bool Connected() const noexcept { return m_encoder != nullptr; }
 
     void Add(Ring* ring)
@@ -837,15 +874,17 @@ private:
     /// False if writing failed.
     bool PumpOnce(bool writeAll)
     {
-        for (Ring* ring : TakeNew()) {
-            if (m_encoder != nullptr) {
-                const ThreadDef def{ring->thread, ring->name};
-                if (!m_encoder->WriteThreads(&def, 1)) {
-                    m_sources.push_back(Source{ring, {}, 0});
-                    return false;
-                }
-            }
+        // Every ring is kept before anything is written: a failed write must lose none of them
+        // (a new connection announces them all again).
+        const std::vector<Ring*> added = TakeNew();
+        for (Ring* ring : added)
             m_sources.push_back(Source{ring, {}, 0});
+        if (m_encoder != nullptr && !added.empty()) {
+            std::vector<ThreadDef> defs;
+            for (Ring* ring : added)
+                defs.push_back(ThreadDef{ring->thread, ring->name});
+            if (!m_encoder->WriteThreads(defs.data(), defs.size()))
+                return false;
         }
         if (m_encoder == nullptr) {
             DiscardWaiting();
@@ -947,7 +986,9 @@ struct Session {
 
 /// Guards starting and finishing; never taken on the hot path.
 inline std::mutex g_control;
-inline std::unique_ptr<Session> g_running;
+/// Never destroyed: a program that ends without finish() must not run its destructor (a running
+/// std::thread would terminate the program). finish() deletes the session.
+inline Session* g_running = nullptr;
 inline std::atomic<std::uint64_t> g_nextRegistration{1};
 
 inline std::size_t RingCapacity(std::size_t wanted)
@@ -987,23 +1028,28 @@ inline bool Start(std::unique_ptr<Output> file, std::uint16_t port, const Config
                     const bool writeAll = now - lastWrite >= std::chrono::milliseconds(250);
                     if (writeAll)
                         lastWrite = now;
-                    s->drainer->Pump(writeAll, now);
+                    try {
+                        s->drainer->Pump(writeAll, now);
+                    } catch (...) {
+                        // Out of memory: the recording is lost, the program goes on. The drainer
+                        // stays, so that later threads still register and are let go.
+                        s->drainer->MarkFailed();
+                    }
                     wait.lock();
                     s->wake.wait_for(wait, std::chrono::milliseconds(10), [s] { return s->stop; });
                 }
                 wait.unlock();
                 s->result = s->drainer->Finish(Now());
             } catch (...) {
-                // Out of memory: the recording is lost, the program goes on.
                 s->result = false;
             }
-            s->drainer.reset();
+            s->drainer.reset(); // finish() has taken the session out of g_running already
         });
     } catch (...) {
         g_state.store(kFinished, std::memory_order_relaxed);
         return false;
     }
-    g_running = std::move(session);
+    g_running = session.release();
     return true;
 }
 
@@ -1040,11 +1086,10 @@ bool start_live(std::uint16_t port, const Config& config)
 
 bool finish()
 {
-    std::unique_ptr<detail::Session> session;
-    {
-        std::lock_guard<std::mutex> lock(detail::g_control);
-        session = std::move(detail::g_running);
-    }
+    // Held to the end: a session started meanwhile would share the clock and the state with the
+    // one that is still writing its last events.
+    std::lock_guard<std::mutex> control(detail::g_control);
+    const std::unique_ptr<detail::Session> session(std::exchange(detail::g_running, nullptr));
     if (session == nullptr)
         return true;
     detail::g_state.store(detail::kFinished, std::memory_order_relaxed);
@@ -1065,7 +1110,7 @@ bool is_connected() noexcept
 void register_thread(const char* name)
 {
     std::lock_guard<std::mutex> lock(detail::g_control);
-    detail::Session* session = detail::g_running.get();
+    detail::Session* session = detail::g_running;
     if (session == nullptr)
         return;
     // Arms the closer of this thread; its first use may allocate, which is fine here.
@@ -1075,23 +1120,66 @@ void register_thread(const char* name)
     auto* ring = new detail::Ring(session->capacity, detail::g_session.load(std::memory_order_relaxed), id,
                                   name != nullptr ? name : "");
     detail::ThreadSlot& slot = detail::t_slot;
-    if (slot.ring != nullptr) {
+    if (slot.ring != nullptr && slot.owned) {
         slot.ring->closed.store(true, std::memory_order_release);
         slot.ring->Release();
     }
     slot.ring         = ring;
     slot.registration = detail::g_nextRegistration.fetch_add(1, std::memory_order_relaxed);
     slot.openZones    = 0;
+    slot.owned        = true;
     session->drainer->Add(ring);
+}
+
+class ThreadToken {
+public:
+    ThreadToken(detail::Ring* ring_, std::uint64_t registration_) : ring(ring_), registration(registration_) {}
+    detail::Ring* const ring;
+    const std::uint64_t registration;
+};
+
+ThreadToken* prepare_thread(const char* name)
+{
+    std::lock_guard<std::mutex> lock(detail::g_control);
+    detail::Session* session = detail::g_running;
+    if (session == nullptr)
+        return nullptr;
+    const std::uint32_t id = session->nextThread.fetch_add(1, std::memory_order_relaxed);
+    auto* ring = new detail::Ring(session->capacity, detail::g_session.load(std::memory_order_relaxed), id,
+                                  name != nullptr ? name : "");
+    // The token holds the writing end for good: the thread that adopts it is not ours to watch.
+    auto* token = new ThreadToken(ring, detail::g_nextRegistration.fetch_add(1, std::memory_order_relaxed));
+    session->drainer->Add(ring);
+    return token;
+}
+
+void adopt_thread(ThreadToken* token) noexcept
+{
+    detail::ThreadSlot& slot = detail::t_slot;
+    if (token == nullptr || slot.ring == token->ring)
+        return;
+    if (slot.ring != nullptr && slot.owned) {
+        slot.ring->closed.store(true, std::memory_order_release);
+        slot.ring->Release();
+    }
+    slot.ring         = token->ring;
+    slot.registration = token->registration;
+    slot.openZones    = 0;
+    slot.owned        = false;
 }
 
 namespace detail {
 inline const Name* Intern(const char* text, std::uint32_t color)
 {
-    static std::mutex                                            mutex;
-    static std::map<std::pair<std::string, std::uint32_t>, Name*> names;
-    static std::deque<std::string>                               texts;
-    static std::deque<Name>                                      storage;
+    // Never destroyed: the background thread may still read names while the program exits.
+    struct Interned {
+        std::mutex                                             mutex;
+        std::map<std::pair<std::string, std::uint32_t>, Name*> names;
+        std::deque<std::string>                                texts;
+        std::deque<Name>                                       storage;
+    };
+    static Interned* const interned = new Interned;
+    auto& [mutex, names, texts, storage] = *interned;
     std::lock_guard<std::mutex> lock(mutex);
     auto key = std::make_pair(std::string(text != nullptr ? text : ""), color);
     const auto found = names.find(key);
