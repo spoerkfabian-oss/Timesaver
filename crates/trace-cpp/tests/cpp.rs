@@ -299,5 +299,9 @@ fn a_cpp_program_may_end_without_finishing() {
 
 #[test]
 fn a_new_cpp_session_is_not_finished_by_the_old_one() {
-    tests(&["restart", &free_port()]);
+    // A viewer that hangs up at once. Without one, each start could wait for its timeout on Windows.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    thread::spawn(move || listener.incoming().for_each(drop));
+    tests(&["restart", &port]);
 }
