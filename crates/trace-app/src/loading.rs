@@ -9,6 +9,7 @@ use std::thread;
 use trace_core::demo::{DemoConfig, write_demo};
 use trace_core::{Trace, load, load_file};
 
+use crate::analysis::Analysis;
 use crate::document::Document;
 use crate::state::{Action, Effect};
 
@@ -59,6 +60,10 @@ impl Loader {
             Effect::Load(request, source) => {
                 self.start(move || Some(Action::Loaded(request, open(&source))));
             }
+            Effect::Analyse(number, document, question) => self.start(move || {
+                let analysis = Analysis::new(&document, question);
+                Some(Action::Analysed(number, Box::new(analysis)))
+            }),
             Effect::PickFile => {
                 if let Some(dialog) = self.dialog {
                     self.start(move || dialog().map(Action::Open));
@@ -94,9 +99,9 @@ impl Loader {
     }
 }
 
-fn open(source: &Source) -> Result<Box<Document>, String> {
+fn open(source: &Source) -> Result<Arc<Document>, String> {
     let trace = read(source).map_err(|error| format!("{source}: {error:#}"))?;
-    Ok(Box::new(Document::new(source.to_string(), trace)))
+    Ok(Arc::new(Document::new(source.to_string(), trace)))
 }
 
 fn read(source: &Source) -> anyhow::Result<Trace> {

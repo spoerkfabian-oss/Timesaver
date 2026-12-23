@@ -4,6 +4,7 @@
 //! whether it opens a console: `trace-app` is for the command line, `trace-viewer` for
 //! double-clicking.
 
+mod analysis;
 mod app;
 mod args;
 pub mod cli;

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use egui::Color32;
+use trace_core::frames::FrameIndex;
 use trace_core::timeline::{CounterIndex, Lanes};
 use trace_core::{Counter, FrameSeries, Name, Thread, TimeRange, Trace, Zone};
 use trace_format::{StringId, ThreadId, Timestamp, ZoneId};
@@ -44,6 +45,8 @@ pub(crate) struct Document {
     pub(crate) dropped: u64,
     /// For each counter.
     pub(crate) counters: Vec<CounterIndex>,
+    /// For each frame series; `None` without a complete frame.
+    pub(crate) frames: Vec<Option<FrameIndex>>,
     rows: Vec<Row>,
     /// Height of all rows together.
     pub(crate) height: f64,
@@ -115,6 +118,7 @@ impl Document {
             zones: trace.threads.iter().map(|thread| thread.zones.len()).sum(),
             dropped: trace.dropped(),
             counters: trace.counters.iter().map(CounterIndex::new).collect(),
+            frames: trace.frame_series.iter().map(FrameIndex::new).collect(),
             trace,
             lanes,
             first_series,
@@ -128,6 +132,15 @@ impl Document {
         let first = self.rows.partition_point(|row| row.top <= top);
         let end = self.rows.partition_point(|row| row.top < bottom);
         self.rows.get(first.saturating_sub(1)..end).unwrap_or(&[])
+    }
+
+    /// The distance of a zone's lane from the top of the first row.
+    pub(crate) fn top_of(&self, id: ZoneId) -> Option<f64> {
+        let (thread, zone) = self.zone(id)?;
+        // The threads are the first rows.
+        let row = self.rows.get(self.trace.thread_position(id.thread)?)?;
+        let frames = self.series_of(thread.id).map_or(0.0, |_| FRAMES_HEIGHT);
+        Some(row.top + TITLE_HEIGHT + frames + f64::from(zone.depth) * LANE_HEIGHT)
     }
 
     /// How to show a name.

@@ -7,11 +7,8 @@
 | 2026-12-23 | Target systems: Windows 10/11 first, Linux too. |
 | 2026-12-23 | File format: own versioned binary format, extension `.trace`; new fields are optional. |
 | 2026-12-23 | Crates: `trace-format`, `trace-client`, `trace-core`, `trace-app` (`eframe`/`egui`). |
+| 2026-12-23 | Name: "Timesaver". The repository is public, so updates need no login. |
 | 2026-12-23 | Licence: MIT or Apache-2.0, as the user prefers. Crates keep `publish = false` for now. |
-
-## Waiting for the owner
-- **Final name.** Working title is "Timesaver", the name of the repository. Needed before phase 5,
-  because installers and update folders use it.
 
 ## Technical decisions
 - 2026-12-23: Rust is pinned to 1.97.0. It is new enough for current `eframe` (needs 1.95).
@@ -49,3 +46,5 @@
   buffer also passed Miri (checks for memory errors) by hand. No window yet.
 - **Phase 2** (2026-12-23): the window with the timeline, loading in the background, tooltip and
   pinned details, remote control with screenshots.
+- **Phase 3** (2026-12-23): chart of frame times, flame graph, top 10 and comparison of two frames.
+  Three coders worked in parallel. The chart knows a spike as a frame longer than 1.5 × the median.

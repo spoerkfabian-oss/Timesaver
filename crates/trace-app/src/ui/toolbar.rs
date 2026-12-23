@@ -3,6 +3,7 @@
 use egui::{Color32, RichText, Ui};
 use trace_format::Ending;
 
+use super::analysis;
 use crate::document::Document;
 use crate::format::duration;
 use crate::state::{Action, State};
@@ -28,6 +29,8 @@ pub(super) fn show(
             if show_all.clicked() {
                 actions.push(Action::ShowAll);
             }
+            ui.separator();
+            analysis::buttons(state, ui, actions);
             ui.separator();
             ui.strong(&document.title);
 

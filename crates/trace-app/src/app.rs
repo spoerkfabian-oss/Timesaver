@@ -44,9 +44,9 @@ impl App {
         self.act(Action::Open(path));
     }
 
-    /// Waits until nothing is being loaded any more.
+    /// Waits until nothing is being loaded or analysed any more.
     pub(crate) fn finish_loading(&mut self) {
-        while self.state.loading.is_some() {
+        while self.state.loading.is_some() || self.state.analysing() {
             let Some(action) = self.loader.wait() else {
                 return;
             };

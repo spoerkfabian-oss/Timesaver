@@ -7,7 +7,8 @@ It shows what each thread did, how long it took, and which frames stuttered.
 Runs on Windows 10/11 and Linux.
 
 ## Status
-The window shows a trace as a timeline. Charts and the flame graph come next. See [ROADMAP.md](ROADMAP.md).
+The window shows a trace as a timeline. Above it you see how long
+each frame took, below it a flame graph, the top 10 time consumers and a comparison of two frames. See [ROADMAP.md](ROADMAP.md).
 
 ## Build
 Install Rust from <https://rustup.rs>. The right version is picked automatically.
@@ -32,6 +33,9 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Point at a bar | see its name, duration and share of the frame |
 | Click a bar | pin it and see its details below; Esc unpins |
 | Double-click a bar | zoom to it (dimmed bars are several short ones) |
+| Click a column in the chart at the top | jump to that frame and select it; spikes are red |
+| Shift + click a column | compare that frame with the selected one |
+| "Flame graph", "Top 10", "Compare" | analyse the selected frame, or the whole trace |
 | Home, arrow keys, + and - | show everything, move, zoom |
 | "Open…", or drop a file on the window | open a `.trace` file |
 

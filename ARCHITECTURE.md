@@ -58,6 +58,7 @@ Windows).
 | `state` | everything the window shows; `State::apply(Action)` is the only place that changes it |
 | `view` | maths of zooming and moving |
 | `document` | an opened trace with its rows and lanes |
+| `analysis` | what the analysis panel shows, calculated on another thread |
 | `ui/` | draws the state and returns actions; changes nothing |
 | `loading` | slow work on other threads: loading, file dialog, freeing memory |
 | `app` | connects these, without knowing about a real window |

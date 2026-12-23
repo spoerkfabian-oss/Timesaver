@@ -155,7 +155,7 @@ fn add_consumers(
 }
 
 /// The part of a zone inside `range`, or `None` if it lies outside.
-fn duration_within(zone: &Zone, range: TimeRange) -> Option<u64> {
+pub(crate) fn duration_within(zone: &Zone, range: TimeRange) -> Option<u64> {
     let begins_inside = zone.start >= range.start && zone.start < range.end;
     let reaches_in = zone.start < range.start && zone.end > range.start;
     (begins_inside || reaches_in)

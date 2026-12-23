@@ -9,26 +9,26 @@ use crate::document::{Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
 use crate::headless::{Headless, wheel};
 use crate::state::{Action, State};
 
-const WIDTH: f32 = 1000.0;
-const HEIGHT: f32 = 700.0;
+pub(super) const WIDTH: f32 = 1000.0;
+pub(super) const HEIGHT: f32 = 700.0;
 
 fn click_button(program: &mut Headless, label: &str) {
     let button = program.button(label);
     program.click(button.unwrap_or_else(|| panic!("no button {label}")), 1);
 }
 
-fn with_demo() -> Headless {
+pub(super) fn with_demo() -> Headless {
     let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
     click_button(&mut program, "Load demo");
     program.wait();
     program
 }
 
-fn state(program: &Headless) -> &State {
+pub(super) fn state(program: &Headless) -> &State {
     &program.app.state
 }
 
-fn document(program: &Headless) -> &Document {
+pub(super) fn document(program: &Headless) -> &Document {
     state(program).document.as_ref().unwrap()
 }
 
@@ -53,7 +53,7 @@ fn middle(program: &Headless, id: ZoneId) -> Pos2 {
     pos2(x as f32, (top + lane - state.scroll) as f32)
 }
 
-fn shows(program: &Headless, text: &str) -> bool {
+pub(super) fn shows(program: &Headless, text: &str) -> bool {
     program.texts().iter().any(|shown| shown.contains(text))
 }
 
@@ -134,8 +134,8 @@ fn dragging_moves_the_view_and_pins_nothing() {
 #[test]
 fn dragging_up_scrolls_the_threads() {
     let mut program = with_demo();
-    program.resize(vec2(WIDTH, 300.0), 1.0);
-    program.drag(pos2(500.0, 200.0), pos2(500.0, 150.0));
+    program.resize(vec2(WIDTH, 372.0), 1.0);
+    program.drag(pos2(500.0, 272.0), pos2(500.0, 222.0));
     assert_eq!(state(&program).scroll, 50.0);
 }
 
@@ -189,18 +189,18 @@ fn a_double_click_on_joined_zones_zooms_in_once() {
 fn a_double_click_works_at_the_bottom_of_the_window() {
     let mut program = with_demo();
     // The lane with the shadows is the last visible one.
-    program.resize(vec2(WIDTH, 200.0), 1.0);
+    program.resize(vec2(WIDTH, 272.0), 1.0);
     let shadows = render_zone(&program, "Shadows");
     let before = state(&program).view.ns_per_px;
     let pos = middle(&program, shadows);
-    assert!(pos.y > 200.0 - super::details::HEIGHT - 30.0, "{pos}");
+    assert!(pos.y > 272.0 - super::details::HEIGHT - 30.0, "{pos}");
     program.click(pos, 2);
     assert!(state(&program).view.ns_per_px < before / 10.0);
     assert_eq!(state(&program).pinned, Some(shadows));
 }
 
 /// Opens a trace with zones on one thread, given as start and end.
-fn with_zones(name: &str, zones: &[(u64, u64)]) -> Headless {
+pub(super) fn with_zones(name: &str, zones: &[(u64, u64)]) -> Headless {
     let mut builder = trace_core::TraceBuilder::default();
     let strings = vec![StringDef {
         id: StringId(1),

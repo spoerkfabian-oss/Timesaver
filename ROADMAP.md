@@ -5,7 +5,7 @@
 | 0 | Project setup | done |
 | 1 | Foundation, format and demo generator | done |
 | 2 | Interactive timeline viewer | done |
-| 3 | Analysis and flame graph | open |
+| 3 | Analysis and flame graph | done |
 | 4 | Live connection and C++ header | open |
 | 5 | Installers and automatic updates | open |
 
@@ -37,10 +37,10 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] `--remote-control` mode with screenshots, usable without a screen
 
 ## Phase 3 – Analysis and flame graph
-- [ ] Frame-time bar chart at the top, spikes in red; a click jumps to the frame
-- [ ] Flame graph for the selected frame or the whole trace
-- [ ] "Top 10 time consumers" for the selected frame or the whole trace
-- [ ] Compare two frames side by side
+- [x] Frame-time bar chart at the top, spikes in red; a click jumps to the frame
+- [x] Flame graph for the selected frame or the whole trace
+- [x] "Top 10 time consumers" for the selected frame or the whole trace
+- [x] Compare two frames side by side
 
 ## Phase 4 – Live connection and C++ header
 - [ ] Live view of a running Rust program over `127.0.0.1`
