@@ -2,7 +2,7 @@ name: Installers
 
 on:
   push:
-    branches: [main, 'claude/exciting-darwin-jufu2w']
+    branches: [main]
   workflow_dispatch:
 
 # A newer push makes a running build obsolete.
