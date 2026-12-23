@@ -137,3 +137,55 @@ fn dropping_a_session_finishes_the_trace() {
 fn a_file_that_cannot_be_created_is_an_error() {
     assert!(Session::start(std::env::temp_dir()).is_err());
 }
+
+#[test]
+fn a_live_session_streams_a_whole_trace_to_a_viewer() {
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let session = Session::connect(listener.local_addr().unwrap(), Config::default()).unwrap();
+    let (mut viewer, _) = listener.accept().unwrap();
+    let handle = session.handle().clone();
+    let worker = thread::spawn(move || {
+        handle.register_thread("Audio");
+        for _ in 0..1_000 {
+            zone!("Block");
+            frame_mark!("Audio block");
+        }
+    });
+    worker.join().unwrap();
+    session.handle().register_thread("Main");
+    frame_mark!();
+    session.finish().unwrap();
+    let mut bytes = Vec::new();
+    viewer.read_to_end(&mut bytes).unwrap();
+
+    let (chunks, ending) = read(&bytes);
+    assert_eq!(ending, Ending::Clean);
+    let threads: Vec<String> = chunks
+        .iter()
+        .filter_map(|chunk| match chunk {
+            Chunk::Threads(threads) => Some(threads.iter().map(|t| t.name.clone())),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(threads.contains(&"Main".to_owned()), "threads: {threads:?}");
+}
+
+#[test]
+fn a_live_session_without_a_viewer_keeps_the_program_running() {
+    // A free port: bound once, then let go.
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let session = Session::connect(address, Config::default()).unwrap();
+    session.handle().register_thread("Main");
+    for _ in 0..10_000 {
+        zone!("Work");
+        frame_mark!();
+    }
+    session.finish().unwrap();
+}

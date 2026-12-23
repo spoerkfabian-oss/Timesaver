@@ -63,7 +63,8 @@ A test with a counting allocator proves rule 1. It must run in every `cargo test
 
 ## Tests
 - Every feature has a test that would fail if the code were wrong.
-- No flaky tests: no `sleep`, no real network, no wall-clock assertions.
+- No flaky tests: no `sleep`, no real network (loopback `127.0.0.1` on a port the system picks
+  is allowed), no wall-clock assertions.
 - Performance questions are answered by measuring, in tests marked `#[ignore]`.
 
 ## Documentation

@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
 use trace_format::Timestamp;
@@ -27,6 +27,18 @@ pub(crate) enum RecordKind {
     FrameMark(&'static Name),
     Counter(&'static Name, f64),
 }
+
+/// Whether a session records: shared by its threads and its background thread.
+///
+/// The background thread switches between [`WAITING`] and [`RECORDING`] while a live connection
+/// comes and goes; [`FINISHED`] is final.
+pub(crate) type State = Arc<AtomicU8>;
+/// Nothing is recorded: a live session has no connection.
+pub(crate) const WAITING: u8 = 0;
+/// Events are recorded.
+pub(crate) const RECORDING: u8 = 1;
+/// The session has finished; nothing is recorded any more.
+pub(crate) const FINISHED: u8 = 2;
 
 /// The time source of a session.
 #[derive(Clone, Copy, Debug)]
@@ -51,8 +63,8 @@ impl Clock {
 pub(crate) struct Recorder {
     producer: Producer<Record>,
     clock: Clock,
-    /// Turned off when the session finishes.
-    active: Arc<AtomicBool>,
+    /// Only [`RECORDING`] stores events.
+    state: State,
     /// Tells zone guards of an earlier registration apart from those of this one.
     registration: u64,
     /// Zones whose begin was stored. Each has one free slot reserved for its end.
@@ -66,12 +78,12 @@ thread_local! {
 }
 
 /// Makes the current thread record into `producer`. Setup only: may allocate.
-pub(crate) fn bind(producer: Producer<Record>, clock: Clock, active: Arc<AtomicBool>) {
+pub(crate) fn bind(producer: Producer<Record>, clock: Clock, state: State) {
     static NEXT_REGISTRATION: AtomicU64 = AtomicU64::new(0);
     let recorder = Recorder {
         producer,
         clock,
-        active,
+        state,
         registration: NEXT_REGISTRATION.fetch_add(1, Ordering::Relaxed),
         open_zones: Cell::new(0),
     };
@@ -97,7 +109,8 @@ fn with_recorder<R>(record: impl FnOnce(&Recorder) -> Option<R>) -> Option<R> {
 impl Recorder {
     /// Stores an event if `needed` slots are free besides those reserved for zone ends.
     fn store(&self, needed: usize, kind: RecordKind) -> bool {
-        if !self.active.load(Ordering::Relaxed) {
+        // While nothing records, events are neither stored nor counted as dropped.
+        if self.state.load(Ordering::Relaxed) != RECORDING {
             return false;
         }
         let reserved = self.open_zones.get();
@@ -181,15 +194,15 @@ mod tests {
     use std::thread;
 
     /// Registers the current thread with a buffer of 16 slots.
-    fn register() -> (Consumer<Record>, Arc<AtomicBool>) {
-        let active = Arc::new(AtomicBool::new(true));
+    fn register() -> (Consumer<Record>, State) {
+        let state = Arc::new(AtomicU8::new(RECORDING));
         let filler = Record {
             time: Timestamp(0),
             kind: RecordKind::ZoneEnd,
         };
         let (producer, consumer) = ring(16, filler);
-        bind(producer, Clock::start_now(), Arc::clone(&active));
-        (consumer, active)
+        bind(producer, Clock::start_now(), Arc::clone(&state));
+        (consumer, state)
     }
 
     fn drained(consumer: &mut Consumer<Record>) -> Vec<String> {
@@ -291,13 +304,28 @@ mod tests {
 
     #[test]
     fn nothing_is_recorded_or_counted_after_the_session_ends() {
-        let (mut consumer, active) = register();
+        let (mut consumer, state) = register();
         {
             zone!("open at the end");
-            active.store(false, Ordering::Relaxed);
+            state.store(FINISHED, Ordering::Relaxed);
             frame_mark!();
         }
         assert_eq!(drained(&mut consumer), ["+open at the end"]);
+        assert_eq!(consumer.dropped(), 0);
+    }
+
+    #[test]
+    fn nothing_is_recorded_or_counted_while_waiting_for_a_connection() {
+        let (mut consumer, state) = register();
+        state.store(WAITING, Ordering::Relaxed);
+        {
+            zone!("unseen");
+            frame_mark!();
+            counter!("load", 1.0);
+        }
+        state.store(RECORDING, Ordering::Relaxed);
+        frame_mark!();
+        assert_eq!(drained(&mut consumer), ["|Frame"]);
         assert_eq!(consumer.dropped(), 0);
     }
 
