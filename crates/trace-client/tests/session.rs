@@ -146,6 +146,9 @@ fn a_live_session_streams_a_whole_trace_to_a_viewer() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let session = Session::connect(listener.local_addr().unwrap(), Config::default()).unwrap();
     let (mut viewer, _) = listener.accept().unwrap();
+    while !session.handle().is_connected() {
+        thread::yield_now();
+    }
     let handle = session.handle().clone();
     let worker = thread::spawn(move || {
         handle.register_thread("Audio");
@@ -155,23 +158,29 @@ fn a_live_session_streams_a_whole_trace_to_a_viewer() {
         }
     });
     worker.join().unwrap();
-    session.handle().register_thread("Main");
-    frame_mark!();
     session.finish().unwrap();
     let mut bytes = Vec::new();
     viewer.read_to_end(&mut bytes).unwrap();
 
     let (chunks, ending) = read(&bytes);
     assert_eq!(ending, Ending::Clean);
-    let threads: Vec<String> = chunks
-        .iter()
-        .filter_map(|chunk| match chunk {
-            Chunk::Threads(threads) => Some(threads.iter().map(|t| t.name.clone())),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    assert!(threads.contains(&"Main".to_owned()), "threads: {threads:?}");
+    let mut threads = Vec::new();
+    let mut begins = 0;
+    for chunk in &chunks {
+        match chunk {
+            Chunk::Threads(new) => threads.extend(new.iter().map(|t| t.name.clone())),
+            Chunk::Events(block) => {
+                begins += block
+                    .events
+                    .iter()
+                    .filter(|event| matches!(event.kind, EventKind::ZoneBegin { .. }))
+                    .count();
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(threads, ["Audio"]);
+    assert_eq!(begins, 1_000);
 }
 
 #[test]

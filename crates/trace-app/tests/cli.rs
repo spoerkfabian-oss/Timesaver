@@ -94,7 +94,9 @@ fn live_shows_a_running_program_and_saves_its_trace() {
     let session =
         Session::connect(SocketAddr::from(([127, 0, 0, 1], port)), Config::default()).unwrap();
     session.handle().register_thread("Main");
-    // Recording starts with the connection; the zone counts once it is there.
+    while !session.handle().is_connected() {
+        std::thread::yield_now();
+    }
     for _ in 0..10_000 {
         zone!("Update");
         counter!("Voices", 3.0);
@@ -107,8 +109,10 @@ fn live_shows_a_running_program_and_saves_its_trace() {
     assert!(rest.contains("Connected (connection 1)"), "{rest}");
     assert!(rest.contains("finished the recording"), "{rest}");
 
+    assert!(rest.contains("Main / Frame: "), "{rest}");
+    assert!(rest.contains("Counters: Voices = 3"), "{rest}");
     let (ok, stats, _) = run(&["stats", file.text()]);
-    assert!(ok && stats.contains("Main"), "{stats}");
+    assert!(ok && stats.contains("10000 zones"), "{stats}");
 }
 
 #[test]
@@ -124,4 +128,50 @@ fn the_viewer_and_the_client_agree_on_the_port() {
     let (_, help, _) = run(&["help"]);
     let port = trace_client::DEFAULT_PORT.to_string();
     assert!(help.contains(&port), "{help}");
+}
+
+#[test]
+fn live_turns_a_second_program_away_while_one_is_shown() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::TcpStream;
+    use std::process::Stdio;
+
+    let mut viewer = Command::new(env!("CARGO_BIN_EXE_trace-app"))
+        .args(["live", "--port", "0", "--once"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(viewer.stdout.take().unwrap());
+    let mut first = String::new();
+    out.read_line(&mut first).unwrap();
+    let address = first
+        .split_whitespace()
+        .nth(2)
+        .and_then(|text| text.strip_suffix('.'))
+        .unwrap_or_else(|| panic!("no address in {first:?}"))
+        .to_owned();
+
+    let shown = TcpStream::connect(&address).unwrap();
+    let mut connected = String::new();
+    out.read_line(&mut connected).unwrap(); // empty line
+    out.read_line(&mut connected).unwrap();
+    assert!(connected.contains("connection 1"), "{connected}");
+    let mut second = TcpStream::connect(&address).unwrap();
+    // The viewer closes it: reading ends at once instead of waiting.
+    assert_eq!(second.read(&mut [0; 16]).unwrap_or(0), 0);
+    drop(shown);
+    let mut rest = String::new();
+    out.read_to_string(&mut rest).unwrap();
+    assert!(viewer.wait().unwrap().success());
+    assert!(!rest.contains("connection 2"), "{rest}");
+}
+
+#[test]
+fn live_refuses_an_existing_save_file_before_listening() {
+    let file = TempFile::new("exists.trace");
+    fs::write(&file.0, "keep me").unwrap();
+    let (ok, out, error) = run(&["live", "--port", "0", "--once", "--save", file.text()]);
+    assert!(!ok && error.contains("--force"), "{error}");
+    assert!(!out.contains("Listening"), "{out}");
+    assert_eq!(fs::read(&file.0).unwrap(), b"keep me");
 }

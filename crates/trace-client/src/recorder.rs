@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use trace_format::Timestamp;
@@ -30,15 +30,32 @@ pub(crate) enum RecordKind {
 
 /// Whether a session records: shared by its threads and its background thread.
 ///
-/// The background thread switches between [`WAITING`] and [`RECORDING`] while a live connection
-/// comes and goes; [`FINISHED`] is final.
-pub(crate) type State = Arc<AtomicU8>;
+/// The low two bits are the [`phase`]: the background thread switches between [`WAITING`] and
+/// [`RECORDING`] while a live connection comes and goes; [`FINISHED`] is final. The other bits
+/// count the connections, so that a zone begun for one connection never ends in the next.
+pub(crate) type State = Arc<AtomicU32>;
 /// Nothing is recorded: a live session has no connection.
-pub(crate) const WAITING: u8 = 0;
+pub(crate) const WAITING: u32 = 0;
 /// Events are recorded.
-pub(crate) const RECORDING: u8 = 1;
+pub(crate) const RECORDING: u32 = 1;
 /// The session has finished; nothing is recorded any more.
-pub(crate) const FINISHED: u8 = 2;
+pub(crate) const FINISHED: u32 = 2;
+const PHASE_BITS: u32 = 3;
+
+/// [`WAITING`], [`RECORDING`] or [`FINISHED`].
+pub(crate) fn phase(state: u32) -> u32 {
+    state & PHASE_BITS
+}
+
+/// The state of the next connection: recording, one connection further.
+pub(crate) fn next_connection(state: u32) -> u32 {
+    (state & !PHASE_BITS).wrapping_add(PHASE_BITS + 1) | RECORDING
+}
+
+/// The same connection count, now waiting.
+pub(crate) fn waiting(state: u32) -> u32 {
+    (state & !PHASE_BITS) | WAITING
+}
 
 /// The time source of a session.
 #[derive(Clone, Copy, Debug)]
@@ -108,11 +125,24 @@ fn with_recorder<R>(record: impl FnOnce(&Recorder) -> Option<R>) -> Option<R> {
 
 impl Recorder {
     /// Stores an event if `needed` slots are free besides those reserved for zone ends.
-    fn store(&self, needed: usize, kind: RecordKind) -> bool {
+    /// Returns the state it was stored under.
+    fn store(&self, needed: usize, kind: RecordKind) -> Option<u32> {
+        let state = self.state.load(Ordering::Relaxed);
         // While nothing records, events are neither stored nor counted as dropped.
-        if self.state.load(Ordering::Relaxed) != RECORDING {
-            return false;
+        if phase(state) != RECORDING {
+            return None;
         }
+        self.store_in(state, needed, kind)
+    }
+
+    /// Stores the end of a zone that began under `state`, if that connection still records.
+    fn store_end(&self, state: u32) {
+        if self.state.load(Ordering::Relaxed) == state {
+            self.store_in(state, 1, RecordKind::ZoneEnd);
+        }
+    }
+
+    fn store_in(&self, state: u32, needed: usize, kind: RecordKind) -> Option<u32> {
         let reserved = self.open_zones.get();
         let stored = self.producer.has_space(reserved.saturating_add(needed))
             && self.producer.push(Record {
@@ -122,7 +152,7 @@ impl Recorder {
         if !stored {
             self.producer.count_drop();
         }
-        stored
+        stored.then_some(state)
     }
 }
 
@@ -130,8 +160,9 @@ impl Recorder {
 #[derive(Debug)]
 #[must_use = "the zone ends as soon as the guard is dropped"]
 pub struct ZoneGuard {
-    /// Registration of the thread, or `None` if the begin was not stored.
-    registration: Option<u64>,
+    /// Registration of the thread and the state the begin was stored under, or `None` if it was
+    /// not stored.
+    registration: Option<(u64, u32)>,
     /// Zones belong to one thread, so the guard must not move to another.
     not_send: PhantomData<*const ()>,
 }
@@ -144,12 +175,10 @@ pub struct ZoneGuard {
 pub fn begin_zone(name: &'static Name) -> ZoneGuard {
     let registration = with_recorder(|recorder| {
         // One slot for the begin and one kept free for the end.
-        if !recorder.store(2, RecordKind::ZoneBegin(name)) {
-            return None;
-        }
+        let state = recorder.store(2, RecordKind::ZoneBegin(name))?;
         let open = recorder.open_zones.get();
         recorder.open_zones.set(open.saturating_add(1));
-        Some(recorder.registration)
+        Some((recorder.registration, state))
     });
     ZoneGuard {
         registration,
@@ -160,14 +189,14 @@ pub fn begin_zone(name: &'static Name) -> ZoneGuard {
 impl Drop for ZoneGuard {
     #[inline]
     fn drop(&mut self) {
-        let Some(registration) = self.registration else {
+        let Some((registration, state)) = self.registration else {
             return;
         };
         with_recorder(|recorder| {
             if recorder.registration == registration {
                 let open = recorder.open_zones.get();
                 recorder.open_zones.set(open.saturating_sub(1));
-                recorder.store(1, RecordKind::ZoneEnd);
+                recorder.store_end(state);
             }
             Some(())
         });
@@ -177,13 +206,19 @@ impl Drop for ZoneGuard {
 /// Marks the end of a frame of the series `name`. Prefer [`frame_mark!`](crate::frame_mark).
 #[inline]
 pub fn mark_frame(name: &'static Name) {
-    with_recorder(|recorder| Some(recorder.store(1, RecordKind::FrameMark(name))));
+    with_recorder(|recorder| Some(recorder.store(1, RecordKind::FrameMark(name)).is_some()));
 }
 
 /// Records a new value of the counter `name`. Prefer [`counter!`](crate::counter).
 #[inline]
 pub fn record_counter(name: &'static Name, value: f64) {
-    with_recorder(|recorder| Some(recorder.store(1, RecordKind::Counter(name, value))));
+    with_recorder(|recorder| {
+        Some(
+            recorder
+                .store(1, RecordKind::Counter(name, value))
+                .is_some(),
+        )
+    });
 }
 
 #[cfg(test)]
@@ -195,7 +230,7 @@ mod tests {
 
     /// Registers the current thread with a buffer of 16 slots.
     fn register() -> (Consumer<Record>, State) {
-        let state = Arc::new(AtomicU8::new(RECORDING));
+        let state = Arc::new(AtomicU32::new(RECORDING));
         let filler = Record {
             time: Timestamp(0),
             kind: RecordKind::ZoneEnd,
@@ -312,6 +347,33 @@ mod tests {
         }
         assert_eq!(drained(&mut consumer), ["+open at the end"]);
         assert_eq!(consumer.dropped(), 0);
+    }
+
+    #[test]
+    fn a_zone_of_an_earlier_connection_does_not_end_in_the_next() {
+        let (mut consumer, state) = register();
+        {
+            zone!("long load");
+            state.store(waiting(RECORDING), Ordering::Relaxed);
+            state.store(next_connection(waiting(RECORDING)), Ordering::Relaxed);
+            frame_mark!();
+        }
+        frame_mark!();
+        assert_eq!(drained(&mut consumer), ["+long load", "|Frame", "|Frame"]);
+        assert_eq!(consumer.dropped(), 0);
+        // The reserved slot is free again.
+        nest_to_the_limit();
+        assert_eq!(consumer.dropped(), 0);
+    }
+
+    fn nest_to_the_limit() {
+        fn nest(depth: u32) {
+            if depth > 0 {
+                zone!("nested");
+                nest(depth - 1);
+            }
+        }
+        nest(8);
     }
 
     #[test]

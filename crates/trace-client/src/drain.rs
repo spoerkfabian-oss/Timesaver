@@ -12,7 +12,9 @@ use trace_format::{
 };
 
 use crate::Name;
-use crate::recorder::{RECORDING, Record, RecordKind, State, WAITING};
+use crate::recorder::{
+    RECORDING, Record, RecordKind, State, WAITING, next_connection, phase, waiting,
+};
 use crate::ring::Consumer;
 
 /// A thread's events are written once this many are waiting (roughly 50 KB).
@@ -161,11 +163,15 @@ impl<S: Sink> Drainer<S> {
     ///
     /// A live session without a connection tries to connect if its time has come at `now`.
     pub(crate) fn pump(&mut self, write_all: bool, now: Instant) {
+        self.pump_and_maybe_connect(write_all, now, true);
+    }
+
+    fn pump_and_maybe_connect(&mut self, write_all: bool, now: Instant, connect: bool) {
         if self.error.is_some() {
             self.discard();
             return;
         }
-        if self.writer.is_none() && self.sink.reconnects() {
+        if connect && self.writer.is_none() && self.sink.reconnects() {
             self.try_connect(now);
         }
         if let Err(error) = self.try_pump(write_all) {
@@ -176,13 +182,14 @@ impl<S: Sink> Drainer<S> {
     /// Writes the rest and the end of the trace, and gives the output back.
     ///
     /// The trace ends at `end`, or later if a thread was still recording after that. A live
-    /// session never fails here: a lost connection is not an error of the measured program.
+    /// session never fails here: a lost connection is not an error of the measured program. It
+    /// does not connect any more either: a viewer that comes now would get an empty trace.
     pub(crate) fn finish(
         mut self,
         end: Timestamp,
         now: Instant,
     ) -> Result<Option<S::Output>, WriteError> {
-        self.pump(true, now);
+        self.pump_and_maybe_connect(true, now, false);
         if let Some(error) = self.error {
             return Err(error);
         }
@@ -226,20 +233,21 @@ impl<S: Sink> Drainer<S> {
         }
         self.writer = Some(writer);
         // Fails only if the session has finished meanwhile; then it stays finished.
-        let _ =
-            self.state
-                .compare_exchange(WAITING, RECORDING, Ordering::Relaxed, Ordering::Relaxed);
+        let _ = self
+            .state
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |state| {
+                (phase(state) == WAITING).then(|| next_connection(state))
+            });
     }
 
     fn lose_output(&mut self, error: WriteError, now: Instant) {
         self.writer = None;
         if self.sink.reconnects() {
-            let _ = self.state.compare_exchange(
-                RECORDING,
-                WAITING,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            );
+            let _ = self
+                .state
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |state| {
+                    (phase(state) == RECORDING).then(|| waiting(state))
+                });
             self.next_attempt = Some(now + RETRY_INTERVAL);
             self.discard_waiting();
         } else {
@@ -249,12 +257,15 @@ impl<S: Sink> Drainer<S> {
     }
 
     fn try_pump(&mut self, write_all: bool) -> Result<(), WriteError> {
+        let mut result = Ok(());
         for new in self.new_threads.try_iter() {
-            if let Some(writer) = &mut self.writer {
-                writer.write_threads(&[ThreadDef {
+            // The thread is kept even if its definition cannot be written: a new connection
+            // announces it again.
+            if let (Some(writer), Ok(())) = (&mut self.writer, &result) {
+                result = writer.write_threads(&[ThreadDef {
                     id: new.id,
                     name: new.name.clone(),
-                }])?;
+                }]);
             }
             self.sources.push(Source {
                 thread: new.id,
@@ -264,6 +275,7 @@ impl<S: Sink> Drainer<S> {
                 reported_drops: 0,
             });
         }
+        result?;
         let Some(writer) = &mut self.writer else {
             self.discard_waiting();
             return Ok(());
@@ -343,13 +355,13 @@ mod tests {
     use crate::recorder::FINISHED;
     use crate::ring::{Producer, ring};
     use std::io;
-    use std::sync::atomic::AtomicU8;
+    use std::sync::atomic::AtomicU32;
     use std::sync::mpsc::{Sender, channel};
     use std::sync::{Arc, Mutex};
     use trace_format::{Chunk, Ending, EventBlock, TraceReader};
 
     fn recording() -> State {
-        Arc::new(AtomicU8::new(RECORDING))
+        Arc::new(AtomicU32::new(RECORDING))
     }
 
     static WORK: Name = Name::new("Work");
@@ -620,7 +632,7 @@ mod tests {
     #[test]
     fn without_a_viewer_nothing_records_and_attempts_wait_a_second() {
         let mut live = live(false);
-        assert_eq!(live.state.load(Ordering::Relaxed), WAITING);
+        assert_eq!(phase(live.state.load(Ordering::Relaxed)), WAITING);
         let producer = add_thread(&live.sender, 1);
         let start = Instant::now();
         for step in 0..250 {
@@ -631,7 +643,7 @@ mod tests {
         // 2.5 s: attempts at 0, 1 and 2 s.
         assert_eq!(*live.attempts.lock().unwrap(), 3);
         assert!(!live.drainer.is_connected());
-        assert_eq!(live.state.load(Ordering::Relaxed), WAITING);
+        assert_eq!(phase(live.state.load(Ordering::Relaxed)), WAITING);
         // The ring was emptied all the time; nothing piles up for a later connection.
         assert!(producer.has_space(16));
         assert!(live.drainer.finish(Timestamp(9), start).unwrap().is_none());
@@ -643,17 +655,17 @@ mod tests {
         let start = Instant::now();
         let producer = add_thread(&live.sender, 3);
         live.drainer.pump(true, start);
-        assert_eq!(live.state.load(Ordering::Relaxed), RECORDING);
+        assert_eq!(phase(live.state.load(Ordering::Relaxed)), RECORDING);
         assert!(producer.push(record(5, RecordKind::ZoneBegin(&LOAD))));
         live.drainer.pump(true, start);
         // The viewer goes away and comes back.
         live.drainer
             .lose_output(io::Error::from(io::ErrorKind::BrokenPipe).into(), start);
-        assert_eq!(live.state.load(Ordering::Relaxed), WAITING);
+        assert_eq!(phase(live.state.load(Ordering::Relaxed)), WAITING);
         live.drainer.pump(true, start + Duration::from_millis(500));
         assert_eq!(live.streams.lock().unwrap().len(), 1, "retried too early");
         live.drainer.pump(true, start + RETRY_INTERVAL);
-        assert_eq!(live.state.load(Ordering::Relaxed), RECORDING);
+        assert_eq!(phase(live.state.load(Ordering::Relaxed)), RECORDING);
         assert!(producer.push(record(20, RecordKind::ZoneEnd)));
         assert!(producer.push(record(30, RecordKind::FrameMark(&LOAD))));
         assert!(
@@ -704,7 +716,7 @@ mod tests {
         *live.broken.lock().unwrap() = true;
         live.drainer.pump(true, start);
         assert!(!live.drainer.is_connected());
-        assert_eq!(live.state.load(Ordering::Relaxed), WAITING);
+        assert_eq!(phase(live.state.load(Ordering::Relaxed)), WAITING);
         live.drainer.pump(true, start + RETRY_INTERVAL);
         assert!(live.drainer.is_connected());
         assert!(producer.push(record(9, RecordKind::FrameMark(&WORK))));
@@ -715,11 +727,42 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_added_while_the_connection_breaks_is_announced_on_the_next() {
+        let mut live = live(true);
+        let start = Instant::now();
+        live.drainer.pump(true, start);
+        *live.broken.lock().unwrap() = true;
+        let producer = add_thread(&live.sender, 7);
+        live.drainer.pump(true, start);
+        assert!(!live.drainer.is_connected());
+        live.drainer.pump(true, start + RETRY_INTERVAL);
+        assert!(producer.push(record(9, RecordKind::FrameMark(&WORK))));
+        live.drainer.pump(true, start + RETRY_INTERVAL);
+        let (chunks, _) = stream(&live.streams, 1);
+        let [Chunk::Threads(threads), ..] = &chunks[..] else {
+            panic!("{chunks:?}")
+        };
+        assert_eq!(threads[0].id, ThreadId(7));
+        assert_eq!(blocks(&chunks)[0].events.len(), 1);
+    }
+
+    #[test]
+    fn finishing_does_not_connect_to_a_viewer_that_just_appeared() {
+        let mut live = live(false);
+        let start = Instant::now();
+        live.drainer.pump(true, start);
+        *live.listening.lock().unwrap() = true;
+        let result = live.drainer.finish(Timestamp(0), start + RETRY_INTERVAL);
+        assert!(result.unwrap().is_none());
+        assert!(live.streams.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn a_finished_session_stays_finished_when_a_viewer_appears() {
         let mut live = live(false);
         live.state.store(FINISHED, Ordering::Relaxed);
         *live.listening.lock().unwrap() = true;
         live.drainer.pump(true, Instant::now());
-        assert_eq!(live.state.load(Ordering::Relaxed), FINISHED);
+        assert_eq!(phase(live.state.load(Ordering::Relaxed)), FINISHED);
     }
 }

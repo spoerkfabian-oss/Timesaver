@@ -6,6 +6,10 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread;
 
 use anyhow::{Context, Result, bail};
 use trace_core::live::{LiveStats, SPIKE_FACTOR, SecondReport};
@@ -25,7 +29,19 @@ pub(crate) struct LiveOptions {
 }
 
 /// Listens until stopped (or after one connection with `once`), printing to `out`.
+///
+/// One program is shown at a time; a program that connects meanwhile is turned away and tries
+/// again a second later by itself.
 pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
+    if let Some(path) = &options.save
+        && !options.replace
+        && path.exists()
+    {
+        bail!(
+            "\"{}\" already exists; choose another name or add --force to replace it",
+            path.display()
+        );
+    }
     // Only this computer may connect: traces show what a program does.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).with_context(|| {
         format!(
@@ -39,27 +55,57 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
         "Listening on 127.0.0.1:{port}. Start the program with profiling on. Ctrl+C stops."
     )?;
     out.flush()?;
+
+    let busy = Arc::new(AtomicBool::new(false));
+    let (connections, incoming) = mpsc::channel();
+    let accepting = Arc::clone(&busy);
+    thread::Builder::new()
+        .name("accept".to_owned())
+        .spawn(move || {
+            for stream in listener.incoming() {
+                // Dropping a stream closes it: that program is turned away.
+                if let Ok(stream) = stream
+                    && !accepting.swap(true, Ordering::AcqRel)
+                    && connections.send(stream).is_err()
+                {
+                    break;
+                }
+            }
+        })?;
+
     for number in 1.. {
-        let (stream, _) = listener
-            .accept()
-            .context("no connection could be accepted")?;
+        let stream = incoming.recv().context("no connection could be accepted")?;
         writeln!(out, "\nConnected (connection {number}).")?;
-        let file = match &options.save {
+        let copy = match &options.save {
             Some(path) => {
                 let path = numbered(path, number);
-                let file = create(&path, options.replace)?;
-                writeln!(out, "Saving to \"{}\".", path.display())?;
-                Some(file)
+                match create(&path, options.replace) {
+                    Ok(file) => {
+                        writeln!(out, "Saving to \"{}\".", path.display())?;
+                        Some((file, path))
+                    }
+                    Err(error) => {
+                        writeln!(out, "Not saved: {error:#}")?;
+                        None
+                    }
+                }
             }
             None => None,
         };
-        receive(
-            Tee {
-                input: stream,
-                copy: file,
-            },
-            out,
-        )?;
+        let mut tee = Tee {
+            input: stream,
+            copy,
+            error: None,
+        };
+        receive(&mut tee, out)?;
+        if let Some((error, path)) = tee.error {
+            writeln!(
+                out,
+                "WARNING: \"{}\" is incomplete: {error}. Is the disk full?",
+                path.display()
+            )?;
+        }
+        busy.store(false, Ordering::Release);
         if options.once {
             break;
         }
@@ -205,17 +251,22 @@ fn create(path: &Path, replace: bool) -> Result<File> {
     })
 }
 
-/// Hands on what it reads and keeps a copy in a file.
+/// Hands on what it reads and keeps a copy in a file. A failing file stops the copy, not the
+/// reading.
 struct Tee<R> {
     input: R,
-    copy: Option<File>,
+    copy: Option<(File, PathBuf)>,
+    error: Option<(io::Error, PathBuf)>,
 }
 
 impl<R: Read> Read for Tee<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let count = self.input.read(buffer)?;
-        if let Some(file) = &mut self.copy {
-            file.write_all(&buffer[..count])?;
+        if let Some((file, _)) = &mut self.copy
+            && let Err(error) = file.write_all(&buffer[..count])
+            && let Some((_, path)) = self.copy.take()
+        {
+            self.error = Some((error, path));
         }
         Ok(count)
     }
@@ -263,6 +314,27 @@ mod tests {
         );
         let empty = SecondReport::default();
         assert_eq!(text(&empty), "[   0 s] nothing recorded\n");
+    }
+
+    #[test]
+    fn a_failing_copy_does_not_stop_the_reading() {
+        let folder = std::env::temp_dir().join(format!("trace-app-tee-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("copy.trace");
+        // A file opened for reading only refuses every write.
+        std::fs::write(&path, "").unwrap();
+        let file = File::open(&path).unwrap();
+        let mut tee = Tee {
+            input: &b"some bytes"[..],
+            copy: Some((file, path.clone())),
+            error: None,
+        };
+        let mut read = Vec::new();
+        tee.read_to_end(&mut read).unwrap();
+        assert_eq!(read, b"some bytes");
+        assert!(tee.copy.is_none());
+        assert_eq!(tee.error.map(|(_, path)| path), Some(path));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

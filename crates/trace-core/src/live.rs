@@ -4,6 +4,9 @@
 //! [`SecondReport`] for every second that is complete. A second counts as complete once events
 //! two seconds later have arrived, because threads deliver their events at different times
 //! (each at least every 0.25 s). [`LiveStats::finish`] gives the rest.
+//!
+//! Seconds without any event are left out: a viewer that connects to a program that has run for
+//! an hour starts with the hour it connected in, not with an hour of empty lines.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -160,12 +163,14 @@ impl LiveStats {
 
     fn reports_before(&mut self, end: u64) -> Vec<SecondReport> {
         let mut reports = Vec::new();
-        while self.next_report < end {
-            let second = self.next_report;
-            let data = self.seconds.remove(&second).unwrap_or_default();
+        while let Some(entry) = self.seconds.first_entry() {
+            if *entry.key() >= end {
+                break;
+            }
+            let (second, data) = entry.remove_entry();
             reports.push(self.report(second, data));
-            self.next_report += 1;
         }
+        self.next_report = self.next_report.max(end);
         reports
     }
 
@@ -176,10 +181,9 @@ impl LiveStats {
                 .cloned()
                 .unwrap_or_else(|| "?".to_owned())
         };
-        let thread = |id: &ThreadId| {
-            self.threads
-                .get(id)
-                .map_or_else(|| format!("Thread {}", id.0), |state| state.name.clone())
+        let thread = |id: &ThreadId| match self.threads.get(id) {
+            Some(state) if !state.name.is_empty() => state.name.clone(),
+            _ => format!("Thread {}", id.0),
         };
         let mut frames: Vec<FrameLine> = data
             .frames
@@ -296,10 +300,11 @@ mod tests {
 
         let rest = live.finish();
         let seconds: Vec<_> = rest.iter().map(|r| r.second).collect();
-        assert_eq!(seconds, [1, 2, 3]);
+        // Second 1 had no event.
+        assert_eq!(seconds, [2, 3]);
         // The frame from 0.95 s to 2.5 s ended in second 2.
-        assert_eq!(rest[1].frames[0].max, 1_550 * MS);
-        assert_eq!(rest[2].dropped, 3);
+        assert_eq!(rest[0].frames[0].max, 1_550 * MS);
+        assert_eq!(rest[1].dropped, 3);
     }
 
     #[test]
@@ -323,12 +328,31 @@ mod tests {
             (10 * MS, load(0.5)),
         ];
         assert!(live.add(events(0, 0, &block)).is_empty());
-        assert_eq!(live.add(events(0, 0, &[mark(5_000 * MS)])).len(), 3);
+        assert_eq!(live.add(events(0, 0, &[mark(5_000 * MS)])).len(), 1);
         // Second 0 is reported; a late event of it goes to second 3.
         assert!(live.add(events(0, 0, &[(20 * MS, load(0.75))])).is_empty());
         let rest = live.finish();
         assert_eq!(rest[0].second, 3);
         assert_eq!(rest[0].counters, [("Load".to_owned(), 0.75)]);
+    }
+
+    #[test]
+    fn a_late_viewer_and_a_wild_timestamp_give_no_flood_of_empty_seconds() {
+        let mut live = start();
+        // The program has run for five minutes when the viewer connects.
+        assert!(live.add(events(0, 0, &[mark(300_000 * MS)])).is_empty());
+        assert!(live.add(events(0, 0, &[mark(300_010 * MS)])).is_empty());
+        let reports = live.add(events(0, 0, &[mark(u64::MAX / 2)]));
+        let seconds: Vec<_> = reports.iter().map(|r| r.second).collect();
+        assert_eq!(seconds, [300]);
+        assert_eq!(live.finish().len(), 1);
+    }
+
+    #[test]
+    fn a_thread_without_a_name_gets_its_number() {
+        let mut live = start();
+        live.add(events(5, 0, &[mark(0), mark(MS)]));
+        assert_eq!(live.finish()[0].frames[0].thread, "Thread 5");
     }
 
     #[test]
