@@ -15,7 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
+#include <filesystem>
 #include <memory>
 #include <new>
 #include <string>
@@ -146,8 +146,10 @@ int Record(const char* path)
 
 long Size(const char* path)
 {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    return file ? static_cast<long>(file.tellg()) : -1;
+    // Not by opening it: Windows does not let two open the file.
+    std::error_code error;
+    const auto      size = std::filesystem::file_size(path, error);
+    return error ? -1 : static_cast<long>(size);
 }
 
 int Second(const char* path)
@@ -156,7 +158,10 @@ int Second(const char* path)
         return Fail("start_file");
     timesaver::register_thread("Main");
     // Until a part of the trace is in the file.
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (Size(path) < 1) {
+        if (std::chrono::steady_clock::now() > give_up)
+            return Fail("nothing was written");
         TS_ZONE("Update");
     }
     if (timesaver::start_file(path))
