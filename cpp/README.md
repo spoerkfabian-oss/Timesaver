@@ -51,6 +51,8 @@ void callback(...) {
 ```
 
 After the scope the thread records as before. Only one thread at a time may be in a scope of one token.
+Do not call `register_thread` inside a scope: zones that are open there would never end. With MinGW the
+first scope on each thread may allocate once.
 The buffer is kept until the program ends; a new session needs a new token.
 
 A zone lasts until the end of its block, so it needs one: write `if (x) { TS_ZONE("…"); … }`, and braces
