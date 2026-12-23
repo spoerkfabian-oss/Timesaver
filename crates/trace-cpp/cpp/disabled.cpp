@@ -14,7 +14,11 @@ int main()
 {
     const int                       drawCalls = 1250;
     static constexpr const char*    kZone     = "Physics"; // counts as used
+    static constexpr const char*    kCounter  = "Draw calls";
     static constexpr std::uint8_t   kRed      = 80;
+    const struct {
+        unsigned load : 3;
+    } bits{5};
     if (timesaver::start_live() || timesaver::start_file("never.trace") || timesaver::is_connected())
         return 1;
     timesaver::register_thread("Main");
@@ -22,8 +26,9 @@ int main()
         TS_ZONE("Update");
         TS_ZONE(kZone);
         TS_ZONE_COLOR("Render", kRed, 160, 255);
-        timesaver::adopt_thread(timesaver::prepare_thread("Audio"));
+        const timesaver::ThreadScope thread(timesaver::prepare_thread("Audio"));
         TS_COUNTER("Draw calls", drawCalls);
+        TS_COUNTER(kCounter, bits.load);
         TS_COUNTER("Load", Expensive());
         TS_FRAME();
         TS_FRAME_NAMED("Audio block");

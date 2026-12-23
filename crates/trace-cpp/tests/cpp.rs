@@ -200,7 +200,9 @@ fn a_cpp_program_streams_live_to_a_viewer() {
     let trace = load(&bytes[..]).unwrap();
     assert_eq!(trace.ending, Ending::Clean);
     assert_eq!(trace.threads[0].name, "Main");
-    assert_eq!(trace.threads[0].zones.len(), 1500);
+    assert_eq!(trace.threads[0].zones.len(), 2000);
+    let zones = &trace.threads[0].zones;
+    assert!(zones.iter().any(|z| trace.name(z.name).text == "Live"));
     assert_eq!(trace.frame_series[0].marks.len(), 1000);
 }
 
@@ -260,17 +262,24 @@ fn threads_of_others_record_into_a_prepared_buffer() {
     tests(&["adopt", file.text()]);
     let trace = load(&fs::read(&file.0).unwrap()[..]).unwrap();
     assert_eq!(trace.ending, Ending::Clean);
-    assert_eq!(trace.threads.len(), 1);
-    assert_eq!(trace.threads[0].name, "Audio");
-    assert_eq!(trace.threads[0].zones.len(), 200);
-    assert!(trace.threads[0].zones.iter().all(|zone| !zone.unfinished));
+    let zones = |name: &str| -> Vec<&str> {
+        let thread = trace.threads.iter().find(|t| t.name == name).unwrap();
+        assert!(thread.zones.iter().all(|zone| !zone.unfinished), "{name}");
+        let names = thread.zones.iter().map(|zone| trace.name(zone.name));
+        names.map(|name| name.text.as_str()).collect()
+    };
+    assert_eq!(trace.threads.len(), 3);
+    assert_eq!(zones("Audio"), ["Audio block"; 202]);
+    assert_eq!(zones("Main"), ["Offline", "Still main"]);
+    assert_eq!(zones("Tight"), ["Outer"]);
+    assert!(trace.dropped() > 0, "the small buffer must overflow");
 }
 
 #[test]
 fn a_cpp_program_may_end_without_finishing() {
-    let file = TempFile::new("exit.trace");
-    // `tests` checks that the program ends normally.
-    tests(&["exit", file.text()]);
+    let file = TempFile::new("exit-ü.trace");
+    // `tests` checks that the program ends normally. It adds the "-ü.trace" itself.
+    tests(&["exit", file.text().strip_suffix("-ü.trace").unwrap()]);
     let trace = load(&fs::read(&file.0).unwrap()[..]).unwrap();
     assert_ne!(trace.ending, Ending::Clean);
 }

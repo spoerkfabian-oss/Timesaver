@@ -48,7 +48,7 @@
 
 - 2026-12-23: The C++ session is never destroyed at program exit; only `finish` ends it. A destructor
   that runs at exit would end the program with an error, because the background thread still runs.
-- 2026-12-23: C++ audio callbacks use `prepare_thread` + `adopt_thread`. The buffer of a token is never
+- 2026-12-23: C++ audio callbacks use `prepare_thread` + `ThreadScope`. The buffer of a token is never
   freed (65,536 events of 32 bytes: 2 MB per token and session), so no callback can ever touch freed memory.
 
 ## Known issues

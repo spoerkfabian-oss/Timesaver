@@ -6,7 +6,7 @@
 //   tests live PORT       streams to a viewer at 127.0.0.1:PORT once it is connected
 //   tests reconnect PORT  keeps recording while the viewer hangs up and comes back
 //   tests adopt PATH      threads that the program does not start itself use a prepared buffer
-//   tests exit PATH       ends without finish()
+//   tests exit PATH       ends without finish(), writes PATH-ü.trace
 //   tests lost -          a failed write while threads are added loses none of them
 //   tests restart PORT    finish() on one thread while another starts the next session
 #define TIMESAVER_IMPLEMENTATION
@@ -236,8 +236,7 @@ int Live(const char* port)
     }
     for (int i = 0; i < 1000; ++i) {
         TS_ZONE("Update");
-        if (i % 2 == 0)
-            TS_ZONE("Only statement");
+        TS_ZONE(__func__);
         TS_COUNTER("Voices", 3);
         TS_FRAME();
     }
@@ -286,39 +285,77 @@ int Adopt(const char* path)
 {
     if (timesaver::prepare_thread("Too early") != nullptr)
         return Fail("a token without a session");
-    timesaver::adopt_thread(nullptr); // does nothing
+    // A session before, so that this thread still holds a buffer that nobody else needs.
     if (!timesaver::start_file(path))
         return Fail("start_file");
-    timesaver::ThreadToken* const token = timesaver::prepare_thread("Audio");
-    if (token == nullptr)
-        return Fail("no token");
-    // The sound system may replace its thread: one after the other records into the same buffer.
-    for (int device = 0; device < 2; ++device) {
-        std::thread([token] {
-            t_counting = true;
-            for (int block = 0; block < 100; ++block) {
-                timesaver::adopt_thread(token);
-                TS_ZONE("Audio block");
-                TS_FRAME_NAMED("Audio");
-            }
-            t_counting = false;
-        }).join();
-    }
-    if (g_allocations != 0 || g_frees != 0)
-        return Fail("adopting allocates");
+    timesaver::register_thread("Main");
     if (!timesaver::finish())
         return Fail("finish");
-    // A token of a finished session records nothing and is harmless.
-    timesaver::adopt_thread(token);
-    TS_FRAME();
-    return 0;
+    g_allocations = 0;
+    g_frees       = 0;
+    timesaver::Config small; // the buffer of "Tight" overflows below
+    small.events_per_thread = 1024;
+    if (!timesaver::start_file(path, small))
+        return Fail("start_file");
+    timesaver::ThreadToken* const token = timesaver::prepare_thread("Audio");
+    timesaver::ThreadToken* const other = timesaver::prepare_thread("Tight");
+    if (token == nullptr || other == nullptr)
+        return Fail("no token");
+    const auto callback = [token] {
+        const timesaver::ThreadScope thread(token);
+        TS_ZONE("Audio block");
+        TS_FRAME_NAMED("Audio");
+    };
+    t_counting = true;
+    callback();
+    t_counting = false;
+    // The sound system may move its callback between threads that go on with other work.
+    std::atomic<int> turn{0};
+    const auto pool_thread = [&](int self) {
+        t_counting = true;
+        for (int block = 0; block < 100; ++block) {
+            while (turn.load() != self)
+                std::this_thread::yield();
+            callback();
+            turn.store(1 - self);
+            TS_ZONE("Not registered"); // outside the callback: recorded nowhere
+        }
+        t_counting = false;
+    };
+    std::thread first(pool_thread, 0);
+    std::thread second(pool_thread, 1);
+    first.join();
+    second.join();
+    // A registered thread that runs the callback itself goes on under its own name.
+    timesaver::register_thread("Main");
+    {
+        TS_ZONE("Offline");
+        t_counting = true;
+        callback();
+        const timesaver::ThreadScope nothing(nullptr);
+        TS_ZONE("Still main");
+        t_counting = false;
+    }
+    if (g_allocations != 0 || g_frees != 0)
+        return Fail("adopting allocates or frees");
+    {
+        // One token inside itself: the end of the outer zone still has its place kept free.
+        const timesaver::ThreadScope outer(other);
+        TS_ZONE("Outer");
+        const timesaver::ThreadScope between(token);
+        const timesaver::ThreadScope inner(other);
+        for (int i = 0; i < 100000; ++i)
+            TS_FRAME();
+    }
+    return timesaver::finish() ? 0 : Fail("finish");
 }
 
 // ---- exit --------------------------------------------------------------------------------------
 
 int ExitWithoutFinish(const char* path)
 {
-    if (!timesaver::start_file(path))
+    const std::string file = std::string(path) + "-\xC3\xBC.trace"; // ü: paths are UTF-8 everywhere
+    if (!timesaver::start_file(file.c_str()))
         return Fail("start_file");
     timesaver::register_thread("Main");
     TS_FRAME();

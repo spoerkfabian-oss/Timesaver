@@ -73,8 +73,13 @@ struct Config {
 
 #ifdef ENABLE_TIMESAVER
 
+namespace detail {
+struct Ring;
+}
+
 /// Starts recording into the file at `path` (replaced if it exists). False if the file cannot be
 /// created or a session is already running.
+/// `path` is UTF-8 on every system.
 bool start_file(const char* path, const Config& config = Config{});
 /// Streams to a viewer at 127.0.0.1:`port`. False only if a session is already running or the
 /// network cannot be used at all.
@@ -91,14 +96,27 @@ bool is_connected() noexcept;
 /// Setup only: allocates the thread's buffer. Does nothing without a running session.
 void register_thread(const char* name);
 /// For threads the program does not start itself, such as an audio callback: prepare the
-/// buffer during setup on any thread, then call adopt_thread at the start of every callback.
-/// adopt_thread never allocates and costs a few nanoseconds once the thread has adopted the token.
-/// One thread at a time may use a token; its buffer lives until the program ends.
+/// buffer during setup on any thread, then put a ThreadScope at the start of every callback.
+/// The buffer of a token lives until the program ends; a new session needs a new token.
 class ThreadToken;
 /// Setup only: allocates. Null without a running session.
 ThreadToken* prepare_thread(const char* name);
-/// Hot path: makes the current thread record into the token's buffer. Null does nothing.
-void adopt_thread(ThreadToken* token) noexcept;
+/// Hot path: until the end of the block the current thread records into the token's buffer, then
+/// again as before. Null does nothing. Only one thread at a time may be in a scope of one token.
+class ThreadScope {
+public:
+    explicit ThreadScope(ThreadToken* token) noexcept;
+    ~ThreadScope();
+    ThreadScope(const ThreadScope&)            = delete;
+    ThreadScope& operator=(const ThreadScope&) = delete;
+
+private:
+    /// What the thread recorded into before.
+    detail::Ring* m_ring         = nullptr;
+    std::uint64_t m_before       = 0;
+    /// The token's registration, or 0 without a token.
+    std::uint64_t m_registration = 0;
+};
 
 /// A name for a text made at run time. Setup only. Equal texts and colours give the same name.
 const Name* intern(const char* text);
@@ -125,16 +143,10 @@ private:
 
 #    define TIMESAVER_CONCAT2(a, b) a##b
 #    define TIMESAVER_CONCAT(a, b) TIMESAVER_CONCAT2(a, b)
-// One declaration, so that it also works as the only statement after `if (...)`. Like any
-// variable with a destructor it cannot stand under a `case` label without braces.
-#    define TIMESAVER_ZONE_IMPL(id, ...)                                         \
-        const ::timesaver::ZoneGuard TIMESAVER_CONCAT(timesaver_zone_, id)       \
-        {                                                                        \
-            [] {                                                                 \
-                static constexpr ::timesaver::Name timesaver_name_{__VA_ARGS__}; \
-                return &timesaver_name_;                                         \
-            }()                                                                  \
-        }
+// Two declarations: a zone needs a block, also after `if (...)` and under a `case` label.
+#    define TIMESAVER_ZONE_IMPL(id, ...)                                                       \
+        static constexpr ::timesaver::Name TIMESAVER_CONCAT(timesaver_name_, id){__VA_ARGS__}; \
+        const ::timesaver::ZoneGuard TIMESAVER_CONCAT(timesaver_zone_, id){&TIMESAVER_CONCAT(timesaver_name_, id)}
 
 /// Measures from here to the end of the surrounding block.
 #    define TS_ZONE(text) TIMESAVER_ZONE_IMPL(__COUNTER__, text)
@@ -162,7 +174,10 @@ inline bool        is_connected() noexcept { return false; }
 inline void        register_thread(const char*) {}
 class ThreadToken;
 inline ThreadToken* prepare_thread(const char*) { return nullptr; }
-inline void         adopt_thread(ThreadToken*) noexcept {}
+class [[maybe_unused]] ThreadScope {
+public:
+    explicit ThreadScope(ThreadToken*) noexcept {}
+};
 inline const Name* intern(const char*) { return nullptr; }
 inline const Name* intern(const char*, std::uint8_t, std::uint8_t, std::uint8_t) { return nullptr; }
 inline void        mark_frame(const Name*) noexcept {}
@@ -178,7 +193,7 @@ public:
 #    define TS_FRAME() static_cast<void>(0)
 #    define TS_FRAME_NAMED(text) static_cast<void>(sizeof(text))
 // The value is not evaluated: only its type is looked at, so variables count as used.
-#    define TS_COUNTER(text, value) static_cast<void>(sizeof(value))
+#    define TS_COUNTER(text, value) static_cast<void>(sizeof(text) + sizeof(static_cast<double>(value)))
 
 #endif // ENABLE_TIMESAVER
 
@@ -525,6 +540,7 @@ struct Ring {
     std::size_t                mask;
     alignas(64) std::atomic<std::uint64_t> head{0};
     std::uint64_t              cachedTail = 0; // producer only
+    std::size_t                openZones  = 0; // producer only: slots kept free for their ends
     alignas(64) std::atomic<std::uint64_t> tail{0};
     std::atomic<std::uint64_t> dropped{0};
     std::atomic<bool>          closed{false};
@@ -540,10 +556,6 @@ struct Ring {
 struct ThreadSlot {
     Ring*         ring         = nullptr;
     std::uint64_t registration = 0;
-    std::size_t   openZones    = 0;
-    /// From register_thread: this thread holds the ring and lets go of it when it ends. Else the
-    /// ring belongs to a ThreadToken.
-    bool          owned        = false;
 };
 
 /// Trivially destructible: touching it on the hot path never allocates.
@@ -575,7 +587,7 @@ inline std::uint32_t Store(std::size_t needed, std::uint8_t kind, const Name* na
     if (ring == nullptr || Phase(state) != kRecording || (expected != kFinished && state != expected) ||
         ring->session != g_session.load(std::memory_order_relaxed))
         return kFinished;
-    if (!ring->HasSpace(slot.openZones + needed)) {
+    if (!ring->HasSpace(ring->openZones + needed)) {
         ring->dropped.fetch_add(1, std::memory_order_relaxed);
         return kFinished;
     }
@@ -590,12 +602,20 @@ struct ThreadCloser {
     ThreadCloser& operator=(const ThreadCloser&) = delete;
     ~ThreadCloser()
     {
-        if (Ring* ring = t_slot.ring; ring != nullptr && t_slot.owned) {
-            t_slot.ring = nullptr;
-            ring->closed.store(true, std::memory_order_release);
-            ring->Release();
-        }
+        t_slot = ThreadSlot{};
+        Close();
     }
+    void Close() noexcept
+    {
+        if (ring == nullptr)
+            return;
+        ring->closed.store(true, std::memory_order_release);
+        ring->Release();
+        ring = nullptr;
+    }
+
+    /// The thread's own ring. A ThreadScope changes only `t_slot`, never this one.
+    Ring* ring = nullptr;
 };
 
 // ---- Background thread -------------------------------------------------------------------------
@@ -876,7 +896,12 @@ private:
     {
         // Every ring is kept before anything is written: a failed write must lose none of them
         // (a new connection announces them all again).
-        const std::vector<Ring*> added = TakeNew();
+        std::vector<Ring*> added;
+        {
+            std::lock_guard<std::mutex> lock(m_newMutex);
+            m_sources.reserve(m_sources.size() + m_new.size()); // may throw: nothing is taken yet
+            added.swap(m_new);
+        }
         for (Ring* ring : added)
             m_sources.push_back(Source{ring, {}, 0});
         if (m_encoder != nullptr && !added.empty()) {
@@ -1055,17 +1080,29 @@ inline bool Start(std::unique_ptr<Output> file, std::uint16_t port, const Config
 
 } // namespace detail
 
+namespace detail {
+/// `path` is UTF-8. Windows would read a plain `char` path in the code page of the computer.
+inline std::FILE* OpenForWriting(const char* path)
+{
+#    if defined(_WIN32)
+    const int size = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    if (size <= 0)
+        return nullptr;
+    std::wstring wide(static_cast<std::size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, &wide[0], size);
+    std::FILE* file = nullptr;
+    return _wfopen_s(&file, wide.c_str(), L"wb") == 0 ? file : nullptr;
+#    else
+    return std::fopen(path, "wb");
+#    endif
+}
+} // namespace detail
+
 bool start_file(const char* path, const Config& config)
 {
     if (path == nullptr)
         return false;
-#    if defined(_MSC_VER)
-    std::FILE* file = nullptr;
-    if (fopen_s(&file, path, "wb") != 0)
-        file = nullptr;
-#    else
-    std::FILE* file = std::fopen(path, "wb");
-#    endif
+    std::FILE* file = detail::OpenForWriting(path);
     if (file == nullptr)
         return false;
     return detail::Start(std::make_unique<detail::FileOutput>(file), 0, config);
@@ -1115,19 +1152,12 @@ void register_thread(const char* name)
         return;
     // Arms the closer of this thread; its first use may allocate, which is fine here.
     static thread_local detail::ThreadCloser closer;
-    static_cast<void>(closer);
     const std::uint32_t id = session->nextThread.fetch_add(1, std::memory_order_relaxed);
     auto* ring = new detail::Ring(session->capacity, detail::g_session.load(std::memory_order_relaxed), id,
                                   name != nullptr ? name : "");
-    detail::ThreadSlot& slot = detail::t_slot;
-    if (slot.ring != nullptr && slot.owned) {
-        slot.ring->closed.store(true, std::memory_order_release);
-        slot.ring->Release();
-    }
-    slot.ring         = ring;
-    slot.registration = detail::g_nextRegistration.fetch_add(1, std::memory_order_relaxed);
-    slot.openZones    = 0;
-    slot.owned        = true;
+    closer.Close();
+    closer.ring    = ring;
+    detail::t_slot = {ring, detail::g_nextRegistration.fetch_add(1, std::memory_order_relaxed)};
     session->drainer->Add(ring);
 }
 
@@ -1153,19 +1183,21 @@ ThreadToken* prepare_thread(const char* name)
     return token;
 }
 
-void adopt_thread(ThreadToken* token) noexcept
+ThreadScope::ThreadScope(ThreadToken* token) noexcept
 {
-    detail::ThreadSlot& slot = detail::t_slot;
-    if (token == nullptr || slot.ring == token->ring)
+    if (token == nullptr)
         return;
-    if (slot.ring != nullptr && slot.owned) {
-        slot.ring->closed.store(true, std::memory_order_release);
-        slot.ring->Release();
-    }
-    slot.ring         = token->ring;
-    slot.registration = token->registration;
-    slot.openZones    = 0;
-    slot.owned        = false;
+    m_ring         = detail::t_slot.ring;
+    m_before       = detail::t_slot.registration;
+    m_registration = token->registration;
+    detail::t_slot = {token->ring, token->registration};
+}
+
+ThreadScope::~ThreadScope()
+{
+    // Another registration: register_thread was called inside the scope, and freed the old ring.
+    if (m_registration != 0 && detail::t_slot.registration == m_registration)
+        detail::t_slot = {m_ring, m_before};
 }
 
 namespace detail {
@@ -1221,7 +1253,7 @@ ZoneGuard::ZoneGuard(const Name* name) noexcept : m_registration(0), m_state(det
     // One slot for the begin and one kept free for the end.
     const std::uint32_t state = detail::Store(2, detail::kKindZoneBegin, name, 0.0);
     if (state != detail::kFinished) {
-        ++detail::t_slot.openZones;
+        ++detail::t_slot.ring->openZones;
         m_registration = detail::t_slot.registration;
         m_state        = state;
     }
@@ -1232,8 +1264,8 @@ ZoneGuard::~ZoneGuard()
     detail::ThreadSlot& slot = detail::t_slot;
     if (m_registration == 0 || m_registration != slot.registration)
         return;
-    if (slot.openZones > 0)
-        --slot.openZones;
+    if (slot.ring->openZones > 0)
+        --slot.ring->openZones;
     // Only for the connection the begin went to; the slot for it is reserved.
     static_cast<void>(detail::Store(1, detail::kKindZoneEnd, nullptr, 0.0, m_state));
 }
