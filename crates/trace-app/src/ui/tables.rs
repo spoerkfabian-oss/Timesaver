@@ -6,6 +6,7 @@ use egui::{
 };
 use trace_core::stats::{Consumer, Difference};
 
+use super::look;
 use crate::analysis::{Analysis, FrameRef, ROWS};
 use crate::document::{Document, Label as Name};
 use crate::format::duration;
@@ -19,8 +20,8 @@ const SCROLL_BAR_WIDTH: f32 = 10.0;
 const GAP: f32 = 12.0;
 /// Width of a column with a duration.
 const TIME_WIDTH: f32 = 78.0;
-const SLOWER: Color32 = Color32::from_rgb(240, 120, 110);
-const FASTER: Color32 = Color32::from_rgb(110, 200, 120);
+const SLOWER: Color32 = look::BAD;
+const FASTER: Color32 = look::GOOD;
 
 /// The names that took the most time.
 pub(super) fn top(
@@ -97,7 +98,7 @@ fn top_row(
     let (row, response) = add_row(ui, Sense::click());
     if response.hovered() || response.has_focus() {
         let color = ui.visuals().widgets.hovered.weak_bg_fill;
-        ui.painter().rect_filled(row, 2.0, color);
+        ui.painter().rect_filled(row, 0.0, color);
     }
     let columns = TopColumns::new(row);
     let label = document.label(consumer.name);
@@ -352,7 +353,7 @@ fn name_cell(ui: &Ui, rect: Rect, name: &Name) {
     const SIZE: f32 = 10.0;
     let center = pos2(rect.left() + SIZE / 2.0, rect.center().y);
     let square = Rect::from_center_size(center, vec2(SIZE, SIZE));
-    ui.painter().rect_filled(square, 2.0, name.color);
+    ui.painter().rect_filled(square, 0.0, name.color);
     let left = (square.right() + 6.0).min(rect.right());
     let text = Rect::from_min_max(Pos2::new(left, rect.top()), rect.max);
     cell(ui, text, Align::Min, &name.text, ui.visuals().text_color());
@@ -368,7 +369,7 @@ fn bar(ui: &Ui, rect: Rect, time: u64, scale: u64, color: Color32) {
     let width = (rect.width() * part.min(1.0) as f32).max(1.0);
     let size = vec2(width, ROW_HEIGHT - 4.0);
     let bar = Rect::from_min_size(rect.min + vec2(0.0, 2.0), size);
-    ui.painter().rect_filled(bar, 1.0, color);
+    ui.painter().rect_filled(bar, 0.0, color);
 }
 
 #[cfg(test)]

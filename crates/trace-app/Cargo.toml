@@ -47,6 +47,7 @@ resources = [
     { src = "../../target/release/build.txt", target = "build.txt" },
     { src = "../../LICENSE-MIT", target = "LICENSE-MIT" },
     { src = "../../LICENSE-APACHE", target = "LICENSE-APACHE" },
+    { src = "assets/fonts/OFL.txt", target = "LICENSE-Inter-font.txt" },
 ]
 
 [package.metadata.packager.nsis]

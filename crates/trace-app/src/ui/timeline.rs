@@ -1,14 +1,15 @@
 //! The timeline: a ruler, the zones of all threads and the counters.
 
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape,
-    Stroke, Ui, Vec2, pos2, vec2,
+    Align2, Color32, CursorIcon, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
+    Vec2, pos2, vec2,
 };
 use trace_core::timeline::{Bar, CounterIndex, Extremes, Lanes};
 use trace_core::{Counter, FrameSeries, Thread, TimeRange};
 use trace_format::Timestamp;
 
 use super::details;
+use super::look::{AREA, LINE, RAISED, TEXT, small_font};
 use crate::document::{CURVE_HEIGHT, Content, Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
 use crate::format::{duration, value};
 use crate::state::{Action, State};
@@ -23,11 +24,7 @@ const MIN_LABEL: f32 = 40.0;
 /// Frame lines closer than this would only make everything grey.
 const MIN_FRAME_LINE: f64 = 4.0;
 
-const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 30);
-const TITLE_BACKGROUND: Color32 = Color32::from_rgb(36, 39, 45);
-const LINE: Color32 = Color32::from_rgb(62, 67, 76);
-const TEXT: Color32 = Color32::from_rgb(205, 210, 218);
-const FRAME_COLORS: [Color32; 2] = [Color32::from_rgb(58, 68, 84), Color32::from_rgb(48, 56, 70)];
+const FRAME_COLORS: [Color32; 2] = [Color32::from_gray(62), Color32::from_gray(50)];
 
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
     let rect = ui.available_rect_before_wrap();
@@ -47,7 +44,7 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         range: state.view.range(size.0),
         pointer: response.hover_pos().filter(|pos| area.contains(*pos)),
     };
-    ui.painter().rect_filled(rect, 0.0, BACKGROUND);
+    ui.painter().rect_filled(rect, 0.0, AREA);
     draw_ruler(&canvas, ui.painter(), ruler);
     if let Some(series) = document.trace.frame_series.first() {
         draw_frame_lines(&canvas, series);
@@ -111,8 +108,7 @@ impl Canvas {
     }
 
     fn text(&self, pos: Pos2, align: Align2, text: impl ToString, color: Color32) {
-        self.painter
-            .text(pos, align, text, FontId::proportional(12.0), color);
+        self.painter.text(pos, align, text, small_font(), color);
     }
 
     /// A name inside a bar, at its left end or, if that is not visible, at the left edge.
@@ -125,7 +121,7 @@ impl Canvas {
             visible.left_center() + vec2(4.0, 0.0),
             Align2::LEFT_CENTER,
             text,
-            FontId::proportional(12.0),
+            small_font(),
             color,
         );
     }
@@ -135,7 +131,7 @@ impl Canvas {
             pos2(self.area.left(), top),
             vec2(self.area.width(), TITLE_HEIGHT as f32),
         );
-        self.painter.rect_filled(rect, 0.0, TITLE_BACKGROUND);
+        self.painter.rect_filled(rect, 0.0, RAISED);
         self.label(rect, text, TEXT);
         if let Some(right) = right {
             let pos = rect.right_center() - vec2(6.0, 0.0);
@@ -146,7 +142,7 @@ impl Canvas {
 
 fn draw_ruler(canvas: &Canvas, painter: &Painter, ruler: Rect) {
     let painter = painter.with_clip_rect(ruler.union(canvas.area));
-    painter.rect_filled(ruler, 0.0, TITLE_BACKGROUND);
+    painter.rect_filled(ruler, 0.0, RAISED);
     let step = ruler_step(canvas.view.ns_per_px, 110.0);
     let first = (canvas.range.start.0 as f64 / step).ceil();
     let count = canvas.range.duration() as f64 / step;
@@ -158,7 +154,7 @@ fn draw_ruler(canvas: &Canvas, painter: &Painter, ruler: Rect) {
             pos2(x + 4.0, ruler.center().y),
             Align2::LEFT_CENTER,
             ruler_text(time.0, step),
-            FontId::proportional(12.0),
+            small_font(),
             TEXT,
         );
     }
@@ -258,7 +254,7 @@ fn draw_lanes(
             let label = document.label(zone.name);
             let mut color = label.color;
             if bar.count > 1 {
-                color = color.lerp_to_gamma(BACKGROUND, 0.35);
+                color = color.lerp_to_gamma(AREA, 0.35);
             } else if rect.width() >= MIN_LABEL {
                 labels.push((rect, &label.text, color::text_on(color)));
             }

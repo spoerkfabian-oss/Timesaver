@@ -30,6 +30,7 @@ install -Dm644 packaging/linux/timesaver.metainfo.xml \
     "$share/metainfo/io.github.spoerkfabian_oss.Timesaver.metainfo.xml"
 install -Dm644 crates/trace-app/assets/icon.png "$share/icons/hicolor/256x256/apps/timesaver.png"
 install -Dm644 -t "$share/doc/timesaver" LICENSE-MIT LICENSE-APACHE
+install -Dm644 crates/trace-app/assets/fonts/OFL.txt "$share/doc/timesaver/LICENSE-Inter-font.txt"
 
 # Tells the desktop about the new or removed program.
 caches='
@@ -100,6 +101,6 @@ rpmbuild --quiet -bb --target x86_64 --define "_topdir $work/rpm" --define "debu
     --define "__strip /bin/true" --define "_build_id_links none" "$work/timesaver.spec"
 cp "$work"/rpm/RPMS/x86_64/*.rpm "$out/Timesaver-linux-x86_64.rpm"
 
-cp "$tree"/opt/timesaver/* LICENSE-MIT LICENSE-APACHE "$work/Timesaver"
+cp "$tree"/opt/timesaver/* "$share"/doc/timesaver/* "$work/Timesaver"
 tar -czf "$out/Timesaver-linux-x86_64.tar.gz" --owner=0 --group=0 -C "$work" Timesaver
 ls -l "$out"

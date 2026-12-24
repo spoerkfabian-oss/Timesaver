@@ -4,6 +4,7 @@ mod analysis;
 mod chart;
 mod details;
 mod flame;
+pub(crate) mod look;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -21,13 +22,19 @@ const MIN_TIMELINE: f32 = 80.0;
 /// Draws one frame and returns the actions of the user.
 pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<Action> {
     let mut actions = Vec::new();
-    Panel::top("toolbar").show(ui, |ui| toolbar::show(state, ui, cpu_seconds, &mut actions));
+    ui.painter().rect_filled(ui.max_rect(), 0.0, look::BACK);
+    let toolbar = Panel::top("toolbar")
+        .frame(look::top_area())
+        .show_separator_line(false);
+    toolbar.show(ui, |ui| toolbar::show(state, ui, cpu_seconds, &mut actions));
     if let Some(document) = &state.document {
         let mut free = ui.available_height() - MIN_TIMELINE;
         // Always there and of the same height. If it came with the first click, it could cover
         // the bar that the user is double-clicking.
         Panel::bottom("details")
             .exact_size(details::HEIGHT)
+            .frame(look::bottom_area())
+            .show_separator_line(false)
             .show(ui, |ui| {
                 details::panel(document, state.pinned, ui, &mut actions)
             });
@@ -35,12 +42,16 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
         if !document.trace.frame_series.is_empty() {
             Panel::top("chart")
                 .exact_size(chart::HEIGHT)
+                .frame(look::top_area())
+                .show_separator_line(false)
                 .show(ui, |ui| chart::show(state, document, ui, &mut actions));
             free -= chart::HEIGHT;
         }
         if let Some(tab) = state.tab {
             Panel::bottom("analysis")
                 .exact_size(free.clamp(analysis::MIN_HEIGHT, analysis::HEIGHT))
+                .frame(look::bottom_area())
+                .show_separator_line(false)
                 .show(ui, |ui| {
                     analysis::panel(state, document, tab, ui, &mut actions)
                 });
@@ -63,7 +74,7 @@ fn welcome(state: &State, ui: &mut Ui) {
         "Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here.\n\
          \"Live\" shows a program while it runs."
     };
-    ui.centered_and_justified(|ui| ui.label(RichText::new(text).size(18.0)));
+    ui.centered_and_justified(|ui| ui.label(RichText::new(text).heading()));
 }
 
 fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {

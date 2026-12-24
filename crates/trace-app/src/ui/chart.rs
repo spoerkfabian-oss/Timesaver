@@ -11,6 +11,7 @@ use trace_core::frames::FrameIndex;
 use trace_core::{Frame, FrameSeries};
 use trace_format::FrameId;
 
+use super::look;
 use crate::analysis::FrameRef;
 use crate::document::Document;
 use crate::format::duration;
@@ -25,14 +26,13 @@ const MARKS_HEIGHT: f32 = 4.0;
 const MIN_BAR: f32 = 2.0;
 const MAX_BAR: f32 = 16.0;
 
-const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 30);
 /// The stretch that the timeline shows.
-const VISIBLE: Color32 = Color32::from_rgb(56, 62, 73);
-const BAR: Color32 = Color32::from_rgb(68, 102, 146);
-const SPIKE: Color32 = Color32::from_rgb(226, 72, 66);
-const TYPICAL_LINE: Color32 = Color32::from_rgb(190, 200, 214);
+const VISIBLE: Color32 = Color32::from_gray(48);
+const BAR: Color32 = look::ACCENT_QUIET;
+const SPIKE: Color32 = look::BAD;
+const TYPICAL_LINE: Color32 = look::TEXT;
 const SELECTED: Color32 = Color32::WHITE;
-const COMPARED: Color32 = Color32::from_rgb(255, 205, 60);
+const COMPARED: Color32 = look::HIGHLIGHT;
 
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
     let position = shown_series(state, document);
@@ -253,7 +253,7 @@ impl Chart<'_> {
         let painter = ui
             .painter()
             .with_clip_rect(self.area.intersect(ui.clip_rect()));
-        painter.rect_filled(self.area, 0.0, BACKGROUND);
+        painter.rect_filled(self.area, 0.0, look::SUNKEN);
 
         let visible = state.view.range(state.width);
         let x = |time| self.area.left() + self.columns.x(self.series.position_at(time));
@@ -508,7 +508,7 @@ mod tests {
             let pos = foot(&program, 0, frame);
             pixel(&image, pos2(pos.x, area(&program).top() + 3.0))
         };
-        assert_eq!((above(2), above(20)), (VISIBLE, BACKGROUND));
+        assert_eq!((above(2), above(20)), (VISIBLE, look::SUNKEN));
     }
 
     #[test]
