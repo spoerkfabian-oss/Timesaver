@@ -2,8 +2,8 @@
 //!
 //! [`load`] turns bytes into a [`Trace`]; the functions in [`stats`] answer questions about it;
 //! [`timeline`] and [`frames`] prepare it for drawing; [`live`] sums up a trace while it arrives;
-//! [`changes`] compares two
-//! recordings; [`search`] finds zones by name; [`demo`] makes a trace to try things with.
+//! [`changes`] compares two recordings;
+//! [`read_parts`] joins the files of the crash memory; [`search`] finds zones by name; [`demo`] makes a trace to try things with.
 
 mod builder;
 pub mod changes;
@@ -13,6 +13,7 @@ pub mod frames;
 pub mod live;
 mod load;
 mod model;
+mod parts;
 pub mod search;
 pub mod stats;
 pub mod timeline;
@@ -20,3 +21,4 @@ pub mod timeline;
 pub use builder::{TooLarge, TraceBuilder};
 pub use load::{LoadError, load, load_file};
 pub use model::{Counter, Frame, FrameSeries, Name, Sample, Thread, TimeRange, Trace, Zone};
+pub use parts::read_parts;

@@ -2,7 +2,9 @@
 //! `cargo test --release -p trace-client --test speed -- --ignored --nocapture`.
 
 use std::hint::black_box;
-use std::io;
+use std::io::{self, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use trace_client::{Config, Session, zone};
@@ -53,5 +55,46 @@ fn cost_of_a_zone() {
     println!(
         "entering and leaving a scope: {} ns",
         start.elapsed().as_nanos() / u128::from(ZONES)
+    );
+}
+
+/// Counts the bytes and forgets them.
+struct Count(Arc<AtomicU64>);
+
+impl Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "a measurement, not a check"]
+fn size_and_background_work() {
+    let bytes = Arc::new(AtomicU64::new(0));
+    let config = Config {
+        events_per_thread: 1 << 23,
+    };
+    let session = Session::start_with(Count(Arc::clone(&bytes)), config).unwrap();
+    session.handle().register_thread("Main");
+    let mut random = 1_u32;
+    for _ in 0..500_000 {
+        // Zones of irregular length, as in a real program.
+        zone!("Work");
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        for i in 0..random >> 25 {
+            black_box(i);
+        }
+    }
+    let start = Instant::now();
+    session.finish().unwrap();
+    println!(
+        "{:.1} bytes per event; at most {} ms to write what was left of 1,000,000 events",
+        bytes.load(Ordering::Relaxed) as f64 / 1e6,
+        start.elapsed().as_millis()
     );
 }

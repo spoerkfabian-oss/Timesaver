@@ -64,6 +64,8 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
 - `frames` finds the longest frame of any stretch of frames quickly, for the chart.
 - `flame` adds up zones with the same path of names. It never recurses, so depth does not matter.
 - `changes` compares two recordings by the texts of names, threads and frame series, because ids differ.
+- `read_parts` reads a recording that is spread over several files. Each part is a whole trace and begins with
+  the zones that are open; these repetitions are left out.
 - `search` finds zones by name. The hits are sorted by time, so stepping is a binary search; they have lanes of
   their own for drawing.
 - `stats` has only pure functions. Zones that stick out of a time range count with the part inside.
