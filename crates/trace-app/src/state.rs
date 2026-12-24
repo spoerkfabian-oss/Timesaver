@@ -192,6 +192,8 @@ pub(crate) enum Work {
 impl Comparison {
     /// Begins new work. The result of the one before no longer counts.
     fn begin(&mut self, work: Work) -> u64 {
+        // An answer that will not count has to be asked for again.
+        self.outdated |= self.work == Work::Comparing;
         self.number += 1;
         self.work = work;
         self.number
@@ -724,7 +726,12 @@ impl State {
 
     fn show(&mut self, document: Arc<Document>) -> Option<Effect> {
         let range = document.first_view();
-        let old = self.document.replace(document);
+        let kept = self.shows_before();
+        let mut old = self.document.replace(document);
+        if kept {
+            // It may have grown since it was kept. Its latest version is worth comparing with.
+            old = mem::replace(&mut self.comparison.before, old);
+        }
         self.view = View::of(range, self.limits());
         self.scroll = 0.0;
         self.pinned = None;
@@ -1229,6 +1236,51 @@ mod tests {
         );
         assert_eq!(state.error.as_deref(), Some("broken"));
         assert!(state.comparison.changes.is_some());
+    }
+
+    #[test]
+    fn a_failed_file_does_not_lose_the_comparison_that_was_running() {
+        let mut state = with_demo();
+        act(&mut state, Action::OpenTab(Some(Tab::Changes)));
+        let open = |state: &mut State| match state.apply(Action::OpenBefore("a.trace".into())) {
+            Some(Effect::LoadBefore(number, _)) => number,
+            effect => panic!("{effect:?}"),
+        };
+        let number = open(&mut state);
+        act(&mut state, Action::BeforeLoaded(number, Ok(demo().into())));
+        let late = compared(&mut state);
+        let number = open(&mut state);
+        act(&mut state, late);
+        act(
+            &mut state,
+            Action::BeforeLoaded(number, Err("broken".into())),
+        );
+        let answer = compared(&mut state);
+        act(&mut state, answer);
+        assert!(state.comparison.changes.is_some() && state.next_effect().is_none());
+    }
+
+    #[test]
+    fn a_live_recording_is_kept_until_its_end() {
+        let mut state = State::default();
+        assert!(state.apply(Action::StartLive).is_some());
+        let spool = [Spool::new(), Spool::new()];
+        let news = |recording: usize, frames| {
+            let mut document = growing(frames, false);
+            document.recording = spool[recording].snapshot();
+            let news = update(recording as u32, document, Status::Running);
+            Action::LiveUpdate(1, news)
+        };
+        act(&mut state, news(0, 10));
+        act(&mut state, Action::KeepAsBefore);
+        act(&mut state, news(0, 500));
+        assert!(state.shows_before());
+        act(&mut state, Action::Follow);
+        assert!(state.apply(news(1, 5)).is_some());
+        assert!(!state.shows_before());
+        let zones = |document: &Option<Arc<Document>>| document.as_ref().unwrap().zones;
+        assert_eq!(zones(&state.comparison.before), 501);
+        assert_eq!(zones(&state.document), 6);
     }
 
     #[test]

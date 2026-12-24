@@ -1,12 +1,15 @@
 //! Compares two recordings of the same program: what became faster or slower?
 //!
 //! Recordings are not equally long, so times are averages: per frame if the thread has frames,
-//! else per frame of the main series, else per second.
+//! else per frame of the main series, else per second. With frames, only the time from the first
+//! to the last frame mark counts.
 
 use std::collections::HashMap;
 
+use trace_format::ThreadId;
+
 use crate::stats::{DurationStats, frame_stats, top_consumers};
-use crate::{FrameSeries, Thread, Trace};
+use crate::{FrameSeries, Thread, TimeRange, Trace};
 
 /// What the times of a [`Change`] are divided by.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -54,21 +57,24 @@ impl Changes {
     /// Compares two recordings. Names, threads and frame series are matched by their texts.
     pub fn new(before: &Trace, after: &Trace) -> Self {
         let mut names: HashMap<(String, Unit), [f64; 2]> = HashMap::new();
-        let units = [units(before), units(after)];
+        let sides = [before, after].map(groups);
         for (side, trace) in [before, after].into_iter().enumerate() {
-            for thread in &trace.threads {
-                let own = unit(trace, thread);
-                let (unit, parts) = match units[1 - side].get(&*thread.name) {
-                    // Times with different units cannot be compared.
-                    Some(other) if own.as_ref().map(|(unit, _)| unit) != other.as_ref() => {
-                        (Unit::Second, seconds(trace))
-                    }
-                    _ => own.unwrap_or((Unit::Second, seconds(trace))),
+            for (thread, group) in &sides[side] {
+                let other = sides[1 - side].get(thread);
+                // Times with different units cannot be compared.
+                let agreed = other.is_none_or(|other| other.unit == group.unit);
+                let (unit, parts, ranges) = if agreed && group.unit != Unit::Second {
+                    (group.unit.clone(), group.frames as f64, &group.ranges)
+                } else {
+                    (Unit::Second, seconds(trace), &HashMap::new())
                 };
-                for consumer in top_consumers(trace, trace.range(), Some(thread.id)) {
-                    let name = trace.name(consumer.name).text.clone();
-                    let sums = names.entry((name, unit.clone())).or_default();
-                    sums[side] += consumer.self_time as f64 / parts;
+                for thread in &group.threads {
+                    let range = ranges.get(&thread.id).copied().unwrap_or(trace.range());
+                    for consumer in top_consumers(trace, range, Some(thread.id)) {
+                        let name = trace.name(consumer.name).text.clone();
+                        let sums = names.entry((name, unit.clone())).or_default();
+                        sums[side] += consumer.self_time as f64 / parts;
+                    }
                 }
             }
         }
@@ -90,6 +96,68 @@ impl Changes {
     }
 }
 
+/// All threads with the same name, such as workers, or an audio thread that was started again.
+struct Group<'a> {
+    threads: Vec<&'a Thread>,
+    unit: Unit,
+    /// How many frames their times are divided by.
+    frames: usize,
+    /// The time that these frames cover for each thread. What happened before the first frame,
+    /// such as loading, would make the frames look slow.
+    ranges: HashMap<ThreadId, TimeRange>,
+}
+
+fn groups(trace: &Trace) -> HashMap<&str, Group<'_>> {
+    let mut threads: HashMap<&str, Vec<&Thread>> = HashMap::new();
+    for thread in &trace.threads {
+        threads.entry(&*thread.name).or_default().push(thread);
+    }
+    let named = threads.into_iter();
+    named
+        .map(|(name, threads)| (name, Group::new(trace, threads)))
+        .collect()
+}
+
+impl<'a> Group<'a> {
+    fn new(trace: &Trace, threads: Vec<&'a Thread>) -> Self {
+        let mut series = trace.frame_series.iter();
+        let main = series.find(|series| series.frames().len() > 0);
+        let own: Vec<_> = threads
+            .iter()
+            .map(|thread| own_series(trace, thread))
+            .collect();
+        let text = |series: &FrameSeries| &trace.name(series.name).text;
+        let first = own.first().copied().flatten();
+        let same = own.iter().all(|series| series.map(text) == first.map(text));
+        let (unit, frames) = match (first, main) {
+            _ if !same => (Unit::Second, 0),
+            (Some(series), _) => {
+                let frames = own.iter().flatten().map(|series| series.frames().len());
+                (Unit::Frame(text(series).clone()), frames.sum())
+            }
+            (None, Some(main)) => (Unit::Frame(text(main).clone()), main.frames().len()),
+            (None, None) => (Unit::Second, 0),
+        };
+        let ranges = threads.iter().zip(&own).filter_map(|(thread, own)| {
+            let marks = &own.or(main)?.marks;
+            let (start, end) = (*marks.first()?, *marks.last()?);
+            Some((thread.id, TimeRange { start, end }))
+        });
+        Self {
+            unit,
+            frames,
+            ranges: ranges.collect(),
+            threads,
+        }
+    }
+}
+
+/// The first series that this thread marked, if it has a complete frame.
+fn own_series<'a>(trace: &'a Trace, thread: &Thread) -> Option<&'a FrameSeries> {
+    let mut series = trace.frame_series.iter();
+    series.find(|series| series.thread == thread.id && series.frames().len() > 0)
+}
+
 fn frame_change(before: &Trace, after: &Trace) -> Option<FrameChange> {
     after.frame_series.iter().find_map(|series| {
         let name = &after.name(series.name).text;
@@ -101,27 +169,6 @@ fn frame_change(before: &Trace, after: &Trace) -> Option<FrameChange> {
             after: frame_stats(series)?,
         })
     })
-}
-
-/// The units of all threads by the name of the thread. `None` is a thread without any frames to
-/// count.
-fn units(trace: &Trace) -> HashMap<&str, Option<Unit>> {
-    let mut units = HashMap::new();
-    for thread in &trace.threads {
-        let unit = || unit(trace, thread).map(|(unit, _)| unit);
-        units.entry(&*thread.name).or_insert_with(unit);
-    }
-    units
-}
-
-/// The frames that a thread is measured against, and how many there are.
-fn unit(trace: &Trace, thread: &Thread) -> Option<(Unit, f64)> {
-    let complete = |series: &&FrameSeries| series.frames().len() > 0;
-    let mut own = trace.frame_series.iter().filter(complete);
-    let own = own.find(|series| series.thread == thread.id);
-    let series = own.or(trace.frame_series.iter().find(complete))?;
-    let name = trace.name(series.name).text.clone();
-    Some((Unit::Frame(name), series.frames().len() as f64))
 }
 
 fn seconds(trace: &Trace) -> f64 {
@@ -271,5 +318,71 @@ mod tests {
                 .contains(&change("Work", frame("Frame"), 300, 0))
         );
         assert!(Changes::new(&empty, &empty).names.is_empty());
+    }
+
+    /// A thread: name, own frame marks, and zones "Work" with start and end.
+    type Lane<'a> = (&'a str, &'a [u64], &'a [(u64, u64)]);
+
+    fn threads(all: &[Lane]) -> Trace {
+        let mut builder = TraceBuilder::default();
+        let strings = [(0, "Work"), (1, "Job")].map(|(id, text)| StringDef {
+            id: StringId(id),
+            text: text.to_owned(),
+            color: None,
+        });
+        builder.add(Chunk::Strings(strings.into())).unwrap();
+        for (id, (name, marks, zones)) in (0..).map(ThreadId).zip(all) {
+            let name = (*name).to_owned();
+            builder
+                .add(Chunk::Threads(vec![ThreadDef { id, name }]))
+                .unwrap();
+            let mark = |&time| (time, EventKind::FrameMark { name: StringId(1) });
+            let mut events: Vec<_> = marks.iter().map(mark).collect();
+            for &(start, end) in *zones {
+                events.push((start, EventKind::ZoneBegin { name: StringId(0) }));
+                events.push((end, EventKind::ZoneEnd));
+            }
+            events.sort_by_key(|(time, _)| *time);
+            let events = events.into_iter().map(|(time, kind)| Event {
+                time: Timestamp(time),
+                kind,
+            });
+            let block = EventBlock {
+                thread: id,
+                dropped: 0,
+                events: events.collect(),
+            };
+            builder.add(Chunk::Events(block)).unwrap();
+        }
+        builder.add(Chunk::End(Timestamp(1_000))).unwrap();
+        builder.finish(Ending::Clean)
+    }
+
+    #[test]
+    fn the_order_of_threads_with_the_same_name_does_not_matter() {
+        let marked: Lane = ("Worker", &[0, 500, 1_000], &[(100, 200)]);
+        let plain: Lane = ("Worker", &[], &[(300, 330)]);
+        let changes = Changes::new(&threads(&[marked, plain]), &threads(&[plain, marked]));
+        // 130 ns in a recording of 1000 ns.
+        let work = change("Work", Unit::Second, 130_000_000, 130_000_000);
+        assert_eq!(changes.names, [work]);
+    }
+
+    #[test]
+    fn a_thread_that_was_started_again_counts_as_one() {
+        let once = threads(&[("Audio", &[0, 100, 200], &[(0, 50), (100, 150)])]);
+        let twice = threads(&[
+            ("Audio", &[0, 100], &[(0, 50)]),
+            ("Audio", &[100, 200], &[(100, 150)]),
+        ]);
+        let changes = Changes::new(&once, &twice);
+        assert_eq!(changes.names, [change("Work", frame("Job"), 50, 50)]);
+    }
+
+    #[test]
+    fn work_before_the_first_and_after_the_last_frame_does_not_count() {
+        let short = threads(&[("Main", &[100, 200], &[(0, 90), (110, 140), (300, 900)])]);
+        let changes = Changes::new(&short, &short);
+        assert_eq!(changes.names, [change("Work", frame("Job"), 30, 30)]);
     }
 }

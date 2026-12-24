@@ -560,3 +560,27 @@ fn before_and_after_shows_what_has_changed() {
     click_button(&mut program, "Forget");
     assert!(shows(&program, "See what became faster or slower"));
 }
+
+#[test]
+fn a_long_file_name_leaves_room_for_the_comparison() {
+    let folder = crate::output::tests::Folder::new("long");
+    let path = folder.0.join(format!("{}.trace", "very long ".repeat(12)));
+    let config = trace_core::demo::DemoConfig {
+        seed: 7,
+        frames: 20,
+    };
+    let bytes = trace_core::demo::write_demo(Vec::new(), config).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let mut program = with_demo();
+    program.resize(vec2(640.0, 400.0), 1.0);
+    click_button(&mut program, "Before/After");
+    program.app.open_before(path);
+    program.wait();
+    assert!(shows(&program, "Before: very long"));
+    let texts = program.texts();
+    let row = texts.iter().find(|text| text.starts_with("Narrow Phase: "));
+    for label in ["Forget", *row.unwrap()] {
+        let position = program.button(label).unwrap();
+        assert!(position.x < 600.0, "{label}: {position}");
+    }
+}

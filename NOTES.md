@@ -67,6 +67,7 @@
   trace is opened. A jump keeps the zoom, unless the hit would be narrower than 60 pixels or would not fit.
 - 2026-12-24: "Before/After" compares averages: per frame of the thread's own series, else of the main series,
   else per second. If a thread has other frames in the two recordings, both sides use seconds.
+  Threads with the same name count as one. Work before the first and after the last frame does not count.
   Changes below 2 % are grey.
 
 ## Known issues

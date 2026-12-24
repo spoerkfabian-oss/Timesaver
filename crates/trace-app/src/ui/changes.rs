@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use egui::{Align, Color32, Label, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo};
+use egui::{Align, Color32, Label, Rect, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use trace_core::changes::{Change, Changes, FrameChange, Unit};
 
 use super::tables::{TIME_WIDTH, add_row, cell, difference, header, split_right};
@@ -18,12 +18,6 @@ const NOISE: f64 = 0.02;
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
     let comparison = &state.comparison;
     ui.horizontal(|ui| {
-        let title = match &comparison.before {
-            _ if comparison.work == Work::Loading => "Loading…".to_owned(),
-            Some(before) => format!("Before: {}", title(before)),
-            None => "Before and after".to_owned(),
-        };
-        ui.strong(title);
         if ui
             .button("Open earlier recording…")
             .on_hover_text("Compare what is shown with a file")
@@ -42,6 +36,13 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         if comparison.before.is_some() && ui.button("Forget").clicked() {
             actions.push(Action::ForgetBefore);
         }
+        let title = match &comparison.before {
+            _ if comparison.work == Work::Loading => "Loading…".to_owned(),
+            Some(before) => format!("Before: {}", title(before)),
+            None => return,
+        };
+        // Last, because file names can be longer than the window.
+        ui.add(Label::new(RichText::new(title).strong()).truncate());
     });
     if state.shows_before() {
         ui.label("This recording is kept. Now open or record the newer one to see what changed.");
@@ -126,16 +127,18 @@ fn table(changes: &Changes, document: &Document, ui: &mut Ui, actions: &mut Vec<
 fn frame_times(frames: &FrameChange, ui: &mut Ui) {
     let (before, after) = (&frames.before, &frames.after);
     ui.horizontal(|ui| {
-        ui.strong(one_line(&frames.name));
+        ui.strong("Frame times");
         for (name, before, after) in [
             ("typical", before.p50, after.p50),
             ("longest", before.max, after.max),
         ] {
             let (text, color) = change_of(ui, before, after);
             let times = format!("{name} {} → {}", duration(before), duration(after));
-            ui.add(Label::new(times).truncate());
+            ui.label(times);
             ui.colored_label(color, text);
         }
+        let name = RichText::new(one_line(&frames.name)).weak();
+        ui.add(Label::new(name).truncate());
     });
 }
 
