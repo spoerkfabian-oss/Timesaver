@@ -1,8 +1,8 @@
 //! The timeline: a ruler, the zones of all threads and the counters.
 
 use egui::{
-    Align2, Color32, CursorIcon, Id, Mesh, Painter, PointerButton, Pos2, Rect, Response, Sense,
-    Shape, Stroke, Ui, Vec2, pos2, vec2,
+    Align2, Color32, CursorIcon, Id, Key, Mesh, Modifiers, Painter, PointerButton, Pos2, Rect,
+    Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
 use trace_core::search::Hits;
 use trace_core::timeline::{Bar, CounterIndex, Extremes, Lanes};
@@ -406,26 +406,42 @@ fn mark(
     canvas: &Canvas,
     actions: &mut Vec<Action>,
 ) {
-    let marking = on_ruler.dragged() || response.dragged_by(PointerButton::Secondary);
-    if marking {
+    let time = |pos: Pos2| {
+        let x = f64::from(pos.x - canvas.area.left());
+        Timestamp(canvas.view.time_at(x).max(0.0) as u64)
+    };
+    // Remembered as a time and at once: a live view goes on moving until the mouse does.
+    let pressed_id = Id::unique("pressed time");
+    let pressed = ui.input(|input| {
+        let pointer = &input.pointer;
+        pointer.any_pressed().then(|| pointer.press_origin())?
+    });
+    if let Some(pos) = pressed {
+        ui.data_mut(|data| data.insert_temp(pressed_id, time(pos)));
+    }
+
+    let secondary = PointerButton::Secondary;
+    let marking = on_ruler.dragged() || response.dragged_by(secondary);
+    let released = on_ruler.drag_stopped() || response.drag_stopped_by(secondary);
+    if state.marking.is_some()
+        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        actions.push(Action::StopMarking);
+    } else if marking || released && state.marking.is_some() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        let (pressed, now) = ui.input(|input| {
-            let pointer = &input.pointer;
-            (pointer.press_origin(), pointer.interact_pos())
-        });
-        let time = |pos: Pos2| {
-            let x = f64::from(pos.x - canvas.area.left());
-            Timestamp(canvas.view.time_at(x).max(0.0) as u64)
-        };
-        // The view may move in between, so the start is remembered as a time.
-        let from = state.marking.map(|(from, _)| from).or(pressed.map(time));
-        if let (Some(from), Some(to)) = (from, now.map(time))
+        let from = state.marking.map(|(from, _)| from);
+        let from = from.or_else(|| ui.data(|data| data.get_temp(pressed_id)));
+        let to = ui.input(|input| input.pointer.interact_pos()).map(time);
+        if let (Some(from), Some(to)) = (from, to)
             && state.marking != Some((from, to))
         {
             actions.push(Action::Mark(from, to));
         }
+        if released {
+            actions.push(Action::SelectMarked);
+        }
     } else if state.marking.is_some() {
-        actions.push(Action::SelectMarked);
+        actions.push(Action::StopMarking);
     } else if on_ruler.clicked() && state.question.range.is_some() {
         actions.push(Action::SelectFrame(None));
     }

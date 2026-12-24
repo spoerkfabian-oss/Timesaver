@@ -672,3 +672,123 @@ fn a_click_on_the_ruler_removes_the_mark_and_a_frame_replaces_it() {
 fn ruler_y(program: &Headless) -> f32 {
     on_ruler(program, Timestamp(0)).y
 }
+
+fn press(which: PointerButton, pos: Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: which,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn a_mark_begins_where_the_button_was_pressed_even_if_the_view_moves() {
+    let mut program = with_demo();
+    let y = ruler_y(&program);
+    let (from, to) = (pos2(300.0, y), pos2(500.0, y));
+    let time = |program: &Headless, pos: Pos2| state(program).view.time_at(pos.x.into());
+    let start = time(&program, from);
+    let primary = PointerButton::Primary;
+    program.input([egui::Event::PointerMoved(from), press(primary, from, true)]);
+    // As a live view does.
+    program.app.act(Action::Move { dx: -80.0, dy: 0.0 });
+    let end = time(&program, to);
+    program.input([egui::Event::PointerMoved(to), press(primary, to, false)]);
+    let range = state(&program).question.range.unwrap();
+    let pixel = state(&program).view.ns_per_px;
+    assert!((range.start.0 as f64 - start).abs() <= pixel);
+    assert!((range.end.0 as f64 - end).abs() <= pixel);
+}
+
+#[test]
+fn the_position_of_the_release_counts() {
+    let mut program = with_demo();
+    let y = ruler_y(&program);
+    let primary = PointerButton::Primary;
+    let from = pos2(200.0, y);
+    program.input([
+        egui::Event::PointerMoved(from),
+        press(primary, from, true),
+        egui::Event::PointerMoved(pos2(300.0, y)),
+    ]);
+    // Both in the same frame, as in a slow program.
+    let to = pos2(600.0, y);
+    let last = vec![egui::Event::PointerMoved(to), press(primary, to, false)];
+    program.frame(last, None);
+    let view = state(&program).view;
+    let length = state(&program).question.range.unwrap().duration() as f64;
+    assert!((length / view.ns_per_px - 400.0).abs() < 1.0);
+}
+
+#[test]
+fn escape_while_marking_changes_nothing() {
+    let mut program = with_demo();
+    let zone = render_zone(&program, "Shadows");
+    program.click(middle(&program, zone), 1);
+    let y = ruler_y(&program);
+    program.drag(pos2(100.0, y), pos2(150.0, y));
+    let before = state(&program).question;
+    let (from, to) = (pos2(300.0, y), pos2(500.0, y));
+    let primary = PointerButton::Primary;
+    program.input([
+        egui::Event::PointerMoved(from),
+        press(primary, from, true),
+        egui::Event::PointerMoved(to),
+    ]);
+    assert!(state(&program).marking.is_some());
+    program.key(Modifiers::NONE, Key::Escape);
+    program.input([press(primary, to, false)]);
+    assert_eq!(state(&program).marking, None);
+    assert_eq!(state(&program).question, before);
+    assert_eq!(state(&program).pinned, Some(zone));
+}
+
+#[test]
+fn a_mark_without_a_length_keeps_the_frame_and_a_mark_keeps_the_chart() {
+    let mut program = with_demo();
+    // The second series of the demo.
+    let frame = Some(crate::analysis::FrameRef {
+        series: 1,
+        index: 3,
+    });
+    program.app.act(Action::SelectFrame(frame));
+    program.input([]);
+    let present = pos2(300.0, 300.0);
+    program.drag_with(PointerButton::Secondary, present, present + vec2(0.0, 30.0));
+    assert_eq!(state(&program).question.frame, frame);
+    let y = ruler_y(&program);
+    program.drag(pos2(300.0, y), pos2(500.0, y));
+    assert_eq!(state(&program).question.frame, None);
+    // The button leads to the other series.
+    assert!(program.button("Frame").is_some());
+    assert!(program.button("Audio Block").is_none());
+}
+
+#[test]
+fn the_marked_time_is_highlighted_and_the_wheel_works_on_the_ruler() {
+    let mut program = with_demo();
+    let y = ruler_y(&program);
+    let pixel = |program: &Headless, x: usize, y: usize| {
+        let image = program.screenshot();
+        image.pixels()[y * image.width() + x]
+    };
+    // The empty space at the bottom of the timeline, and the ruler away from the text.
+    let bottom = HEIGHT as usize - super::details::HEIGHT as usize - 10;
+    let before = [
+        pixel(&program, 310, bottom),
+        pixel(&program, 310, y as usize),
+    ];
+    program.drag(pos2(300.0, y), pos2(500.0, y));
+    program.move_to(pos2(5.0, HEIGHT - 5.0));
+    let after = [
+        pixel(&program, 310, bottom),
+        pixel(&program, 310, y as usize),
+    ];
+    assert_ne!(before[0], after[0]);
+    assert_eq!(after[1], super::look::SELECTED);
+
+    let zoom = state(&program).view.ns_per_px;
+    program.scroll(pos2(400.0, y), vec2(0.0, 1.0));
+    assert!(state(&program).view.ns_per_px < zoom);
+}

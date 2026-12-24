@@ -89,11 +89,10 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     }
 }
 
-/// The series of the selected frame, or else the first one that has a complete frame.
+/// The series that the user has chosen, or else the first one that has a complete frame.
 fn shown_series(state: &State, document: &Document) -> usize {
     let first = || document.frames.iter().position(Option::is_some);
-    let selected = state.question.frame.map(|frame| frame.series);
-    selected.or_else(first).unwrap_or(0)
+    state.series.or_else(first).unwrap_or(0)
 }
 
 fn frame_ref(series: usize, frame: Frame) -> FrameRef {

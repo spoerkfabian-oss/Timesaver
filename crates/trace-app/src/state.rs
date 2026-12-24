@@ -56,8 +56,10 @@ pub(crate) enum Action {
     Jump(Direction),
     /// The user is marking the time from the first moment to the second one, which can be earlier.
     Mark(Timestamp, Timestamp),
-    /// Select what is marked. Without anything marked, select the whole trace.
+    /// Select what is marked. If that has no length, nothing changes.
     SelectMarked,
+    /// Forget what is being marked.
+    StopMarking,
     /// Select a frame and show it, or select the whole trace.
     SelectFrame(Option<FrameRef>),
     /// Choose the frame to compare the selected one with.
@@ -255,6 +257,8 @@ pub(crate) struct State {
     pub(crate) marking: Option<(Timestamp, Timestamp)>,
     /// Which stretch of time or which frames are selected.
     pub(crate) question: Question,
+    /// The frame series of the chart, once the user has chosen one.
+    pub(crate) series: Option<usize>,
     /// The open page of the analysis panel.
     pub(crate) tab: Option<Tab>,
     /// The answer to `question`. Only calculated while a page is open.
@@ -296,6 +300,7 @@ impl Default for State {
             loading: None,
             marking: None,
             question: Question::default(),
+            series: None,
             tab: None,
             analysis: None,
             flame_focus: None,
@@ -401,12 +406,15 @@ impl State {
             Action::SelectMarked => {
                 let range = self.marked();
                 self.marking = None;
+                range?;
                 return self.ask(Question {
                     range,
                     ..Question::default()
                 });
             }
+            Action::StopMarking => self.marking = None,
             Action::SelectFrame(frame) => {
+                self.series = frame.map(|frame| frame.series).or(self.series);
                 let range =
                     frame.and_then(|frame| Some(self.document.as_ref()?.frame(frame)?.range));
                 if let Some(range) = range {
@@ -775,6 +783,7 @@ impl State {
         };
         self.forget_analysis();
         self.question = Question::default();
+        self.series = None;
         self.marking = None;
         // Recording again and looking at the changes at once is what that page is for.
         self.tab = self.tab.filter(|tab| *tab == Tab::Changes);
@@ -828,6 +837,8 @@ impl State {
             frame: self.question.frame.and_then(moved),
             other: self.question.other.and_then(moved),
         };
+        let series = self.series;
+        self.series = series.and_then(|series| document.same_series(&old, series));
         self.outdated = true;
         self.search.outdated = !self.search.query().is_empty();
         self.comparison.outdated = true;
@@ -1296,7 +1307,7 @@ mod tests {
 
         act(&mut state, Action::Mark(Timestamp(7_000), Timestamp(7_000)));
         act(&mut state, Action::SelectMarked);
-        assert_eq!(state.question, Question::default());
+        assert_eq!((state.question.range, state.marking), (Some(range), None));
     }
 
     #[test]
