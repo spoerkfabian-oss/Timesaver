@@ -48,7 +48,7 @@ pub(super) fn show(updates: &Updates, ui: &mut Ui, actions: &mut Vec<Action>) {
             ui.horizontal(|ui| {
                 ui.label(format!("Downloading build {}…", offer.build));
                 let bar = ProgressBar::new(progress.part(offer)).show_percentage();
-                ui.add(bar.desired_width(200.0));
+                ui.add(bar.desired_width(200.0).corner_radius(0.0));
                 button(ui, "Cancel", UpdateAction::Later);
             });
         }

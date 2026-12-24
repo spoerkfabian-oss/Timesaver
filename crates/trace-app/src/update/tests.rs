@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use std::{env, fs, thread};
 
-use egui::vec2;
+use egui::{pos2, vec2};
 use sha2::{Digest, Sha256};
 
-use super::{Installation, Kind, Package, Step, UpdateAction, Updates};
+use super::{Installation, Kind, Offer, Package, Step, UpdateAction, Updates};
 use crate::headless::Headless;
 use crate::state::Action;
 
@@ -396,4 +396,29 @@ fn nothing_is_installed_while_another_window_is_open() {
     assert!(result.unwrap().success() && still_open);
     let work = folder.0.join("work");
     assert!(work.join("failed").exists() && !work.join("files").exists());
+}
+
+#[test]
+fn the_download_bar_is_square() {
+    let mut program = Headless::new(vec2(700.0, 200.0), 1.0);
+    let offer = Offer {
+        build: 12,
+        current: 11,
+        notes: String::new(),
+        kind: Kind::Portable,
+        url: String::new(),
+        size: 1,
+        sha256: String::new(),
+    };
+    program.app.state.updates.step = Step::Downloading(offer, Arc::default());
+    program.move_to(pos2(690.0, 190.0));
+    let image = program.screenshot();
+    let ground = program.ctx.global_style().visuals.extreme_bg_color;
+    let bar: Vec<_> = (0..image.pixels().len())
+        .filter(|&i| image.pixels()[i] == ground)
+        .map(|i| (i % image.width(), i / image.width()))
+        .collect();
+    let right = bar.iter().map(|(x, _)| *x).max().unwrap();
+    let top = bar.iter().map(|(_, y)| *y).min().unwrap();
+    assert!(bar.contains(&(right, top)));
 }
