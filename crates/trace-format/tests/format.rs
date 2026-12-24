@@ -383,3 +383,23 @@ fn create_missing_sample_file() {
         Err(error) => assert_eq!(error.kind(), ErrorKind::AlreadyExists),
     }
 }
+
+#[test]
+fn pieces_taken_from_the_output_add_up_to_the_same_trace() {
+    let mut writer = TraceWriter::new(Vec::new(), Compression::Lz4).unwrap();
+    let mut pieces = vec![std::mem::take(writer.output_mut())];
+    for chunk in sample_chunks() {
+        match chunk {
+            Chunk::Strings(strings) => writer.write_strings(&strings).unwrap(),
+            Chunk::Threads(threads) => writer.write_threads(&threads).unwrap(),
+            Chunk::Events(b) => writer.write_events(b.thread, b.dropped, &b.events).unwrap(),
+            Chunk::End(end) => {
+                pieces.push(writer.finish(end).unwrap());
+                break;
+            }
+        }
+        pieces.push(std::mem::take(writer.output_mut()));
+    }
+    assert_eq!(pieces.len(), 5);
+    assert_eq!(pieces.concat(), write(&sample_chunks(), Compression::Lz4));
+}

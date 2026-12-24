@@ -354,6 +354,23 @@ fn live_shows_a_running_program_and_keeps_it_afterwards() {
     click_button(&mut program, "Stop live");
     wait(&mut program, &|program| state(program).live.is_none());
     assert!(shows(&program, "2 zones") && program.button("Live").is_some());
+
+    // The recording can still be saved; there is no dialog without a window.
+    assert!(program.button("Save…").is_some());
+    let name = format!("trace-{}-ui.trace", std::process::id());
+    let path = std::env::temp_dir().join(&name);
+    program.app.save(path.clone());
+    program.frame(Vec::new(), None);
+    program.wait();
+    let loaded = trace_core::load_file(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(loaded.threads[0].zones.len(), 2);
+    assert!(shows(&program, &format!("Saved {name}")));
+
+    click_button(&mut program, "Load demo");
+    program.wait();
+    assert!(program.button("Save…").is_none());
+    assert!(!shows(&program, "Saved "));
 }
 
 #[test]

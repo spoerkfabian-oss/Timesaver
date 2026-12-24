@@ -6,6 +6,7 @@ use anyhow::{Result, anyhow};
 use egui::vec2;
 
 use crate::app::App;
+use crate::loading::Dialogs;
 
 /// The name of the program in the title bar.
 pub const TITLE: &str = "Timesaver";
@@ -25,7 +26,11 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
         TITLE,
         options,
         Box::new(|creation| {
-            let mut app = App::new(&creation.egui_ctx, Some(pick_file));
+            let dialogs = Dialogs {
+                open: pick_file,
+                save: pick_save,
+            };
+            let mut app = App::new(&creation.egui_ctx, Some(dialogs));
             app.start_updates();
             if let Some(file) = file {
                 app.open(file);
@@ -67,6 +72,13 @@ fn pick_file() -> Option<PathBuf> {
         .add_filter("Traces", &["trace"])
         .add_filter("All files", &["*"])
         .pick_file()
+}
+
+fn pick_save() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter("Traces", &["trace"])
+        .set_file_name("recording.trace")
+        .save_file()
 }
 
 #[cfg(test)]

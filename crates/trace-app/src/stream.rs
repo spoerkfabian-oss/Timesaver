@@ -17,6 +17,7 @@ use trace_core::TraceBuilder;
 use trace_format::{Chunk, Ending, ReadError, TraceReader};
 
 use crate::document::Document;
+use crate::recording::Spool;
 
 /// The shortest time between two pictures.
 const INTERVAL: Duration = Duration::from_millis(250);
@@ -250,14 +251,18 @@ fn read(stream: TcpStream, sender: &Sender<Message>) -> Option<Message> {
 fn make_pictures(messages: &Receiver<Message>, shared: &Shared) {
     let mut recording = 0;
     let mut builder = TraceBuilder::default();
+    // The same recording once more, to save it.
+    let mut spool = Spool::new();
     let mut events = 0;
     let mut changed = false;
     let mut next = Instant::now();
     // Pictures the window may still use. Freeing one takes a while, so it happens here.
     let mut pictures: Vec<Arc<Document>> = Vec::new();
-    let mut picture = |recording, trace| {
+    let mut picture = |recording, trace, spool: &Spool| {
         pictures.retain(|picture| Arc::strong_count(picture) > 1);
-        let document = Arc::new(Document::new("Live".to_owned(), trace));
+        let mut document = Document::new("Live".to_owned(), trace);
+        document.recording = spool.snapshot();
+        let document = Arc::new(document);
         pictures.push(Arc::clone(&document));
         Some((recording, document))
     };
@@ -289,6 +294,7 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared) {
             Some(Message::Connected) => {
                 recording += 1;
                 events = 0;
+                spool = Spool::new();
                 shared.publish(Update {
                     status: Status::Running,
                     document: None,
@@ -299,6 +305,7 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared) {
                     events += block.events.len();
                     changed |= !block.events.is_empty();
                 }
+                spool.add(&chunk);
                 // `MAX_EVENTS` is reached long before the limit of the builder.
                 if builder.add(chunk).is_err() || events > MAX_EVENTS {
                     shared.publish(Update {
@@ -307,7 +314,7 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared) {
                              start a new one."
                                 .to_owned(),
                         ),
-                        document: picture(recording, builder.snapshot()),
+                        document: picture(recording, builder.snapshot(), &spool),
                     });
                     shared.stop();
                     return;
@@ -319,15 +326,20 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared) {
                     Ending::CutOff if shared.is_stopped() => Ending::Clean,
                     ending => ending,
                 };
+                // Before the picture, so that older ones know it too.
+                spool.end(ending);
                 let trace = std::mem::take(&mut builder).finish(ending);
                 shared.publish(Update {
                     status: Status::Waiting,
-                    document: (events > 0).then(|| picture(recording, trace)).flatten(),
+                    document: (events > 0)
+                        .then(|| picture(recording, trace, &spool))
+                        .flatten(),
                 });
                 changed = false;
                 next = Instant::now();
             }
             Some(Message::Failed(error)) => {
+                spool.end(Ending::CutOff);
                 shared.publish(Update {
                     status: Status::Failed(format!("Live: {error}")),
                     document: None,
@@ -341,7 +353,7 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared) {
         if changed && start >= next {
             shared.publish(Update {
                 status: Status::Running,
-                document: picture(recording, builder.snapshot()),
+                document: picture(recording, builder.snapshot(), &spool),
             });
             changed = false;
             let end = Instant::now();
@@ -355,9 +367,12 @@ mod tests {
     use std::io::{Read, Write};
 
     use trace_client::{Config, Session, counter, frame_mark, zone};
+    use trace_core::{Trace, load_file};
     use trace_format::{Event, EventBlock, EventKind, StringId, ThreadId, Timestamp};
 
     use super::*;
+    use crate::output::tests::Folder;
+    use crate::recording;
 
     fn start() -> Stream {
         Stream::start(0, Arc::new(|| {})).unwrap()
@@ -423,29 +438,14 @@ mod tests {
 
     #[test]
     fn finishing_shows_what_arrived_after_the_last_picture() {
-        let zone = |time| {
-            let kinds = [
-                EventKind::ZoneBegin { name: StringId(1) },
-                EventKind::ZoneEnd,
-            ];
-            let events = kinds.map(|kind| Event {
-                time: Timestamp(time),
-                kind,
-            });
-            Message::Chunk(Chunk::Events(EventBlock {
-                thread: ThreadId(0),
-                dropped: 0,
-                events: events.into(),
-            }))
-        };
         for abandoned in [false, true] {
             let stream = start();
             let (sender, messages) = channel();
             // The first zone gets a picture at once; the next one is not due yet.
             for message in [
                 Message::Connected,
-                zone(1),
-                zone(2),
+                zone_at(1),
+                zone_at(2),
                 Message::Ended(Ending::CutOff),
             ] {
                 sender.send(message).unwrap();
@@ -465,6 +465,118 @@ mod tests {
                 assert_eq!((document.zones, document.trace.ending), (2, Ending::Clean));
             }
         }
+    }
+
+    /// Saves a picture and loads the file.
+    fn saved(folder: &Folder, document: &Document) -> Trace {
+        let path = folder.0.join("saved.trace");
+        recording::save(document, &path).unwrap();
+        load_file(&path).unwrap()
+    }
+
+    /// Everything a saved recording has to keep.
+    fn assert_same(loaded: &Trace, shown: &Trace) {
+        assert_eq!(loaded.threads, shown.threads);
+        assert_eq!(loaded.counters, shown.counters);
+        let frames = |trace: &Trace| {
+            let series = trace.frame_series.iter();
+            series
+                .map(|series| (series.name, series.thread, series.marks.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(frames(loaded), frames(shown));
+        let names = |trace: &Trace| {
+            let mut names: Vec<_> = trace.names().map(|(id, name)| (id, name.clone())).collect();
+            names.sort_by_key(|(id, _)| *id);
+            names
+        };
+        assert_eq!(names(loaded), names(shown));
+        assert_eq!((loaded.start, loaded.end), (shown.start, shown.end));
+        assert_eq!(loaded.ending, Ending::Clean);
+    }
+
+    #[test]
+    fn a_saved_recording_is_the_one_that_was_shown() {
+        let folder = Folder::new("live-save");
+        let stream = start();
+        let session = connect(&stream);
+        let handle = session.handle().clone();
+        thread::spawn(move || {
+            handle.register_thread("Audio");
+            zone!("Mix", color: (10, 20, 30));
+            counter!("Load", 0.5);
+        })
+        .join()
+        .unwrap();
+        // Still open when the first picture is saved.
+        let open = || {
+            zone!("Level");
+            work();
+            let running = update(&stream, |update| {
+                update.document.as_ref().is_some_and(|(_, document)| {
+                    document.zones == 3 && document.thread_names.len() == 2
+                })
+            });
+            let (_, running) = running.document.unwrap();
+            assert_same(&saved(&folder, &running), &running.trace);
+            work();
+            running
+        };
+        let running = open();
+        session.finish().unwrap();
+        let last = update(&stream, |update| update.status == Status::Waiting);
+        let (_, document) = last.document.unwrap();
+        assert_eq!(document.zones, 4);
+        let loaded = saved(&folder, &document);
+        assert_same(&loaded, &document.trace);
+        let mix = loaded.names().find(|(_, name)| name.text == "Mix").unwrap();
+        assert!(mix.1.color.is_some());
+        // The earlier picture still saves what it showed.
+        assert_eq!(saved(&folder, &running).threads, running.trace.threads);
+    }
+
+    #[test]
+    fn a_saved_recording_says_whether_the_program_was_cut_off() {
+        let folder = Folder::new("live-cut-off");
+        let lost = || Message::Failed(ReadError::TooNew);
+        let gone = || Message::Ended(Ending::CutOff);
+        for (stopped, last, ending) in [
+            (false, gone(), Ending::CutOff),
+            (true, gone(), Ending::Clean),
+            // No new picture follows: the one from before has to know.
+            (false, lost(), Ending::CutOff),
+        ] {
+            let stream = start();
+            if stopped {
+                stream.finish();
+                update(&stream, |update| update.status == Status::Stopped);
+            }
+            let (sender, messages) = channel();
+            for message in [Message::Connected, zone_at(1), last] {
+                sender.send(message).unwrap();
+            }
+            drop(sender);
+            make_pictures(&messages, &stream.shared);
+            let (_, document) = stream.take_update().unwrap().document.unwrap();
+            assert_eq!(saved(&folder, &document).ending, ending, "{stopped}");
+        }
+    }
+
+    /// A chunk with one zone.
+    fn zone_at(time: u64) -> Message {
+        let kinds = [
+            EventKind::ZoneBegin { name: StringId(1) },
+            EventKind::ZoneEnd,
+        ];
+        let events = kinds.map(|kind| Event {
+            time: Timestamp(time),
+            kind,
+        });
+        Message::Chunk(Chunk::Events(EventBlock {
+            thread: ThreadId(0),
+            dropped: 0,
+            events: events.into(),
+        }))
     }
 
     #[test]
