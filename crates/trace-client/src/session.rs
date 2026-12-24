@@ -47,8 +47,6 @@ impl Sink for Viewer {
     }
 }
 
-/// How often the background thread empties the buffers.
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Events are in the file after this time at the latest, even if there are few.
 const WRITE_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -142,7 +140,7 @@ impl Session {
                         last_write = Instant::now();
                     }
                     drainer.pump(write_all, Instant::now());
-                    thread::park_timeout(POLL_INTERVAL);
+                    thread::park_timeout(drainer.pause(Instant::now()));
                 }
                 drainer.finish(clock.now(), Instant::now()).map(drop)
             })?;

@@ -815,6 +815,16 @@ public:
     }
     bool Connected() const noexcept { return m_encoder != nullptr; }
 
+    /// How long the background thread may sleep. While nobody watches there is nothing to empty, so
+    /// it does not wake the computer before the next connection attempt.
+    std::chrono::milliseconds Pause(std::chrono::steady_clock::time_point now) const
+    {
+        const std::chrono::milliseconds poll{10};
+        if (!m_live || m_failed || Connected() || !m_hasAttempted)
+            return poll;
+        return std::max(poll, std::chrono::duration_cast<std::chrono::milliseconds>(m_nextAttempt - now));
+    }
+
     void Add(Ring* ring)
     {
         std::lock_guard<std::mutex> lock(m_newMutex);
@@ -1157,8 +1167,9 @@ inline bool Start(const char* path, std::uint16_t port, const Config& config)
                         // stays, so that later threads still register and are let go.
                         s->drainer->MarkFailed();
                     }
+                    const auto pause = s->drainer->Pause(std::chrono::steady_clock::now());
                     wait.lock();
-                    s->wake.wait_for(wait, std::chrono::milliseconds(10), [s] { return s->stop; });
+                    s->wake.wait_for(wait, pause, [s] { return s->stop; });
                 }
                 wait.unlock();
                 s->result = s->drainer->Finish(Now());

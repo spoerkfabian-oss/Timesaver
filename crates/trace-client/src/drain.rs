@@ -19,6 +19,8 @@ use crate::ring::Consumer;
 
 /// A thread's events are written once this many are waiting (roughly 50 KB).
 const EVENTS_PER_BLOCK: usize = 8192;
+/// How often the background thread empties the buffers.
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Time between two connection attempts of a live session.
 pub(crate) const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -156,6 +158,14 @@ impl<S: Sink> Drainer<S> {
             last_time: Timestamp(0),
             error: None,
         })
+    }
+
+    /// How long the background thread may sleep. While nobody watches there is nothing to empty, so
+    /// it does not wake the computer before the next connection attempt.
+    pub(crate) fn pause(&self, now: Instant) -> Duration {
+        let next = self.next_attempt.filter(|_| self.writer.is_none());
+        let wait = next.map_or(POLL_INTERVAL, |next| next.saturating_duration_since(now));
+        wait.max(POLL_INTERVAL)
     }
 
     /// Whether a live session has a connection now (always true for a file without errors).
@@ -678,6 +688,18 @@ mod tests {
         // The ring was emptied all the time; nothing piles up for a later connection.
         assert!(producer.has_space(16));
         assert!(live.drainer.finish(Timestamp(9), start).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_background_thread_sleeps_while_nobody_watches() {
+        let mut live = live(false);
+        let start = Instant::now();
+        live.drainer.pump(true, start);
+        let later = start + Duration::from_millis(400);
+        assert_eq!(live.drainer.pause(later), Duration::from_millis(600));
+        *live.listening.lock().unwrap() = true;
+        live.drainer.pump(true, start + RETRY_INTERVAL);
+        assert_eq!(live.drainer.pause(start + RETRY_INTERVAL), POLL_INTERVAL);
     }
 
     #[test]

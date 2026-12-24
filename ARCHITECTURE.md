@@ -38,8 +38,8 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
   each different text a `StringId`. `Name::intern` is for names built at run time (setup only).
 - **Balance:** a zone begins only if its end is sure to fit too. So a full buffer loses whole
   zones, never just an end. A lost zone counts as one drop.
-- **Background thread:** looks into the buffers every 10 ms; recording threads never wake it. It
-  writes full blocks at once and the rest every 250 ms.
+- **Background thread:** looks into the buffers every 10 ms; recording threads never wake it.
+  While nobody watches it only wakes once a second. It writes full blocks at once and the rest every 250 ms.
 - **Finish** never waits for the measured threads. Zones still open have no end in the file.
 - **Live** (`Session::live`): the background thread tries to connect to the viewer once a second.
   Threads record only while a viewer is connected. Each connection is a whole trace. A lost or slow
