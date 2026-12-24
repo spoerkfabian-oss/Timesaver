@@ -5,6 +5,7 @@ mod changes;
 mod chart;
 mod details;
 mod flame;
+mod limit;
 pub(crate) mod look;
 mod search;
 mod tables;

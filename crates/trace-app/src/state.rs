@@ -11,6 +11,7 @@ use trace_format::{Timestamp, ZoneId};
 
 use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::{Document, LANE_HEIGHT};
+use crate::limits;
 use crate::loading::Source;
 use crate::recording::{Recording, RecordingId};
 use crate::stream::{Status, Update};
@@ -64,6 +65,8 @@ pub(crate) enum Action {
     SelectFrame(Option<FrameRef>),
     /// Choose the frame to compare the selected one with.
     CompareWith(Option<FrameRef>),
+    /// Set how long the frames of this series may take in nanoseconds, or remove the limit.
+    SetLimit(usize, Option<u64>),
     /// Ask the user for a recording to compare the shown one with.
     PickBefore,
     /// Compare what is shown with this file.
@@ -259,6 +262,7 @@ pub(crate) struct State {
     pub(crate) question: Question,
     /// The frame series of the chart, once the user has chosen one.
     pub(crate) series: Option<usize>,
+    pub(crate) limits: limits::Limits,
     /// The open page of the analysis panel.
     pub(crate) tab: Option<Tab>,
     /// The answer to `question`. Only calculated while a page is open.
@@ -301,6 +305,7 @@ impl Default for State {
             marking: None,
             question: Question::default(),
             series: None,
+            limits: limits::Limits::default(),
             tab: None,
             analysis: None,
             flame_focus: None,
@@ -432,6 +437,11 @@ impl State {
                     other,
                     ..self.question
                 });
+            }
+            Action::SetLimit(series, limit) => {
+                if let Some(document) = &self.document {
+                    self.limits.set(document, series, limit);
+                }
             }
             Action::PickBefore => return Some(Effect::PickBefore),
             Action::OpenBefore(path) => {
@@ -658,7 +668,7 @@ impl State {
 
     /// Whether the open page shows the [`Analysis`].
     fn shows_analysis(&self) -> bool {
-        self.tab.is_some_and(|tab| tab != Tab::Changes)
+        matches!(self.tab, Some(Tab::Flame | Tab::Top | Tab::Compare))
     }
 
     /// The stretch of time that the user is marking, if it has a length within the trace.
@@ -765,6 +775,7 @@ impl State {
 
     fn show(&mut self, document: Arc<Document>) -> Option<Effect> {
         let range = document.first_view();
+        self.limits.update(&document);
         let kept = self.shows_before();
         let mut old = self.document.replace(document);
         if kept {
@@ -786,7 +797,10 @@ impl State {
         self.series = None;
         self.marking = None;
         // Recording again and looking at the changes at once is what that page is for.
-        self.tab = self.tab.filter(|tab| *tab == Tab::Changes);
+        // The same goes for the limit, which stays.
+        self.tab = self
+            .tab
+            .filter(|tab| matches!(tab, Tab::Changes | Tab::Limit));
         self.comparison.restart();
         self.saved = None;
         old.map(Effect::Discard)
@@ -827,6 +841,7 @@ impl State {
     /// The old version is freed by the live view.
     fn grow(&mut self, document: Arc<Document>) -> Option<Effect> {
         let old = self.document.replace(Arc::clone(&document))?;
+        self.limits.update(&document);
         // The list of series is sorted, so a new one can move the others.
         let moved = |frame: FrameRef| {
             let series = document.same_series(&old, frame.series)?;
@@ -1308,6 +1323,24 @@ mod tests {
         act(&mut state, Action::Mark(Timestamp(7_000), Timestamp(7_000)));
         act(&mut state, Action::SelectMarked);
         assert_eq!((state.question.range, state.marking), (Some(range), None));
+    }
+
+    #[test]
+    fn a_limit_grows_with_the_recording_and_stays_for_the_next_one() {
+        let mut state = with_live();
+        let count = |state: &State, series| state.limits.too_long(series).len();
+        act(&mut state, Action::SetLimit(0, Some(9_999_999)));
+        assert_eq!(count(&state, 0), 1_000);
+        // Another series is now the first one.
+        let news = update(1, growing(1_500, true), Status::Running);
+        act(&mut state, Action::LiveUpdate(1, news));
+        assert_eq!([0, 1].map(|series| count(&state, series)), [0, 1_500]);
+        let news = update(2, growing(20, false), Status::Running);
+        assert!(state.apply(Action::LiveUpdate(1, news)).is_some());
+        assert_eq!(count(&state, 0), 20);
+        // Exactly the limit is not too long.
+        act(&mut state, Action::SetLimit(0, Some(10_000_000)));
+        assert_eq!(count(&state, 0), 0);
     }
 
     #[test]

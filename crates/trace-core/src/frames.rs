@@ -51,6 +51,22 @@ impl FrameIndex {
         longest(series, before.chain(blocks.iter().copied()).chain(after))
     }
 
+    /// All frames that took longer than `limit` nanoseconds, in order.
+    /// `series` must be the one given to [`new`](Self::new).
+    pub fn longer_than(&self, series: &FrameSeries, limit: u64) -> Vec<FrameId> {
+        let count = series.frames().len();
+        let too_long = |id: &FrameId| {
+            let frame = series.frame(*id);
+            frame.is_some_and(|frame| frame.range.duration() > limit)
+        };
+        let blocks = self.blocks.iter().enumerate();
+        blocks
+            .filter(|(_, longest)| too_long(longest))
+            .flat_map(|(block, _)| ids(block * BLOCK..count.min((block + 1) * BLOCK)))
+            .filter(too_long)
+            .collect()
+    }
+
     /// Whether a frame took clearly longer than a typical one, see [`is_spike`].
     pub fn is_spike(&self, duration: u64) -> bool {
         is_spike(duration, self.typical)
@@ -60,7 +76,12 @@ impl FrameIndex {
 /// Whether a frame took clearly longer than the `typical` one (the median): more than one and a
 /// half times. The window and the live view share this rule.
 pub fn is_spike(duration: u64, typical: u64) -> bool {
-    duration > typical.saturating_add(typical / 2)
+    duration > spike_limit(typical)
+}
+
+/// The longest duration that is not yet a spike, see [`is_spike`].
+pub fn spike_limit(typical: u64) -> u64 {
+    typical.saturating_add(typical / 2)
 }
 
 impl FrameSeries {
@@ -127,6 +148,26 @@ mod tests {
             [10, 15, 16].map(|d| index.is_spike(d)),
             [false, false, true]
         );
+    }
+
+    #[test]
+    fn all_frames_over_a_limit_are_found_in_order() {
+        // Durations 0, 1, … 6, 0, … over several blocks, the last one not full.
+        let mut time = 0;
+        let marks: Vec<u64> = (0..1_000)
+            .map(|frame| {
+                let start = time;
+                time += frame % 7;
+                start
+            })
+            .collect();
+        let series = series(marks);
+        let index = FrameIndex::new(&series).unwrap();
+        for limit in 0..7 {
+            let expected: Vec<_> = (0..999).filter(|id| u64::from(id % 7) > limit).collect();
+            let found = index.longer_than(&series, limit);
+            assert_eq!(found, expected.into_iter().map(FrameId).collect::<Vec<_>>());
+        }
     }
 
     #[test]

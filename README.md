@@ -53,10 +53,11 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Click a bar | pin it and see its details below; Esc unpins |
 | Drag on the ruler, or anywhere with the right mouse button | measure a stretch of time; "Top 10" and "Flame graph" then show only that. A click on the ruler or Esc removes it |
 | Double-click a bar | zoom to it (dimmed bars are several short ones) |
-| Click a column in the chart at the top | jump to that frame and select it; spikes are red |
+| Click a column in the chart at the top | jump to that frame and select it; spikes are red, or with a limit what is over it |
 | Shift + click a column | compare that frame with the selected one |
 | "Flame graph", "Top 10", "Compare" | analyse the selected frame, or the whole trace |
 | "Before/After" | see what became faster or slower since an earlier recording, see below |
+| "Limit" | set how long a frame or audio block may take; all that took longer are listed, also live. Click one to see it |
 | Type a name into "Search" (Ctrl + F) | highlight all bars with that name; Enter and Shift + Enter jump from one to the next |
 | Home, arrow keys, + and - | show everything, move, zoom |
 | "Live" | watch a program while it runs, see below |

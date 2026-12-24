@@ -6,13 +6,15 @@
 use std::ops::Range;
 
 use egui::scroll_area::{ScrollArea, ScrollBarVisibility};
-use egui::{Color32, CursorIcon, Id, Mesh, Rect, Response, Sense, Shape, Stroke, Ui, pos2};
+use egui::{
+    Color32, CursorIcon, Id, Mesh, Rect, Response, RichText, Sense, Shape, Stroke, Ui, pos2,
+};
 use trace_core::frames::FrameIndex;
 use trace_core::{Frame, FrameSeries};
 use trace_format::FrameId;
 
 use super::look;
-use crate::analysis::FrameRef;
+use crate::analysis::{FrameRef, Tab};
 use crate::document::Document;
 use crate::format::duration;
 use crate::state::{Action, State};
@@ -30,6 +32,7 @@ const MAX_BAR: f32 = 16.0;
 const VISIBLE: Color32 = Color32::from_gray(48);
 const BAR: Color32 = look::ACCENT_QUIET;
 const SPIKE: Color32 = look::BAD;
+const LIMIT_LINE: Color32 = look::BAD;
 const TYPICAL_LINE: Color32 = look::TEXT;
 const SELECTED: Color32 = Color32::WHITE;
 const COMPARED: Color32 = look::HIGHLIGHT;
@@ -48,12 +51,14 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         rect.split_top_bottom_at_y(rect.top() + TITLE_HEIGHT)
     };
     ui.scope_builder(egui::UiBuilder::new().max_rect(title), |ui| {
-        draw_title(document, position, index, ui, actions);
+        draw_title(state, document, position, index, ui, actions);
     });
 
+    let limit = state.limits.of(document, position);
     let chart = Chart {
         series,
         index,
+        limit,
         columns: Columns::new(series.frames().len(), area.width()),
         area,
         // Between two and four typical frames high: equal frames do not fill the chart, and a
@@ -61,7 +66,8 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         top: {
             let typical = index.typical.max(1);
             let longest = index.longest.range.duration();
-            longest.clamp(typical.saturating_mul(2), typical.saturating_mul(4))
+            let highest = longest.max(limit.unwrap_or(0));
+            highest.clamp(typical.saturating_mul(2), typical.saturating_mul(4))
         },
     };
     let response = ui.interact(area, Id::unique("chart"), Sense::click());
@@ -90,7 +96,7 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
 }
 
 /// The series that the user has chosen, or else the first one that has a complete frame.
-fn shown_series(state: &State, document: &Document) -> usize {
+pub(super) fn shown_series(state: &State, document: &Document) -> usize {
     let first = || document.frames.iter().position(Option::is_some);
     state.series.or_else(first).unwrap_or(0)
 }
@@ -107,6 +113,7 @@ const MAX_BUTTONS: usize = 5;
 
 /// Draws the most important numbers and the buttons for the other series.
 fn draw_title(
+    state: &State,
     document: &Document,
     shown: usize,
     index: &FrameIndex,
@@ -128,14 +135,32 @@ fn draw_title(
                     duration(index.typical),
                     duration(index.longest.range.duration())
                 ));
+                let warning = |series: usize| {
+                    let count = state.limits.too_long(series).len();
+                    let limit = state.limits.of(document, series)?;
+                    (count > 0).then(|| format!("{count} over {}", duration(limit)))
+                };
+                if let Some(text) = warning(shown) {
+                    let button = ui.small_button(RichText::new(text).color(look::BAD));
+                    if button.on_hover_text("Show the list").clicked() {
+                        actions.push(Action::OpenTab(Some(Tab::Limit)));
+                    }
+                }
                 let others = document.frames.iter().enumerate();
                 let others: Vec<_> = others
                     .filter_map(|(position, other)| Some((position, other.as_ref()?.longest)))
                     .filter(|&(position, _)| position != shown)
                     .collect();
                 let mut choose = |ui: &mut Ui, (position, longest): (usize, Frame)| {
+                    let text = match warning(position) {
+                        Some(warning) => {
+                            let text = format!("{}: {warning}", name(position));
+                            RichText::new(text).color(look::BAD)
+                        }
+                        None => RichText::new(name(position)),
+                    };
                     let button = ui
-                        .small_button(name(position))
+                        .small_button(text)
                         .on_hover_text("Show these frames, starting with the longest");
                     if button.clicked() {
                         let longest = frame_ref(position, longest);
@@ -215,6 +240,8 @@ impl Columns {
 struct Chart<'a> {
     series: &'a FrameSeries,
     index: &'a FrameIndex,
+    /// The limit of the user.
+    limit: Option<u64>,
     columns: Columns,
     area: Rect,
     /// The duration that fills the whole height.
@@ -267,11 +294,11 @@ impl Chart<'_> {
                 continue;
             };
             let time = frame.range.duration();
-            let mut color = if self.index.is_spike(time) {
-                SPIKE
-            } else {
-                BAR
+            let too_long = match self.limit {
+                Some(limit) => time > limit,
+                None => self.index.is_spike(time),
             };
+            let mut color = if too_long { SPIKE } else { BAR };
             if hovered == Some(column) {
                 color = color.lerp_to_gamma(Color32::WHITE, 0.3);
             }
@@ -301,6 +328,10 @@ impl Chart<'_> {
             self.y(self.index.typical),
             Stroke::new(1.0, TYPICAL_LINE),
         );
+        if let Some(limit) = self.limit.filter(|limit| *limit <= self.top) {
+            let stroke = Stroke::new(1.0, LIMIT_LINE);
+            painter.hline(self.area.x_range(), self.y(limit), stroke);
+        }
     }
 }
 

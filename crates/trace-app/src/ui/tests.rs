@@ -189,11 +189,11 @@ fn a_double_click_on_joined_zones_zooms_in_once() {
 fn a_double_click_works_at_the_bottom_of_the_window() {
     let mut program = with_demo();
     // The lane with the shadows is the last visible one.
-    program.resize(vec2(WIDTH, 272.0), 1.0);
+    program.resize(vec2(WIDTH, 300.0), 1.0);
     let shadows = render_zone(&program, "Shadows");
     let before = state(&program).view.ns_per_px;
     let pos = middle(&program, shadows);
-    assert!(pos.y > 272.0 - super::details::HEIGHT - 30.0, "{pos}");
+    assert!(pos.y > 300.0 - super::details::HEIGHT - 30.0, "{pos}");
     program.click(pos, 2);
     assert!(state(&program).view.ns_per_px < before / 10.0);
     assert_eq!(state(&program).pinned, Some(shadows));
