@@ -57,19 +57,24 @@
   that runs at exit would end the program with an error, because the background thread still runs.
 - 2026-12-23: C++ audio callbacks use `prepare_thread` + `ThreadScope`. The buffer of a token is never
   freed (65,536 events of 32 bytes: 2 MB per token and session), so no callback can ever touch freed memory.
+- 2026-12-24: In Rust, `enter` takes `&mut` of the token, so two threads in one token do not compile. No
+  `unsafe` was needed. The check for a token costs a zone on an unregistered thread 2-3 ns.
+- 2026-12-24: The window keeps a live recording as compressed chunks in memory, not in a temporary file. About
+  an hour of 16 threads was 38 MB, and a snapshot of it took 2.6 ms.
 
 ## Known issues
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has
   not been tried on real computers yet, nor on Fedora.
 - On Windows an update is not installed while another Timesaver window is open. The next start says so.
-- The Rust client has no `prepare_thread` yet. The audio callbacks of Musiton, Ambiton and Soundify may need it.
+- A zone that began before a `ThreadScope` and ends inside it loses its end (Rust and C++) and blocks one
+  place in the buffer. Ordinary blocks never do that.
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
 - The live view in the window stops after 10 million events (hours for a small program, much less for a busy one), to
   protect the memory. "Live" starts a new recording.
-- The window cannot save a live recording yet; `trace-app live --save FILE` can.
+- The save dialog of the system has not been tried on a real computer yet, only a made-up one in tests.
 
 ## Phase log
 - **Phase 0** (2026-12-23): project setup, rules, agents, CI.
@@ -88,3 +93,4 @@
   silent connections, and two losses of data in the C++ header.
 - **Phase 5** (2026-12-23): installers for Windows and Linux, a release for every push to `main`, and a
   program that updates itself.
+- **After phase 5** (2026-12-24): "Save…" for live recordings, and audio callbacks in the Rust client.

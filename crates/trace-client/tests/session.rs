@@ -1,12 +1,15 @@
 //! Whole recordings through the public API.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use trace_client::{Config, Name, Session, begin_zone, frame_mark, zone};
-use trace_format::{Chunk, Ending, EventKind, TraceReader};
+use trace_client::{Config, Name, Session, ThreadToken, begin_zone, frame_mark, zone};
+use trace_format::{Chunk, Ending, EventKind, StringId, ThreadId, TraceReader};
 
 /// An output that can be looked at after the session is gone.
 #[derive(Clone, Default)]
@@ -141,7 +144,6 @@ fn a_file_that_cannot_be_created_is_an_error() {
 #[test]
 fn a_live_session_streams_a_whole_trace_to_a_viewer() {
     use std::io::Read;
-    use std::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let session = Session::connect(listener.local_addr().unwrap(), Config::default()).unwrap();
@@ -186,7 +188,7 @@ fn a_live_session_streams_a_whole_trace_to_a_viewer() {
 #[test]
 fn a_live_session_without_a_viewer_keeps_the_program_running() {
     // A free port: bound once, then let go.
-    let address = std::net::TcpListener::bind("127.0.0.1:0")
+    let address = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap();
@@ -197,4 +199,177 @@ fn a_live_session_without_a_viewer_keeps_the_program_running() {
         frame_mark!();
     }
     session.finish().unwrap();
+}
+
+/// What one trace says about its threads and zones.
+#[derive(Default)]
+struct Summary {
+    /// Every announcement of a thread.
+    threads: Vec<(ThreadId, String)>,
+    names: HashMap<StringId, String>,
+    /// The threads that events belong to, without repeats.
+    recorded: Vec<ThreadId>,
+    /// The names of all zones in the order they began.
+    zones: Vec<String>,
+    open: usize,
+    dropped: u64,
+}
+
+impl Summary {
+    fn of(chunks: Vec<Chunk>) -> Self {
+        let mut summary = Self::default();
+        chunks.into_iter().for_each(|chunk| summary.add(chunk));
+        summary
+    }
+
+    /// Fails if a zone ends that never began. All events must come from one thread.
+    fn add(&mut self, chunk: Chunk) {
+        match chunk {
+            Chunk::Threads(new) => self.threads.extend(new.into_iter().map(|t| (t.id, t.name))),
+            Chunk::Strings(new) => self.names.extend(new.into_iter().map(|s| (s.id, s.text))),
+            Chunk::Events(block) => {
+                self.dropped += block.dropped;
+                self.recorded.push(block.thread);
+                self.recorded.dedup();
+                for event in block.events {
+                    match event.kind {
+                        EventKind::ZoneBegin { name } => {
+                            self.zones.push(self.names[&name].clone());
+                            self.open += 1;
+                        }
+                        EventKind::ZoneEnd => self.open = self.open.checked_sub(1).unwrap(),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn thread_names(&self) -> Vec<&str> {
+        self.threads.iter().map(|(_, name)| &**name).collect()
+    }
+
+    fn count(&self, zone: &str) -> usize {
+        self.zones.iter().filter(|name| *name == zone).count()
+    }
+}
+
+/// One callback with a zone that began in it.
+fn callback(token: &mut ThreadToken, name: &'static Name) {
+    let _scope = token.enter();
+    let _zone = begin_zone(name);
+}
+
+static FIRST: Name = Name::new("first");
+static SECOND: Name = Name::new("second");
+
+#[test]
+fn a_token_is_one_thread_in_the_file_whoever_enters_it() {
+    let output = SharedOutput::default();
+    let session = Session::start_with(output.clone(), Config::default()).unwrap();
+    let mut token = session.handle().prepare_thread("Audio");
+    for name in [&FIRST, &SECOND] {
+        token = thread::spawn(move || {
+            for _ in 0..1_000 {
+                callback(&mut token, name);
+            }
+            token
+        })
+        .join()
+        .unwrap();
+    }
+    session.finish().unwrap();
+
+    let (chunks, ending) = read(&output.0.lock().unwrap());
+    let summary = Summary::of(chunks);
+    assert_eq!(ending, Ending::Clean);
+    assert_eq!(summary.thread_names(), ["Audio"]);
+    assert_eq!(summary.recorded, [summary.threads[0].0]);
+    assert_eq!(
+        summary.zones,
+        [["first"; 1_000], ["second"; 1_000]].concat()
+    );
+    assert_eq!((summary.open, summary.dropped), (0, 0));
+}
+
+#[test]
+fn a_token_of_an_older_session_records_nothing_into_a_new_one() {
+    let old = Session::start_with(io::sink(), Config::default()).unwrap();
+    let handle = old.handle().clone();
+    let mut token = handle.prepare_thread("Old");
+    old.finish().unwrap();
+    let mut empty = handle.prepare_thread("Too late");
+
+    let output = SharedOutput::default();
+    let session = Session::start_with(output.clone(), Config::default()).unwrap();
+    session.handle().register_thread("Main");
+    callback(&mut token, &FIRST);
+    // An empty token changes nothing, so this goes to the thread's own registration.
+    callback(&mut empty, &SECOND);
+    session.finish().unwrap();
+
+    let summary = Summary::of(read(&output.0.lock().unwrap()).0);
+    assert_eq!(summary.thread_names(), ["Main"]);
+    assert_eq!(summary.zones, ["second"]);
+    assert_eq!((summary.open, summary.dropped), (0, 0));
+}
+
+#[test]
+fn every_live_connection_learns_the_thread_of_a_token() {
+    const ZONES: usize = 100;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let session = Session::connect(listener.local_addr().unwrap(), Config::default()).unwrap();
+    let mut token = session.handle().prepare_thread("Audio");
+    let wait_until_connected = || {
+        while !session.handle().is_connected() {
+            thread::yield_now();
+        }
+    };
+
+    let (viewer, _) = listener.accept().unwrap();
+    wait_until_connected();
+    for _ in 0..ZONES {
+        callback(&mut token, &FIRST);
+    }
+    let first = read_until(&viewer, "first", ZONES);
+    drop(viewer);
+
+    // The session notices the loss when it sends something, so keep recording until then.
+    let (sender, accepted) = channel();
+    let waiting = thread::spawn(move || sender.send(listener.accept().unwrap().0).unwrap());
+    static BETWEEN: Name = Name::new("between");
+    let viewer = loop {
+        if let Ok(viewer) = accepted.try_recv() {
+            break viewer;
+        }
+        callback(&mut token, &BETWEEN);
+        thread::yield_now();
+    };
+    waiting.join().unwrap();
+    wait_until_connected();
+    for _ in 0..ZONES {
+        callback(&mut token, &SECOND);
+    }
+    let second = read_until(&viewer, "second", ZONES);
+    drop(token);
+    session.finish().unwrap();
+
+    for summary in [&first, &second] {
+        assert_eq!(summary.thread_names(), ["Audio"]);
+        assert_eq!(summary.recorded, [summary.threads[0].0]);
+    }
+    assert_eq!(first.zones, ["first"; ZONES]);
+    assert_eq!(second.count("first"), 0);
+    assert_eq!(second.count("second"), ZONES);
+}
+
+/// Reads until `count` zones called `zone` have begun and ended.
+fn read_until(viewer: &TcpStream, zone: &str, count: usize) -> Summary {
+    let mut reader = TraceReader::new(viewer).unwrap();
+    let mut summary = Summary::default();
+    while summary.count(zone) < count || summary.open > 0 {
+        summary.add(reader.next_chunk().unwrap().unwrap());
+    }
+    summary
 }

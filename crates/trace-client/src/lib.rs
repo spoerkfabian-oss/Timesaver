@@ -29,15 +29,47 @@
 //! [`Handle::register_thread`] and [`Name::intern`] are for setup: they allocate, so call them
 //! before the real-time loop starts.
 //!
+//! # Threads the program does not start
+//! Audio callbacks run on a thread of the audio driver, which may even change. Prepare a
+//! [`ThreadToken`] during setup and enter it at the start of every callback. Entering and
+//! leaving follow the real-time rules above, also the first time on a new thread.
+//!
+//! ```
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use trace_client::{Config, Session, zone};
+//!
+//! let session = Session::start_with(std::io::sink(), Config::default())?;
+//! let mut token = session.handle().prepare_thread("Audio");
+//! let mut audio_callback = move || {
+//!     let _scope = token.enter();
+//!     zone!("Audio block");
+//! };
+//! # std::thread::spawn(move || audio_callback()).join().unwrap();
+//! # session.finish()?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! - End a zone at the level where it began: neither after its scope nor inside another scope.
+//!   Ordinary blocks do this by themselves. Zones still open when a scope ends, end with it.
+//!   A zone of the thread's own registration that ends inside a scope is never closed. It also blocks
+//!   one place in the buffer until the next connection, so doing that again and again stops the thread
+//!   from recording.
+//! - Do not drop the token on the audio thread: that can free the buffer.
+//! - A token belongs to one session. A new session needs a new token.
+//!
+//! # Lost events
 //! When a thread records faster than the background thread can write, events are dropped and
 //! counted. Zones always stay balanced.
 
+mod adopted;
 mod drain;
 mod name;
 mod recorder;
 mod ring;
 mod session;
 
+pub use adopted::{ThreadScope, ThreadToken};
 pub use name::Name;
 pub use recorder::{ZoneGuard, begin_zone, mark_frame, record_counter};
 pub use session::{Config, DEFAULT_PORT, Handle, Session};

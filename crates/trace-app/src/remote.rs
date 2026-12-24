@@ -14,7 +14,7 @@ use crate::output;
 const HELP: &str = "\
 size WIDTH HEIGHT [SCALE] | click \"BUTTON\" | move X Y | click X Y | double-click X Y | \
 drag X1 Y1 X2 Y2 | scroll X Y STEPS [SIDEWAYS] | key NAME | open FILE | wait | state | \
-screenshot FILE.png | quit";
+save FILE | screenshot FILE.png | quit";
 
 /// The largest side of a screenshot in pixels.
 const MAX_SIDE: f32 = 8_192.0;
@@ -93,9 +93,16 @@ fn execute(program: &mut Headless, line: &str) -> Result<String> {
             }
         }
         "wait" => program.wait(),
+        "save" if !rest.is_empty() => {
+            program.app.save(PathBuf::from(rest));
+            program.wait();
+            if let Some(error) = &program.app.state.error {
+                bail!("{error}");
+            }
+        }
         "state" => return Ok(describe(program)),
         "screenshot" if !rest.is_empty() => save(&program.screenshot(), Path::new(rest))?,
-        "open" | "screenshot" => bail!("the file name is missing"),
+        "open" | "save" | "screenshot" => bail!("the file name is missing"),
         _ => bail!("unknown command \"{command}\"; send \"help\" to list all"),
     }
     Ok(String::new())

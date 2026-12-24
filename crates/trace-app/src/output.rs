@@ -63,21 +63,21 @@ fn temporary_name(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
 
     /// An empty folder that is removed at the end.
-    struct Folder(PathBuf);
+    pub(crate) struct Folder(pub(crate) PathBuf);
 
     impl Folder {
-        fn new(name: &str) -> Self {
+        pub(crate) fn new(name: &str) -> Self {
             let path = std::env::temp_dir().join(format!("trace-{}-{name}", std::process::id()));
             fs::create_dir(&path).unwrap();
             Self(path)
         }
 
-        fn files(&self) -> usize {
+        pub(crate) fn files(&self) -> usize {
             fs::read_dir(&self.0).unwrap().count()
         }
     }

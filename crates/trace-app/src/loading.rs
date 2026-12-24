@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use trace_core::demo::{DemoConfig, write_demo};
 use trace_core::{Trace, load, load_file};
@@ -12,6 +12,7 @@ use trace_core::{Trace, load, load_file};
 use crate::analysis::Analysis;
 use crate::args::DEFAULT_PORT;
 use crate::document::Document;
+use crate::recording;
 use crate::state::{Action, Effect};
 use crate::stream::{Status, Stream, Update};
 use crate::update::{Installation, UpdateAction, UpdateEffect};
@@ -38,13 +39,22 @@ impl fmt::Display for Source {
 /// Asks the user for a file. Returns `None` if they cancel.
 pub(crate) type FileDialog = fn() -> Option<PathBuf>;
 
+/// The file dialogs of the system.
+#[derive(Clone, Copy)]
+pub(crate) struct Dialogs {
+    pub(crate) open: FileDialog,
+    pub(crate) save: FileDialog,
+}
+
 /// Carries out effects on threads of their own and delivers the resulting actions.
 pub(crate) struct Loader {
     sender: Sender<Action>,
     results: Receiver<Action>,
     /// Called when a result is ready.
     wake: Arc<dyn Fn() + Send + Sync>,
-    dialog: Option<FileDialog>,
+    dialogs: Option<Dialogs>,
+    /// The latest thread that writes a file.
+    saving: Option<JoinHandle<()>>,
     /// The running live view and its number.
     live: Option<(u64, Stream)>,
     /// Where the live view waits for programs.
@@ -54,13 +64,14 @@ pub(crate) struct Loader {
 }
 
 impl Loader {
-    pub(crate) fn new(wake: impl Fn() + Send + Sync + 'static, dialog: Option<FileDialog>) -> Self {
+    pub(crate) fn new(wake: impl Fn() + Send + Sync + 'static, dialogs: Option<Dialogs>) -> Self {
         let (sender, results) = channel();
         Self {
             sender,
             results,
             wake: Arc::new(wake),
-            dialog,
+            dialogs,
+            saving: None,
             live: None,
             port: DEFAULT_PORT,
             installation: Arc::new(Installation::detect()),
@@ -78,9 +89,24 @@ impl Loader {
                 Some(Action::Analysed(number, Box::new(analysis)))
             }),
             Effect::PickFile => {
-                if let Some(dialog) = self.dialog {
-                    self.start(move || dialog().map(Action::Open));
+                if let Some(Dialogs { open, .. }) = self.dialogs {
+                    self.start(move || open().map(Action::Open));
                 }
+            }
+            Effect::PickSave(document) => {
+                if let Some(Dialogs { save, .. }) = self.dialogs {
+                    self.start(move || save().map(|path| Action::SaveTo(document, path)));
+                }
+            }
+            Effect::Save(document, path) => {
+                self.join_saving();
+                self.saving = Some(self.spawn(move || {
+                    let saved = match recording::save(&document, &path) {
+                        Ok(()) => Ok(Source::File(path).to_string()),
+                        Err(error) => Err(format!("Could not save: {error:#}")),
+                    };
+                    Some(Action::Saved(saved))
+                }));
             }
             Effect::StartLive(number) => self.start_live(number),
             Effect::StopLive => {
@@ -170,7 +196,18 @@ impl Loader {
         self.results.recv().ok()
     }
 
+    fn join_saving(&mut self) {
+        if let Some(saving) = self.saving.take() {
+            // It fails only if that thread crashed; then there is nothing to wait for.
+            let _ = saving.join();
+        }
+    }
+
     fn start(&self, work: impl FnOnce() -> Option<Action> + Send + 'static) {
+        self.spawn(work);
+    }
+
+    fn spawn(&self, work: impl FnOnce() -> Option<Action> + Send + 'static) -> JoinHandle<()> {
         let sender = self.sender.clone();
         let wake = Arc::clone(&self.wake);
         thread::spawn(move || {
@@ -179,7 +216,14 @@ impl Loader {
                 let _ = sender.send(action);
                 wake();
             }
-        });
+        })
+    }
+}
+
+/// Closing the window while a file is written would leave a temporary file behind.
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.join_saving();
     }
 }
 
@@ -198,9 +242,15 @@ fn read(source: &Source) -> anyhow::Result<Trace> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::tests::Folder;
+    use crate::recording::tests::recorded;
 
     fn loader() -> Loader {
-        Loader::new(|| {}, Some(|| Some("picked.trace".into())))
+        let dialogs = Dialogs {
+            open: || Some("picked.trace".into()),
+            save: || Some("saved.trace".into()),
+        };
+        Loader::new(|| {}, Some(dialogs))
     }
 
     #[test]
@@ -222,6 +272,62 @@ mod tests {
             panic!("expected an error")
         };
         assert!(error.starts_with("such.trace: the trace could not be read"));
+    }
+
+    #[test]
+    fn the_picked_name_saves_the_document_that_was_asked_for() {
+        let mut loader = loader();
+        let document = Arc::new(recorded(1));
+        loader.run(Effect::PickSave(Arc::clone(&document)));
+        let Some(Action::SaveTo(picked, path)) = loader.wait() else {
+            panic!("expected a file name")
+        };
+        assert!(Arc::ptr_eq(&picked, &document));
+        assert_eq!(path, PathBuf::from("saved.trace"));
+
+        drop(picked);
+        let cancel = Dialogs {
+            open: || None,
+            save: || None,
+        };
+        let mut loader = Loader::new(|| {}, Some(cancel));
+        loader.run(Effect::PickSave(Arc::clone(&document)));
+        // Until the dialog's thread is done with the document.
+        while Arc::strong_count(&document) > 1 {
+            thread::yield_now();
+        }
+        assert!(loader.poll().is_none());
+    }
+
+    #[test]
+    fn a_result_is_reported_after_saving() {
+        let folder = Folder::new("loader-saved");
+        let mut loader = loader();
+        let document = Arc::new(recorded(1));
+        let path = folder.0.join("a.trace");
+        loader.run(Effect::Save(Arc::clone(&document), path));
+        let Some(Action::Saved(Ok(name))) = loader.wait() else {
+            panic!("not saved")
+        };
+        assert_eq!(name, "a.trace");
+        loader.run(Effect::Save(document, folder.0.clone()));
+        let Some(Action::Saved(Err(error))) = loader.wait() else {
+            panic!("expected an error")
+        };
+        assert!(error.starts_with("Could not save: "), "{error}");
+    }
+
+    #[test]
+    fn closing_waits_until_the_file_is_complete() {
+        let folder = Folder::new("loader-closed");
+        let path = folder.0.join("a.trace");
+        // Large enough that it is not written by chance before the check.
+        let document = Arc::new(recorded(500_000));
+        let mut loader = loader();
+        loader.run(Effect::Save(document, path.clone()));
+        drop(loader);
+        assert_eq!(folder.files(), 1);
+        assert_eq!(load_file(&path).unwrap().threads[0].zones.len(), 500_000);
     }
 
     #[test]

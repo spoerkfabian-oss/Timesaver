@@ -1,6 +1,6 @@
 //! The hot path: recording events on the measured threads.
 //!
-//! The real-time rules in `CLAUDE.md` apply to everything here except [`bind`].
+//! The real-time rules in `CLAUDE.md` apply to everything here except [`bind`] and [`Recorder::new`].
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use trace_format::Timestamp;
 
-use crate::Name;
 use crate::ring::Producer;
+use crate::{Name, adopted};
 
 /// One event as it travels through the ring buffer.
 #[derive(Clone, Copy, Debug)]
@@ -76,7 +76,7 @@ impl Clock {
     }
 }
 
-/// The recording state of one registered thread.
+/// The recording state of one registered thread or one [`ThreadToken`](crate::ThreadToken).
 pub(crate) struct Recorder {
     producer: Producer<Record>,
     clock: Clock,
@@ -84,7 +84,10 @@ pub(crate) struct Recorder {
     state: State,
     /// Tells zone guards of an earlier registration apart from those of this one.
     registration: u64,
-    /// Zones whose begin was stored. Each has one free slot reserved for its end.
+    /// The state the latest event was stored under, which names its connection.
+    connection: Cell<u32>,
+    /// Zones begun in `connection` and not ended yet. Each has one free slot reserved for its
+    /// end. Zones of earlier connections need none: their ends are never stored.
     open_zones: Cell<usize>,
 }
 
@@ -95,25 +98,28 @@ thread_local! {
 }
 
 /// Makes the current thread record into `producer`. Setup only: may allocate.
-pub(crate) fn bind(producer: Producer<Record>, clock: Clock, state: State) {
-    static NEXT_REGISTRATION: AtomicU64 = AtomicU64::new(0);
-    let recorder = Recorder {
-        producer,
-        clock,
-        state,
-        registration: NEXT_REGISTRATION.fetch_add(1, Ordering::Relaxed),
-        open_zones: Cell::new(0),
-    };
+///
+/// Takes the place of an earlier registration and of all scopes the thread is in.
+pub(crate) fn bind(recorder: Recorder) {
     // Fails only while the thread is shutting down; then there is nothing left to record.
     if RECORDER
         .try_with(|slot| slot.replace(Some(recorder)))
         .is_ok()
     {
         REGISTERED.set(true);
+        adopted::suspend_all();
     }
 }
 
+fn next_registration() -> u64 {
+    static NEXT_REGISTRATION: AtomicU64 = AtomicU64::new(0);
+    NEXT_REGISTRATION.fetch_add(1, Ordering::Relaxed)
+}
+
 fn with_recorder<R>(record: impl FnOnce(&Recorder) -> Option<R>) -> Option<R> {
+    if adopted::is_active() {
+        return adopted::with_recorder(record);
+    }
     if !REGISTERED.get() {
         return None;
     }
@@ -124,6 +130,34 @@ fn with_recorder<R>(record: impl FnOnce(&Recorder) -> Option<R>) -> Option<R> {
 }
 
 impl Recorder {
+    pub(crate) fn new(producer: Producer<Record>, clock: Clock, state: State) -> Self {
+        Self {
+            producer,
+            clock,
+            state,
+            registration: next_registration(),
+            connection: Cell::new(WAITING),
+            open_zones: Cell::new(0),
+        }
+    }
+
+    pub(crate) fn registration(&self) -> u64 {
+        self.registration
+    }
+
+    /// Zone guards from before this call record nothing any more.
+    pub(crate) fn renew_registration(&mut self) {
+        self.registration = next_registration();
+    }
+
+    /// Ends all open zones now. Their slots are reserved, so this always fits.
+    pub(crate) fn end_open_zones(&self) {
+        while let Some(open) = self.open_zones.get().checked_sub(1) {
+            self.open_zones.set(open);
+            self.store_end(self.connection.get());
+        }
+    }
+
     /// Stores an event if `needed` slots are free besides those reserved for zone ends.
     /// Returns the state it was stored under.
     fn store(&self, needed: usize, kind: RecordKind) -> Option<u32> {
@@ -131,6 +165,10 @@ impl Recorder {
         // While nothing records, events are neither stored nor counted as dropped.
         if phase(state) != RECORDING {
             return None;
+        }
+        if self.connection.get() != state {
+            self.connection.set(state);
+            self.open_zones.set(0);
         }
         self.store_in(state, needed, kind)
     }
@@ -193,7 +231,7 @@ impl Drop for ZoneGuard {
             return;
         };
         with_recorder(|recorder| {
-            if recorder.registration == registration {
+            if recorder.registration == registration && recorder.connection.get() == state {
                 let open = recorder.open_zones.get();
                 recorder.open_zones.set(open.saturating_sub(1));
                 recorder.store_end(state);
@@ -222,25 +260,32 @@ pub fn record_counter(name: &'static Name, value: f64) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::ring::{Consumer, ring};
     use crate::{counter, frame_mark, zone};
     use std::thread;
 
-    /// Registers the current thread with a buffer of 16 slots.
-    fn register() -> (Consumer<Record>, State) {
+    /// A recorder with a buffer of 16 slots.
+    pub(crate) fn recorder() -> (Recorder, Consumer<Record>, State) {
         let state = Arc::new(AtomicU32::new(RECORDING));
         let filler = Record {
             time: Timestamp(0),
             kind: RecordKind::ZoneEnd,
         };
         let (producer, consumer) = ring(16, filler);
-        bind(producer, Clock::start_now(), Arc::clone(&state));
+        let recorder = Recorder::new(producer, Clock::start_now(), Arc::clone(&state));
+        (recorder, consumer, state)
+    }
+
+    /// Registers the current thread with a buffer of 16 slots.
+    pub(crate) fn register() -> (Consumer<Record>, State) {
+        let (recorder, consumer, state) = recorder();
+        bind(recorder);
         (consumer, state)
     }
 
-    fn drained(consumer: &mut Consumer<Record>) -> Vec<String> {
+    pub(crate) fn drained(consumer: &mut Consumer<Record>) -> Vec<String> {
         let mut texts = Vec::new();
         let mut last = Timestamp(0);
         consumer.drain(|record| {
@@ -364,6 +409,25 @@ mod tests {
         // The reserved slot is free again.
         nest_to_the_limit();
         assert_eq!(consumer.dropped(), 0);
+    }
+
+    #[test]
+    fn a_zone_of_an_earlier_connection_does_not_free_a_slot_of_the_next() {
+        static OLD: Name = Name::new("old");
+        static NEW: Name = Name::new("new");
+        let (mut consumer, state) = register();
+        let old = begin_zone(&OLD);
+        state.store(next_connection(waiting(RECORDING)), Ordering::Relaxed);
+        let new = begin_zone(&NEW);
+        drop(old);
+        // Fills everything but the slot reserved for the end of the new zone.
+        for _ in 0..20 {
+            frame_mark!();
+        }
+        drop(new);
+        let events = drained(&mut consumer);
+        assert_eq!(events.len(), 16);
+        assert_eq!(events.last().unwrap(), "-");
     }
 
     fn nest_to_the_limit() {

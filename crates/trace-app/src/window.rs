@@ -1,11 +1,12 @@
 //! The real window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use egui::vec2;
 
 use crate::app::App;
+use crate::loading::Dialogs;
 
 /// The name of the program in the title bar.
 pub const TITLE: &str = "Timesaver";
@@ -25,7 +26,11 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
         TITLE,
         options,
         Box::new(|creation| {
-            let mut app = App::new(&creation.egui_ctx, Some(pick_file));
+            let dialogs = Dialogs {
+                open: pick_file,
+                save: pick_save,
+            };
+            let mut app = App::new(&creation.egui_ctx, Some(dialogs));
             app.start_updates();
             if let Some(file) = file {
                 app.open(file);
@@ -69,11 +74,51 @@ fn pick_file() -> Option<PathBuf> {
         .pick_file()
 }
 
+fn pick_save() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter("Traces", &["trace"])
+        .set_file_name("recording.trace")
+        .save_file()
+        .map(|path| trace_name(path, Path::exists))
+}
+
+/// Adds the ending `.trace` if it is missing, because the open dialog lists only such files. Not all
+/// systems do that. Never leads to a file that exists, because the dialog has not asked about it.
+fn trace_name(path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|end| end.eq_ignore_ascii_case("trace"))
+        || exists(&path)
+    {
+        return path;
+    }
+    let mut name = path.clone().into_os_string();
+    name.push(".trace");
+    let name = PathBuf::from(name);
+    if exists(&name) { path } else { name }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_file_gets_the_ending_unless_that_would_replace_another() {
+        let name = |typed: &str, existing: &str| {
+            let name = trace_name(typed.into(), |path| path == Path::new(existing));
+            name.to_str().unwrap().to_owned()
+        };
+        assert_eq!(name("test", ""), "test.trace");
+        assert_eq!(name("run 1.5", ""), "run 1.5.trace");
+        assert_eq!(name("test.TRACE", ""), "test.TRACE");
+        assert_eq!(name("test", "test.trace"), "test");
+        // The user agreed to replace this one.
+        assert_eq!(name("test", "test"), "test");
+    }
+
     #[test]
     fn the_icon_has_four_bytes_per_pixel() {
-        let icon = super::icon().unwrap();
+        let icon = icon().unwrap();
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
     }
