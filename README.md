@@ -55,6 +55,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Click a column in the chart at the top | jump to that frame and select it; spikes are red |
 | Shift + click a column | compare that frame with the selected one |
 | "Flame graph", "Top 10", "Compare" | analyse the selected frame, or the whole trace |
+| Type a name into "Search" (Ctrl + F) | highlight all bars with that name; Enter and Shift + Enter jump from one to the next |
 | Home, arrow keys, + and - | show everything, move, zoom |
 | "Live" | watch a program while it runs, see below |
 | "Open…", or drop a file on the window | open a `.trace` file |

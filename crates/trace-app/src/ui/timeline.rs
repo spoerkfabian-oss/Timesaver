@@ -4,6 +4,7 @@ use egui::{
     Align2, Color32, CursorIcon, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
     Vec2, pos2, vec2,
 };
+use trace_core::search::Hits;
 use trace_core::timeline::{Bar, CounterIndex, Extremes, Lanes};
 use trace_core::{Counter, FrameSeries, Thread, TimeRange};
 use trace_format::Timestamp;
@@ -19,6 +20,10 @@ use crate::{color, state};
 const RULER_HEIGHT: f32 = 22.0;
 /// Bars narrower than this are joined with their neighbours.
 const MIN_BAR: f64 = 2.0;
+/// A hit of the search is at least this wide.
+const MIN_HIT: f32 = 2.0;
+/// How far everything that is not a hit fades.
+const FADED: f32 = 0.75;
 /// Bars narrower than this have no text.
 const MIN_LABEL: f32 = 40.0;
 /// Frame lines closer than this would only make everything grey.
@@ -58,7 +63,9 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
                 let thread = &document.trace.threads[index];
                 let below = draw_thread_title(&canvas, document, index, thread, top);
                 let lanes = &document.lanes[index];
-                let found = draw_lanes(&canvas, state, document, thread, lanes, below);
+                let hits = state.search.hits.as_deref();
+                let hits = hits.and_then(|hits| Some((hits, hits.lanes(index)?)));
+                let found = draw_lanes(&canvas, state, document, thread, lanes, hits, below);
                 hovered = hovered.or(found);
             }
             Content::Counter(index) => {
@@ -221,13 +228,14 @@ fn draw_thread_title(
     bottom
 }
 
-/// Draws the zones of a thread. Returns the bar under the pointer.
+/// Draws the zones of a thread. With a search, everything but the hits fades. Returns the bar under the pointer.
 fn draw_lanes(
     canvas: &Canvas,
     state: &state::State,
     document: &Document,
     thread: &Thread,
     lanes: &Lanes,
+    hits: Option<(&Hits, &Lanes)>,
     top: f32,
 ) -> Option<Bar> {
     let height = LANE_HEIGHT as f32;
@@ -253,10 +261,20 @@ fn draw_lanes(
             };
             let label = document.label(zone.name);
             let mut color = label.color;
-            if bar.count > 1 {
+            let faded = hits.is_some_and(|(hits, _)| bar.count > 1 || !hits.matches(zone.name));
+            if faded {
+                color = color.lerp_to_gamma(AREA, FADED);
+            } else if bar.count > 1 {
                 color = color.lerp_to_gamma(AREA, 0.35);
-            } else if rect.width() >= MIN_LABEL {
-                labels.push((rect, &label.text, color::text_on(color)));
+            }
+            if bar.count == 1 && rect.width() >= MIN_LABEL {
+                let on_bar = color::text_on(color);
+                let text = if faded {
+                    on_bar.lerp_to_gamma(color, 0.5)
+                } else {
+                    on_bar
+                };
+                labels.push((rect, &label.text, text));
             }
             mesh.add_colored_rect(rect, color);
             // The whole height counts, so that there are no dead lines between the lanes.
@@ -270,6 +288,22 @@ fn draw_lanes(
             }
             if (bar.count == 1 || is_moment(bar)) && state.pinned == Some(bar.zone) {
                 outline = Some((rect, Color32::WHITE));
+            }
+        }
+        // Hits that are too short to tell apart from their neighbours were joined and faded above.
+        // The others are drawn again in the same place.
+        let found = hits.map(|(_, lanes)| lanes.bars(thread, depth, canvas.range, canvas.min_ns()));
+        for bar in found.into_iter().flatten() {
+            let Some(zone) = thread.zones.get(bar.zone.index as usize) else {
+                continue;
+            };
+            let left = canvas.x(bar.range.start);
+            let right = canvas.x(bar.range.end);
+            if right - left < MIN_LABEL {
+                let gap = if right - left > 3.0 { 1.0 } else { 0.0 };
+                let right = (right - gap).max(left + MIN_HIT);
+                let rect = Rect::from_min_max(pos2(left, y), pos2(right, y + height - 1.0));
+                mesh.add_colored_rect(rect, document.label(zone.name).color);
             }
         }
     }

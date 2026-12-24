@@ -122,18 +122,25 @@ pub struct Lanes {
 impl Lanes {
     /// Sorts the zones of `thread`.
     pub fn new(thread: &Thread) -> Self {
-        let depths = thread.zones.iter().map(|zone| zone.depth as usize + 1);
+        Self::filtered(thread, |_| true)
+    }
+
+    /// Sorts only the zones of `thread` that are `wanted`.
+    pub fn filtered(thread: &Thread, wanted: impl Fn(&Zone) -> bool) -> Self {
+        let zones = || thread.zones.iter().filter(|zone| wanted(zone));
+        let depths = zones().map(|zone| zone.depth as usize + 1);
         let depths = depths.max().unwrap_or(0);
         let mut offsets = vec![0; depths + 1];
-        for zone in &thread.zones {
+        for zone in zones() {
             offsets[zone.depth as usize + 1] += 1;
         }
         for depth in 0..depths {
             offsets[depth + 1] += offsets[depth];
         }
         let mut next = offsets.clone();
-        let mut order = vec![0; thread.zones.len()];
-        for (index, zone) in thread.zones.iter().enumerate() {
+        let mut order = vec![0; offsets[depths]];
+        let all = thread.zones.iter().enumerate();
+        for (index, zone) in all.filter(|(_, zone)| wanted(zone)) {
             let position = &mut next[zone.depth as usize];
             order[*position] = index as u32;
             *position += 1;
@@ -147,7 +154,8 @@ impl Lanes {
     }
 
     /// The bars to draw for one depth within `range`. Zones shorter than `min_ns` are joined
-    /// with their neighbours. `thread` must be the one given to [`new`](Self::new).
+    /// with their neighbours. `thread` must be the one that was sorted, or a longer
+    /// version of it.
     pub fn bars<'a>(
         &'a self,
         thread: &'a Thread,

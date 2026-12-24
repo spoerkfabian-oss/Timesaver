@@ -131,14 +131,19 @@ impl Headless {
         self.input([Event::PointerMoved(pos), wheel(steps)]);
     }
 
-    pub(crate) fn key(&mut self, key: Key) {
+    pub(crate) fn key(&mut self, modifiers: Modifiers, key: Key) {
         self.input([true, false].map(|pressed| Event::Key {
             key,
             physical_key: None,
             pressed,
             repeat: false,
-            modifiers: Modifiers::NONE,
+            modifiers,
         }));
+    }
+
+    /// Types text into the field that has the focus.
+    pub(crate) fn write(&mut self, text: &str) {
+        self.input(text.chars().map(|letter| Event::Text(letter.into())));
     }
 
     /// Drops a file into the window.

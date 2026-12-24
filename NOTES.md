@@ -63,6 +63,8 @@
   an hour of 16 threads was 38 MB, and a snapshot of it took 2.6 ms.
 - 2026-12-24: The look follows Musiton, as the owner wants for all programs: flat, square, dark, font Inter. All
   colours of the window are in `ui/look.rs`. Only a dark version, because nobody has asked for a light one.
+- 2026-12-24: The search finds zones by name, on another thread, one search at a time. The text stays when another
+  trace is opened. A jump keeps the zoom, unless the hit would be narrower than 60 pixels or would not fit.
 
 ## Known issues
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has

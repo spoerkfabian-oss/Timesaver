@@ -6,14 +6,14 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use egui::{ColorImage, Key, Pos2, pos2, vec2};
+use egui::{ColorImage, Key, Modifiers, Pos2, pos2, vec2};
 
 use crate::headless::Headless;
 use crate::output;
 
 const HELP: &str = "\
 size WIDTH HEIGHT [SCALE] | click \"BUTTON\" | move X Y | click X Y | double-click X Y | \
-drag X1 Y1 X2 Y2 | scroll X Y STEPS [SIDEWAYS] | key NAME | open FILE | wait | state | \
+drag X1 Y1 X2 Y2 | scroll X Y STEPS [SIDEWAYS] | key [Ctrl+|Shift+]NAME | type TEXT | open FILE | wait | state | \
 save FILE | screenshot FILE.png | quit";
 
 /// The largest side of a screenshot in pixels.
@@ -82,9 +82,15 @@ fn execute(program: &mut Headless, line: &str) -> Result<String> {
             _ => bail!("scroll needs a position and a number of steps"),
         },
         "key" => {
-            let key = Key::from_name(rest).with_context(|| format!("unknown key \"{rest}\""))?;
-            program.key(key);
+            let (modifiers, name) = match rest.split_once('+') {
+                Some(("Ctrl", name)) => (Modifiers::CTRL | Modifiers::COMMAND, name),
+                Some(("Shift", name)) => (Modifiers::SHIFT, name),
+                _ => (Modifiers::NONE, rest),
+            };
+            let key = Key::from_name(name).with_context(|| format!("unknown key \"{rest}\""))?;
+            program.key(modifiers, key);
         }
+        "type" => program.write(rest),
         "open" if !rest.is_empty() => {
             program.drop_file(PathBuf::from(rest));
             program.wait();

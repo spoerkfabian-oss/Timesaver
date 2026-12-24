@@ -3,7 +3,7 @@
 use egui::{Button, Color32, RichText, Ui};
 use trace_format::Ending;
 
-use super::{analysis, look, update};
+use super::{analysis, look, search, update};
 use crate::document::Document;
 use crate::format::duration;
 use crate::state::{Action, State};
@@ -35,6 +35,8 @@ pub(super) fn show(
             }
             ui.separator();
             analysis::buttons(state, ui, actions);
+            ui.separator();
+            search::show(state, document, ui, actions);
             ui.separator();
             ui.strong(&document.title);
 
