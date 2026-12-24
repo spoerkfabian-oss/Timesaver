@@ -100,6 +100,12 @@ impl<W: Write> TraceWriter<W> {
         Ok(())
     }
 
+    /// The output, so that a caller can take away what has been written so far. Every call writes
+    /// complete chunks, so the pieces taken in between and put together again are the same trace.
+    pub fn output_mut(&mut self) -> &mut W {
+        &mut self.out
+    }
+
     /// Marks the trace as properly finished at `end` and returns the output.
     pub fn finish(mut self, end: Timestamp) -> Result<W, WriteError> {
         self.raw.clear();

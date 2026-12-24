@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Context, Ui};
 
-use crate::loading::{FileDialog, Loader};
+use crate::loading::{Dialogs, Loader};
 use crate::state::{Action, State};
 use crate::ui;
 
@@ -15,12 +15,12 @@ pub(crate) struct App {
 }
 
 impl App {
-    pub(crate) fn new(ctx: &Context, dialog: Option<FileDialog>) -> Self {
+    pub(crate) fn new(ctx: &Context, dialogs: Option<Dialogs>) -> Self {
         ctx.set_theme(egui::Theme::Dark);
         let repaint = ctx.clone();
         Self {
             state: State::default(),
-            loader: Loader::new(move || repaint.request_repaint(), dialog),
+            loader: Loader::new(move || repaint.request_repaint(), dialogs),
         }
     }
 
@@ -44,9 +44,14 @@ impl App {
         self.act(Action::Open(path));
     }
 
-    /// Waits until nothing is being loaded or analysed any more.
+    /// Saves the recording that is shown, replacing an existing file.
+    pub(crate) fn save(&mut self, path: PathBuf) {
+        self.act(Action::Save(path));
+    }
+
+    /// Waits until nothing is being loaded, analysed or saved any more.
     pub(crate) fn finish_loading(&mut self) {
-        while self.state.loading.is_some() || self.state.analysing() {
+        while self.state.loading.is_some() || self.state.analysing() || self.state.saving {
             let Some(action) = self.loader.wait() else {
                 return;
             };

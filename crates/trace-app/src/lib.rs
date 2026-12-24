@@ -16,6 +16,7 @@ mod live;
 mod loading;
 mod output;
 mod raster;
+mod recording;
 mod remote;
 mod report;
 mod state;

@@ -1,6 +1,6 @@
 //! The line at the top: buttons, what is open, warnings.
 
-use egui::{Color32, RichText, Ui};
+use egui::{Button, Color32, RichText, Ui};
 use trace_format::Ending;
 
 use super::analysis;
@@ -26,6 +26,7 @@ pub(super) fn show(
             actions.push(Action::PickFile);
         }
         live(state, ui, actions);
+        save(state, ui, actions);
         if let Some(document) = &state.document {
             let show_all = ui.button("Show all").on_hover_text("Home key");
             if show_all.clicked() {
@@ -98,6 +99,23 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.colored_label(LIVE, "• Live");
     } else {
         ui.colored_label(WARNING, "Waiting for a program…");
+    }
+}
+
+/// The button that saves a live recording and how that went.
+fn save(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let document = state.document.as_ref();
+    if document.is_some_and(|document| document.recording.is_some()) {
+        let button = ui.add_enabled(!state.saving, Button::new("Save…"));
+        let button = button.on_hover_text("Save the live recording that is shown to a file");
+        if button.clicked() {
+            actions.push(Action::PickSave);
+        }
+    }
+    if state.saving {
+        ui.label("Saving…");
+    } else if let Some(name) = &state.saved {
+        ui.label(format!("Saved {name}"));
     }
 }
 

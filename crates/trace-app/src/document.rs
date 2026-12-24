@@ -10,6 +10,7 @@ use trace_format::{StringId, ThreadId, ZoneId};
 
 use crate::color;
 use crate::format::one_line;
+use crate::recording::Recording;
 
 /// Height of one lane of zones.
 pub(crate) const LANE_HEIGHT: f64 = 20.0;
@@ -50,6 +51,8 @@ pub(crate) struct Document {
     rows: Vec<Row>,
     /// Height of all rows together.
     pub(crate) height: f64,
+    /// The bytes of a live recording, to save it. `None` for an opened trace and the demo.
+    pub(crate) recording: Option<Recording>,
 }
 
 /// How a name is shown. Prepared once, because it is needed for every bar.
@@ -124,6 +127,7 @@ impl Document {
             first_series,
             rows,
             height,
+            recording: None,
         }
     }
 

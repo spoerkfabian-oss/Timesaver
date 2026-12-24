@@ -123,6 +123,41 @@ fn the_remote_control_makes_screenshots() {
 }
 
 #[test]
+fn the_remote_control_explains_that_there_is_nothing_to_save() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let file = TempFile::new("nothing.trace");
+    let mut program = Command::new(env!("CARGO_BIN_EXE_trace-app"))
+        .arg("--remote-control")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = program.stdin.take().unwrap();
+    let text = file.text();
+    write!(
+        input,
+        "save {text}\nclick \"Load demo\"\nwait\nsave {text}\nsave\n"
+    )
+    .unwrap();
+    drop(input);
+    let output = program.wait_with_output().unwrap();
+    let answers = String::from_utf8(output.stdout).unwrap();
+    let answers: Vec<_> = answers.lines().collect();
+    assert_eq!(answers.len(), 5, "{answers:?}");
+    for position in [0, 3] {
+        let answer = answers[position];
+        assert!(
+            answer.starts_with("error There is nothing to save"),
+            "{answer}"
+        );
+    }
+    assert_eq!(answers[4], "error the file name is missing");
+    assert!(!file.0.exists());
+}
+
+#[test]
 fn live_shows_a_running_program_and_saves_its_trace() {
     use std::io::{BufRead, BufReader, Read};
     use std::net::SocketAddr;

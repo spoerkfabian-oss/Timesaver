@@ -61,6 +61,14 @@ pub(crate) enum Action {
     LiveUpdate(u64, Update),
     /// Keep the newest moment in view, also if it belongs to a newer recording.
     Follow,
+    /// Ask the user where to save the live recording that is shown.
+    PickSave,
+    /// Save the recording of this document to this file.
+    SaveTo(Arc<Document>, PathBuf),
+    /// Save the recording that is shown to this file.
+    Save(PathBuf),
+    /// Saving has finished: the name of the file, or an error text.
+    Saved(Result<String, String>),
 }
 
 /// Work that [`State::apply`] asks for but does not do itself.
@@ -75,6 +83,10 @@ pub(crate) enum Effect {
     /// Answer a question about a trace.
     Analyse(u64, Arc<Document>, Question),
     PickFile,
+    /// Ask the user where to save this document. It is the one they saw when they clicked, even
+    /// if a newer one arrives while the dialog is open.
+    PickSave(Arc<Document>),
+    Save(Arc<Document>, PathBuf),
     /// Free the memory of a trace, which can take a while.
     Discard(Arc<Document>),
 }
@@ -125,6 +137,10 @@ pub(crate) struct State {
     pub(crate) flame_focus: Option<usize>,
     /// The live view, while it is on.
     pub(crate) live: Option<Live>,
+    /// Whether a recording is being written to a file.
+    pub(crate) saving: bool,
+    /// The name of the file that was saved last, until another trace is shown.
+    pub(crate) saved: Option<String>,
     /// Number of the latest request to load something or to start the live view.
     request: u64,
     /// Number of the latest analysis.
@@ -158,6 +174,8 @@ impl Default for State {
             calculating: false,
             outdated: false,
             live: None,
+            saving: false,
+            saved: None,
         }
     }
 }
@@ -281,6 +299,28 @@ impl State {
                 }
                 self.follow();
             }
+            Action::PickSave => {
+                return self.recorded().map(Effect::PickSave);
+            }
+            Action::SaveTo(document, path) => return Some(self.save(document, path)),
+            Action::Save(path) => match self.recorded() {
+                Some(document) => return Some(self.save(document, path)),
+                None if self.saving => {}
+                None => {
+                    self.error = Some(
+                        "There is nothing to save. Only a live recording can be saved: click \
+                         \"Live\" and start your program."
+                            .to_owned(),
+                    );
+                }
+            },
+            Action::Saved(result) => {
+                self.saving = false;
+                match result {
+                    Ok(name) => self.saved = Some(name),
+                    Err(error) => self.error = Some(error),
+                }
+            }
         }
         self.view = self.view.limited(self.limits());
         let content = self.document.as_ref().map_or(0.0, |doc| doc.height);
@@ -365,6 +405,25 @@ impl State {
         self.calculating = false;
     }
 
+    /// The shown document, if it can be saved now.
+    fn recorded(&self) -> Option<Arc<Document>> {
+        let document = self.document.as_ref().filter(|_| !self.saving)?;
+        document.recording.as_ref()?;
+        Some(Arc::clone(document))
+    }
+
+    /// Starts saving, unless that is happening already.
+    fn save(&mut self, document: Arc<Document>, path: PathBuf) -> Effect {
+        if self.saving {
+            // Freed elsewhere: this may be the last use of it.
+            return Effect::Discard(document);
+        }
+        self.saving = true;
+        self.saved = None;
+        self.error = None;
+        Effect::Save(document, path)
+    }
+
     fn load(&mut self, source: Source) -> Effect {
         self.request += 1;
         self.error = None;
@@ -382,6 +441,7 @@ impl State {
         self.forget_analysis();
         self.question = Question::default();
         self.tab = None;
+        self.saved = None;
         old.map(Effect::Discard)
     }
 
@@ -472,6 +532,7 @@ impl State {
 mod tests {
     use super::*;
     use crate::document::tests::demo;
+    use crate::recording::Spool;
     use trace_format::{ThreadId, Timestamp};
 
     fn with_demo() -> State {
@@ -795,6 +856,68 @@ mod tests {
         let effect = state.apply(Action::LiveUpdate(1, news));
         assert!(matches!(effect, Some(Effect::Discard(_))));
         assert_eq!(state.loading, Some(Source::Demo));
+    }
+
+    #[test]
+    fn saving_takes_the_shown_recording_one_at_a_time() {
+        let mut state = State::default();
+        assert!(state.apply(Action::StartLive).is_some());
+        let news = |number| {
+            let mut document = growing(10, false);
+            document.recording = Spool::new().snapshot();
+            Action::LiveUpdate(1, update(number, document, Status::Running))
+        };
+        act(&mut state, news(1));
+        // A newer recording waits, because the user looks at something.
+        act(&mut state, Action::Pin(ZONE));
+        act(&mut state, news(2));
+        let shown = Arc::clone(state.document.as_ref().unwrap());
+        let Some(Effect::PickSave(picked)) = state.apply(Action::PickSave) else {
+            panic!("no dialog")
+        };
+        assert!(Arc::ptr_eq(&picked, &shown));
+
+        // It arrives while the dialog is open, and the old one is still saved.
+        assert!(state.apply(Action::Follow).is_some());
+        let effect = state.apply(Action::SaveTo(picked, "a.trace".into()));
+        let Some(Effect::Save(saving, path)) = effect else {
+            panic!("not saving")
+        };
+        assert!(Arc::ptr_eq(&saving, &shown) && state.saving);
+        assert_eq!(path, PathBuf::from("a.trace"));
+
+        assert!(state.apply(Action::PickSave).is_none());
+        let again = state.apply(Action::SaveTo(saving, "b.trace".into()));
+        assert!(matches!(again, Some(Effect::Discard(_))));
+        act(&mut state, Action::Save("c.trace".into()));
+        assert_eq!(state.error, None);
+
+        act(&mut state, Action::Saved(Ok("a.trace".into())));
+        assert!(!state.saving);
+        assert_eq!(state.saved.as_deref(), Some("a.trace"));
+        let next = state.apply(Action::Save("d.trace".into()));
+        assert!(matches!(next, Some(Effect::Save(..))));
+        assert_eq!(state.saved, None);
+        act(&mut state, Action::Saved(Err("no space".into())));
+        assert_eq!(state.error.as_deref(), Some("no space"));
+        assert!(state.apply(Action::Save("e.trace".into())).is_some());
+        assert_eq!(state.error, None);
+
+        // The name belongs to what was on the screen.
+        act(&mut state, Action::Saved(Ok("e.trace".into())));
+        assert!(state.apply(Action::LoadDemo).is_some());
+        assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
+        assert_eq!(state.saved, None);
+    }
+
+    #[test]
+    fn there_is_nothing_to_save_in_a_demo() {
+        let mut state = with_demo();
+        act(&mut state, Action::PickSave);
+        assert_eq!(state.error, None);
+        act(&mut state, Action::Save("a.trace".into()));
+        assert!(state.error.as_ref().unwrap().contains("nothing to save"));
+        assert!(!state.saving);
     }
 
     #[test]
