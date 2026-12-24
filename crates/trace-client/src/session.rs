@@ -14,6 +14,7 @@ use trace_format::{ThreadId, Timestamp, WriteError};
 
 use crate::adopted::ThreadToken;
 use crate::drain::{Drainer, NewThread, Once, Sink};
+use crate::memory::Memory;
 use crate::program;
 use crate::recorder::{
     self, Clock, FINISHED, RECORDING, Record, RecordKind, Recorder, State, phase,
@@ -73,6 +74,8 @@ impl Default for Config {
 pub struct Session {
     handle: Handle,
     stop: Arc<AtomicBool>,
+    /// Set if the session ends because of a panic: then the crash memory stays.
+    crashed: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<(), WriteError>>>,
 }
 
@@ -84,6 +87,7 @@ pub struct Handle {
     next_thread: Arc<AtomicU32>,
     new_threads: Sender<NewThread>,
     config: Config,
+    keeps_memory: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -126,7 +130,20 @@ impl Session {
     fn spawn(sink: impl Sink, config: Config) -> Result<Self, WriteError> {
         let (new_threads, receiver) = channel();
         let state: State = Arc::new(AtomicU32::new(FINISHED));
-        let mut drainer = Drainer::new(receiver, sink, Arc::clone(&state), program::current())?;
+        let program = program::current();
+        // A file session is on disk anyway.
+        let memory = sink
+            .reconnects()
+            .then(|| Memory::from_settings(&program))
+            .flatten();
+        let mut drainer = Drainer::new(receiver, sink, Arc::clone(&state), program)?;
+        if let Some(memory) = memory {
+            drainer.keep_in(memory, config.events_per_thread);
+        }
+        let keeps_memory = Arc::new(AtomicBool::new(drainer.keeps_memory()));
+        let still_keeps = Arc::clone(&keeps_memory);
+        let crashed = Arc::new(AtomicBool::new(false));
+        let has_crashed = Arc::clone(&crashed);
         let clock = Clock::start_now();
         let stop = Arc::new(AtomicBool::new(false));
         let should_stop = Arc::clone(&stop);
@@ -140,7 +157,13 @@ impl Session {
                         last_write = Instant::now();
                     }
                     drainer.pump(write_all, Instant::now());
+                    still_keeps.store(drainer.keeps_memory(), Ordering::Relaxed);
                     thread::park_timeout(drainer.pause(Instant::now()));
+                }
+                if has_crashed.load(Ordering::Acquire) {
+                    // The last events are in there too.
+                    drainer.pump(true, Instant::now());
+                    drainer.abandon_memory();
                 }
                 drainer.finish(clock.now(), Instant::now()).map(drop)
             })?;
@@ -151,8 +174,10 @@ impl Session {
                 next_thread: Arc::new(AtomicU32::new(0)),
                 new_threads,
                 config,
+                keeps_memory,
             },
             stop,
+            crashed,
             worker: Some(worker),
         })
     }
@@ -185,13 +210,21 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.crashed.store(thread::panicking(), Ordering::Release);
         // Nobody is left who could handle an error; `finish` is the way to see it.
         let _ = self.stop_and_wait();
     }
 }
 
 impl Handle {
-    /// Whether events are recorded now: a live session has a viewer, or a file session runs.
+    /// Whether the crash memory works: it is [enabled](crate::enable_crash_memory), and its files
+    /// can be written.
+    pub fn keeps_crash_memory(&self) -> bool {
+        self.keeps_memory.load(Ordering::Relaxed)
+    }
+
+    /// Whether events are recorded now: a live session has a viewer or crash memory, or a file
+    /// session runs.
     pub fn is_connected(&self) -> bool {
         phase(self.state.load(Ordering::Relaxed)) == RECORDING
     }

@@ -1,0 +1,338 @@
+//! Where the crash memory keeps its recordings, and how to find them again.
+//!
+//! The layout is described in `docs/FORMAT.md`. Programs write here; the viewer lists and deletes.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The folder of the current user, or `None` if the system does not name one.
+pub fn recordings_folder() -> Option<PathBuf> {
+    let variable = |name| {
+        let path = PathBuf::from(std::env::var_os(name)?);
+        path.is_absolute().then_some(path)
+    };
+    if cfg!(windows) {
+        return Some(variable("LOCALAPPDATA")?.join("TimesaverRecordings"));
+    }
+    let state = variable("XDG_STATE_HOME");
+    let state = state.or_else(|| Some(variable("HOME")?.join(".local/state")))?;
+    Some(state.join("timesaver").join("recordings"))
+}
+
+/// Tells recordings apart: seconds since 1970, process and a running number. Sorted by time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RecordingId {
+    seconds: u64,
+    process: u32,
+    number: u32,
+}
+
+impl RecordingId {
+    fn next() -> Self {
+        static NUMBER: AtomicU32 = AtomicU32::new(0);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        Self {
+            seconds: now.map_or(0, |now| now.as_secs()),
+            process: std::process::id(),
+            number: NUMBER.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let mut fields = text.split('-');
+        let id = Self {
+            seconds: fields.next()?.parse().ok()?,
+            process: fields.next()?.parse().ok()?,
+            number: fields.next()?.parse().ok()?,
+        };
+        // Only the exact spelling, so that no other file is ever taken for a recording.
+        (fields.next().is_none() && id.to_string() == text).then_some(id)
+    }
+
+    fn lock_path(self, folder: &Path) -> PathBuf {
+        folder.join(format!("{self}.lock"))
+    }
+}
+
+impl std::fmt::Display for RecordingId {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}-{}-{}", self.seconds, self.process, self.number)
+    }
+}
+
+/// A recording that this process is writing. The system gives the lock back when the process
+/// ends, however that happens.
+#[derive(Debug)]
+pub struct OwnRecording {
+    id: RecordingId,
+    folder: PathBuf,
+    _lock: File,
+}
+
+impl OwnRecording {
+    /// Creates the folder if needed and begins a recording without parts.
+    pub fn create(folder: &Path) -> io::Result<Self> {
+        fs::create_dir_all(folder)?;
+        let mut attempts = 0;
+        loop {
+            let id = RecordingId::next();
+            attempts += 1;
+            let mut options = OpenOptions::new();
+            let result = options
+                .write(true)
+                .create_new(true)
+                .open(id.lock_path(folder))
+                .and_then(|lock| Ok(lock.try_lock().map(|()| lock)?));
+            match result {
+                Ok(lock) => {
+                    return Ok(Self {
+                        id,
+                        folder: folder.to_owned(),
+                        _lock: lock,
+                    });
+                }
+                // Another program may be looking at the new file at this moment.
+                Err(error) if attempts == 3 => return Err(error),
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// Which recording it is.
+    pub fn id(&self) -> RecordingId {
+        self.id
+    }
+
+    /// The path of the part `number`. Later parts have higher numbers.
+    pub fn part_path(&self, number: u32) -> PathBuf {
+        self.folder.join(format!("{}.{number}.trace", self.id))
+    }
+
+    /// Ends the recording without keeping it. Its parts must be closed and gone.
+    pub fn discard(self) {
+        let path = self.id.lock_path(&self.folder);
+        drop(self);
+        // What stays is an empty file that `list_recordings` ignores.
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// A recording in the folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recording {
+    /// Which recording it is.
+    pub id: RecordingId,
+    /// Its files, oldest first, without those before a gap.
+    pub parts: Vec<PathBuf>,
+    /// The size of all its files.
+    pub bytes: u64,
+    /// All its files except the lock.
+    files: Vec<PathBuf>,
+    lock: PathBuf,
+}
+
+/// All recordings in `folder`, oldest first, including those that are still being written.
+/// Other files are ignored. A missing folder has none.
+pub fn list_recordings(folder: &Path) -> io::Result<Vec<Recording>> {
+    let entries = match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut found: BTreeMap<RecordingId, BTreeMap<u32, (PathBuf, u64)>> = BTreeMap::new();
+    for entry in entries {
+        // Files may disappear while we look.
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name();
+        let Some((id, number)) = name.to_str().and_then(parse_part) else {
+            continue;
+        };
+        let bytes = entry.metadata().map_or(0, |metadata| metadata.len());
+        let parts = found.entry(id).or_default();
+        parts.insert(number, (entry.path(), bytes));
+    }
+    let recordings = found.into_iter().map(|(id, files)| {
+        let mut parts = Vec::new();
+        let mut expected = None;
+        for (&number, (path, _)) in &files {
+            if expected != Some(number) {
+                parts.clear();
+            }
+            expected = number.checked_add(1);
+            parts.push(path.clone());
+        }
+        Recording {
+            id,
+            parts,
+            bytes: files.values().map(|(_, bytes)| bytes).sum(),
+            files: files.into_values().map(|(path, _)| path).collect(),
+            lock: id.lock_path(folder),
+        }
+    });
+    Ok(recordings.collect())
+}
+
+fn parse_part(name: &str) -> Option<(RecordingId, u32)> {
+    let (id, number) = name.strip_suffix(".trace")?.split_once('.')?;
+    let part: u32 = number.parse().ok()?;
+    (part.to_string() == number).then_some((RecordingId::parse(id)?, part))
+}
+
+impl Recording {
+    /// Whether a running program still writes it.
+    pub fn is_running(&self) -> bool {
+        self.claim().is_none()
+    }
+
+    /// The lock, unless the program that writes the recording has it.
+    fn claim(&self) -> Option<File> {
+        let mut options = OpenOptions::new();
+        let options = options.write(true).create(true).truncate(false);
+        let lock = options.open(&self.lock).ok()?;
+        lock.try_lock().ok()?;
+        Some(lock)
+    }
+
+    /// Deletes it. Returns false, and deletes nothing, if a program still writes it.
+    pub fn delete(&self) -> io::Result<bool> {
+        let Some(lock) = self.claim() else {
+            return Ok(false);
+        };
+        for file in &self.files {
+            match fs::remove_file(file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        drop(lock);
+        let _ = fs::remove_file(&self.lock);
+        Ok(true)
+    }
+}
+
+/// Deletes the oldest recordings until at most `count` with at most `bytes` together are left.
+/// Those that are still being written do not count and are never touched.
+pub fn prune_recordings(folder: &Path, count: usize, bytes: u64) -> io::Result<()> {
+    let mut kept = 0;
+    let mut size = 0_u64;
+    for recording in list_recordings(folder)?.iter().rev() {
+        if recording.is_running() {
+            continue;
+        }
+        size = size.saturating_add(recording.bytes);
+        if kept < count && size <= bytes {
+            kept += 1;
+        } else {
+            // From here on everything is older. A file that cannot be deleted now is tried again
+            // next time.
+            size = u64::MAX;
+            let _ = recording.delete();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty folder of its own for each test.
+    fn folder(name: &str) -> PathBuf {
+        let name = format!("timesaver-recordings-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let entries = fs::read_dir(folder).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<_> = names.collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn parts_are_in_order_and_junk_is_ignored() {
+        let folder = folder("order");
+        assert_eq!(list_recordings(&folder).unwrap(), []);
+        fs::create_dir_all(&folder).unwrap();
+        for name in [
+            "50-7-0.9.trace",
+            "50-7-0.10.trace",
+            // Before a gap.
+            "50-7-0.7.trace",
+            "9-7-0.1.trace",
+            "50-7-0.lock",
+            "notes.txt",
+            "50-7.1.trace",
+            "50-7-0.x.trace",
+            "50-7-0.08.trace",
+            "050-7-0.8.trace",
+        ] {
+            fs::write(folder.join(name), "abc").unwrap();
+        }
+        let list = list_recordings(&folder).unwrap();
+        let ids: Vec<_> = list.iter().map(|one| one.id.to_string()).collect();
+        assert_eq!(ids, ["9-7-0", "50-7-0"]);
+        let parts = ["50-7-0.9.trace", "50-7-0.10.trace"].map(|name| folder.join(name));
+        assert_eq!(list[1].parts, parts);
+        assert_eq!(list[1].bytes, 9);
+        assert!(!list[1].is_running());
+        // Deleting takes the parts before the gap too, and nothing else.
+        assert!(list[1].delete().unwrap());
+        assert_eq!(names(&folder).len(), 6);
+        assert_eq!(list_recordings(&folder).unwrap().len(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_recording_in_use_cannot_be_deleted() {
+        let folder = folder("lock");
+        let own = OwnRecording::create(&folder).unwrap();
+        fs::write(own.part_path(1), "abc").unwrap();
+        let list = list_recordings(&folder).unwrap();
+        assert_eq!(list[0].id, own.id());
+        assert!(list[0].is_running());
+        assert!(!list[0].delete().unwrap());
+        assert!(own.part_path(1).exists());
+
+        let path = own.part_path(1);
+        drop(own);
+        assert!(!list[0].is_running());
+        assert!(list[0].delete().unwrap());
+        assert!(!path.exists());
+        assert_eq!(names(&folder), [""; 0]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn only_the_newest_finished_recordings_are_kept() {
+        let folder = folder("prune");
+        let own = OwnRecording::create(&folder).unwrap();
+        fs::write(own.part_path(1), "abc").unwrap();
+        for second in 1..=5 {
+            fs::write(folder.join(format!("{second}-1-0.1.trace")), "abc").unwrap();
+        }
+        let seconds = || {
+            let list = list_recordings(&folder).unwrap();
+            let own = own.id();
+            let others = list.iter().filter(|one| one.id != own);
+            let seconds: Vec<_> = others.map(|one| one.id.seconds).collect();
+            assert_eq!(list.len(), seconds.len() + 1);
+            seconds
+        };
+        prune_recordings(&folder, 3, 100).unwrap();
+        assert_eq!(seconds(), [3, 4, 5]);
+        prune_recordings(&folder, 3, 6).unwrap();
+        assert_eq!(seconds(), [4, 5]);
+        // One that is too large alone must not make room for older ones.
+        fs::write(folder.join("5-1-0.1.trace"), "abcdefgh").unwrap();
+        prune_recordings(&folder, 3, 6).unwrap();
+        assert_eq!(seconds(), [0; 0]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+}

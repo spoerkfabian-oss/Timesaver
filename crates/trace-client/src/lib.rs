@@ -61,12 +61,18 @@
 //! # Name and build
 //! The viewer can watch several programs at once. [`set_program`] tells it which one this is.
 //!
+//! # Crash memory
+//! [`enable_crash_memory`] keeps the last 30 to 60 seconds on disk, also without a viewer. They stay if
+//! the program crashes, and the viewer lists them. [`save_recent`] keeps them after an error that is
+//! no crash.
+//!
 //! # Lost events
 //! When a thread records faster than the background thread can write, events are dropped and
 //! counted. Zones always stay balanced.
 
 mod adopted;
 mod drain;
+mod memory;
 mod name;
 mod program;
 mod recorder;
@@ -74,6 +80,7 @@ mod ring;
 mod session;
 
 pub use adopted::{ThreadScope, ThreadToken};
+pub use memory::{enable_crash_memory, enable_crash_memory_in, save_recent};
 pub use name::Name;
 pub use program::set_program;
 pub use recorder::{ZoneGuard, begin_zone, mark_frame, record_counter};

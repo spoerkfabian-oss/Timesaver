@@ -12,6 +12,7 @@ use trace_format::{
 };
 
 use crate::Name;
+use crate::memory::{Memory, Saved, ThreadView};
 use crate::recorder::{
     RECORDING, Record, RecordKind, State, WAITING, next_connection, phase, waiting,
 };
@@ -21,6 +22,8 @@ use crate::ring::Consumer;
 const EVENTS_PER_BLOCK: usize = 8192;
 /// How often the background thread empties the buffers.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// How often the crash memory gets the events, and how much of them a crash may cost.
+const SAVE_INTERVAL: Duration = Duration::from_millis(100);
 /// Time between two connection attempts of a live session.
 pub(crate) const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -65,8 +68,13 @@ struct Source {
     name: String,
     records: Consumer<Record>,
     waiting: Vec<Event>,
+    saved: Saved,
     /// Drops that are already in the trace.
     reported_drops: u64,
+    /// Whether the current output knows the thread.
+    announced: bool,
+    /// Whether the thread had ended before its events were drained the last time.
+    closed: bool,
 }
 
 /// Gives every name a number and remembers which texts are not written yet.
@@ -119,6 +127,11 @@ pub(crate) struct Drainer<S: Sink> {
     writer: Option<TraceWriter<S::Output>>,
     /// Shared with the recording threads: they record only while an output takes events.
     state: State,
+    memory: Option<Memory>,
+    /// The crash memory gets the events again from then on.
+    next_save: Option<Instant>,
+    /// How long the background thread may sleep while only the crash memory takes events.
+    slow_poll: Duration,
     /// A live session tries to connect again from then on.
     next_attempt: Option<Instant>,
     /// The latest event so far.
@@ -154,6 +167,9 @@ impl<S: Sink> Drainer<S> {
             sink,
             writer,
             state,
+            memory: None,
+            next_save: None,
+            slow_poll: POLL_INTERVAL,
             next_attempt: None,
             last_time: Timestamp(0),
             error: None,
@@ -165,7 +181,30 @@ impl<S: Sink> Drainer<S> {
     pub(crate) fn pause(&self, now: Instant) -> Duration {
         let next = self.next_attempt.filter(|_| self.writer.is_none());
         let wait = next.map_or(POLL_INTERVAL, |next| next.saturating_duration_since(now));
-        wait.max(POLL_INTERVAL)
+        let longest = self.memory.as_ref().map_or(wait, |_| self.slow_poll);
+        wait.min(longest).max(POLL_INTERVAL)
+    }
+
+    /// Writes all events into `memory` too, and records from now on even without a viewer.
+    /// `events_per_thread` is the size of the buffers.
+    pub(crate) fn keep_in(&mut self, memory: Memory, events_per_thread: usize) {
+        self.memory = Some(memory);
+        // At the default size this is enough for 650,000 events per second and thread.
+        let share = u32::try_from(events_per_thread)
+            .unwrap_or(u32::MAX)
+            .min(65_536);
+        self.slow_poll = (SAVE_INTERVAL * share / 65_536).max(POLL_INTERVAL);
+        self.state.store(RECORDING, Ordering::Relaxed);
+    }
+
+    /// Whether the crash memory works.
+    pub(crate) fn keeps_memory(&self) -> bool {
+        self.memory.is_some()
+    }
+
+    /// Lets go of the crash memory, but leaves its files.
+    pub(crate) fn abandon_memory(&mut self) {
+        self.memory = None;
     }
 
     /// Whether a live session has a connection now (always true for a file without errors).
@@ -186,6 +225,15 @@ impl<S: Sink> Drainer<S> {
             self.discard();
             return;
         }
+        self.take_new_threads();
+        if self.memory.is_some() {
+            // Before anything that may take long.
+            self.drain();
+            if write_all || self.next_save.is_none_or(|next| now >= next) {
+                self.next_save = Some(now + SAVE_INTERVAL);
+                self.save();
+            }
+        }
         if connect && self.writer.is_none() && self.sink.reconnects() {
             self.try_connect(now);
         }
@@ -204,7 +252,13 @@ impl<S: Sink> Drainer<S> {
         end: Timestamp,
         now: Instant,
     ) -> Result<Option<S::Output>, WriteError> {
+        if let Some(memory) = &mut self.memory {
+            memory.hurry();
+        }
         self.pump_and_maybe_connect(true, now, false);
+        if let Some(memory) = self.memory.take() {
+            memory.discard();
+        }
         if let Some(error) = self.error {
             return Err(error);
         }
@@ -222,6 +276,7 @@ impl<S: Sink> Drainer<S> {
         }
         self.next_attempt = Some(now + RETRY_INTERVAL);
         // Whatever was recorded before belongs to no connection.
+        self.save();
         self.discard_waiting();
         let Ok(output) = self.sink.open() else {
             return;
@@ -249,6 +304,7 @@ impl<S: Sink> Drainer<S> {
         self.names.written = 0;
         for source in &mut self.sources {
             source.reported_drops = source.records.dropped();
+            source.announced = true;
         }
         self.writer = Some(writer);
         // Fails only if the session has finished meanwhile; then it stays finished.
@@ -265,9 +321,10 @@ impl<S: Sink> Drainer<S> {
             let _ = self
                 .state
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |state| {
-                    (phase(state) == RECORDING).then(|| waiting(state))
+                    (phase(state) == RECORDING && self.memory.is_none()).then(|| waiting(state))
                 });
             self.next_attempt = Some(now + RETRY_INTERVAL);
+            self.save();
             self.discard_waiting();
         } else {
             self.error = Some(error);
@@ -275,37 +332,32 @@ impl<S: Sink> Drainer<S> {
         }
     }
 
-    fn try_pump(&mut self, write_all: bool) -> Result<(), WriteError> {
-        let mut result = Ok(());
+    fn take_new_threads(&mut self) {
         for new in self.new_threads.try_iter() {
-            // The thread is kept even if its definition cannot be written: a new connection
-            // announces it again.
-            if let (Some(writer), Ok(())) = (&mut self.writer, &result) {
-                result = writer.write_threads(&[ThreadDef {
-                    id: new.id,
-                    name: new.name.clone(),
-                }]);
+            if let Some(memory) = &mut self.memory
+                && memory.add_thread(new.id, &new.name).is_err()
+            {
+                self.memory = None;
             }
             self.sources.push(Source {
                 thread: new.id,
                 name: new.name,
                 records: new.records,
                 waiting: Vec::new(),
+                saved: Saved::default(),
                 reported_drops: 0,
+                announced: false,
+                closed: false,
             });
         }
-        result?;
-        let Some(writer) = &mut self.writer else {
-            self.discard_waiting();
-            return Ok(());
-        };
+        self.stop_recording_for_nobody();
+    }
 
-        let mut closed = Vec::new();
-        let mut result = Ok(());
+    /// Moves all events out of the ring buffers.
+    fn drain(&mut self) {
         for source in &mut self.sources {
             // Ask before draining: whatever a closed thread recorded is then drained below.
-            let is_closed = source.records.is_closed();
-            closed.push(is_closed);
+            source.closed = source.records.is_closed();
             source.records.drain(|record| {
                 self.last_time = self.last_time.max(record.time);
                 source.waiting.push(Event {
@@ -325,15 +377,87 @@ impl<S: Sink> Drainer<S> {
                     },
                 });
             });
-            if result.is_ok()
-                && (write_all || is_closed || source.waiting.len() >= EVENTS_PER_BLOCK)
-            {
-                result = Self::write_source(writer, &mut self.names, source);
+        }
+    }
+
+    /// Gives the crash memory everything that it does not have yet. After an error there is no
+    /// crash memory any more; that is no reason to disturb the program.
+    fn save(&mut self) {
+        let Some(memory) = &mut self.memory else {
+            return;
+        };
+        let names = &self.names.defs;
+        let written = self.sources.iter_mut().try_for_each(|source| {
+            let dropped = source.records.dropped();
+            memory.write(
+                source.thread,
+                names,
+                &mut source.saved,
+                &source.waiting,
+                dropped,
+            )
+        });
+        let threads = self.sources.iter().map(|source| ThreadView {
+            id: source.thread,
+            name: &source.name,
+            saved: &source.saved,
+        });
+        if written
+            .and_then(|()| memory.turn_page(names, threads))
+            .is_err()
+        {
+            self.memory = None;
+        }
+        self.stop_recording_for_nobody();
+    }
+
+    /// Without a viewer and without crash memory a live session does not record.
+    fn stop_recording_for_nobody(&self) {
+        if self.memory.is_none() && self.writer.is_none() && self.sink.reconnects() {
+            let _ = self
+                .state
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |state| {
+                    (phase(state) == RECORDING).then(|| waiting(state))
+                });
+        }
+    }
+
+    fn try_pump(&mut self, write_all: bool) -> Result<(), WriteError> {
+        if self.writer.is_none() {
+            // Without a viewer events only wait for the crash memory.
+            let saved = |source: &Source| source.saved.events == source.waiting.len();
+            if self.memory.is_none() || self.sources.iter().all(saved) {
+                self.discard_waiting();
+            }
+            return Ok(());
+        }
+        self.drain();
+        let due = |source: &Source| {
+            write_all || source.closed || source.waiting.len() >= EVENTS_PER_BLOCK
+        };
+        if self.sources.iter().any(due) {
+            // Written events are forgotten, so the crash memory has to have them.
+            self.save();
+        }
+        let Some(writer) = &mut self.writer else {
+            return Ok(());
+        };
+        for source in &mut self.sources {
+            // The thread is kept even if this fails: a new connection announces it again.
+            if !std::mem::replace(&mut source.announced, true) {
+                writer.write_threads(&[ThreadDef {
+                    id: source.thread,
+                    name: source.name.clone(),
+                }])?;
             }
         }
-        let mut closed = closed.into_iter();
-        self.sources.retain(|_| closed.next() != Some(true));
-        result
+        for source in &mut self.sources {
+            if due(source) {
+                Self::write_source(writer, &mut self.names, source)?;
+            }
+        }
+        self.sources.retain(|source| !source.closed);
+        Ok(())
     }
 
     fn write_source(
@@ -348,16 +472,22 @@ impl<S: Sink> Drainer<S> {
         writer.write_events(source.thread, new_drops, &source.waiting)?;
         source.reported_drops = dropped;
         source.waiting.clear();
+        source.saved.events = 0;
         Ok(())
     }
 
     /// Throws away what was recorded for an output that is gone, and lets go of finished threads.
     fn discard_waiting(&mut self) {
         for source in &mut self.sources {
-            source.records.drain(|_| {});
+            // With crash memory everything that has been saved is thrown away, the rest is not.
+            if self.memory.is_none() {
+                source.closed = source.records.is_closed();
+                source.records.drain(|_| {});
+            }
             source.waiting.clear();
+            source.saved.events = 0;
         }
-        self.sources.retain(|source| !source.records.is_closed());
+        self.sources.retain(|source| !source.closed);
     }
 
     fn discard(&mut self) {
@@ -371,13 +501,15 @@ impl<S: Sink> Drainer<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::Limits;
     use crate::recorder::FINISHED;
     use crate::ring::{Producer, ring};
-    use std::io;
-    use std::sync::atomic::AtomicU32;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, AtomicU64};
     use std::sync::mpsc::{Sender, channel};
     use std::sync::{Arc, Mutex};
-    use trace_format::{Chunk, Ending, EventBlock, TraceReader};
+    use std::{fs, io};
+    use trace_format::{Chunk, Ending, EventBlock, Recording, TraceReader, list_recordings};
 
     fn program() -> Program {
         Program {
@@ -817,5 +949,262 @@ mod tests {
         *live.listening.lock().unwrap() = true;
         live.drainer.pump(true, Instant::now());
         assert_eq!(phase(live.state.load(Ordering::Relaxed)), FINISHED);
+    }
+
+    /// A live session with crash memory in a folder of its own.
+    struct Keeping {
+        live: Live,
+        folder: PathBuf,
+        requests: &'static AtomicU64,
+        start: Instant,
+    }
+
+    fn keeping(name: &str, listening: bool, limits: Limits) -> Keeping {
+        let name = format!("timesaver-memory-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        let mut live = live(listening);
+        let requests: &'static AtomicU64 = Box::leak(Box::default());
+        let memory = Memory::create(&folder, &program(), limits, requests).unwrap();
+        live.drainer.keep_in(memory, 65_536);
+        Keeping {
+            live,
+            folder,
+            requests,
+            start: Instant::now(),
+        }
+    }
+
+    const fn limits(span: u64, events: u64) -> Limits {
+        Limits {
+            span: Duration::from_nanos(span),
+            events,
+        }
+    }
+
+    impl Keeping {
+        /// Records the events and lets the background thread pass once, `ms` after the start.
+        fn step(&mut self, producer: &Producer<Record>, ms: u64, events: &[(u64, RecordKind)]) {
+            for &(time, kind) in events {
+                assert!(producer.push(record(time, kind)));
+            }
+            let now = self.start + Duration::from_millis(ms);
+            self.live.drainer.pump(false, now);
+        }
+
+        fn recordings(&self) -> Vec<Recording> {
+            list_recordings(&self.folder).unwrap()
+        }
+
+        fn phase(&self) -> u32 {
+            phase(self.live.state.load(Ordering::Relaxed))
+        }
+    }
+
+    impl Drop for Keeping {
+        fn drop(&mut self) {
+            self.live.drainer.abandon_memory();
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    /// The events of each part, and how it ended.
+    fn parts(recording: &Recording) -> Vec<(Vec<(u64, EventKind)>, Ending)> {
+        let parts = recording.parts.iter().map(|path| {
+            let bytes = fs::read(path).unwrap();
+            let mut reader = TraceReader::new(&bytes[..]).unwrap();
+            let chunks = std::iter::from_fn(|| reader.next_chunk().unwrap()).collect();
+            let chunks = without_program(chunks);
+            let events = blocks(&chunks).into_iter().flat_map(|block| &block.events);
+            let events = events.map(|event| (event.time.0, event.kind)).collect();
+            (events, reader.ending().unwrap())
+        });
+        parts.collect()
+    }
+
+    const BEGIN: RecordKind = RecordKind::ZoneBegin(&WORK);
+    const END: RecordKind = RecordKind::ZoneEnd;
+    const MARK: RecordKind = RecordKind::FrameMark(&LOAD);
+    const WROTE_BEGIN: EventKind = EventKind::ZoneBegin { name: StringId(0) };
+
+    #[test]
+    fn crash_memory_records_without_a_viewer() {
+        let mut keeping = keeping("alone", false, limits(1_000, 100));
+        assert_eq!(keeping.phase(), RECORDING);
+        let producer = add_thread(&keeping.live.sender, 1);
+        keeping.step(&producer, 0, &[(10, BEGIN)]);
+        // Not every pass writes, but nothing gets lost in between.
+        keeping.step(&producer, 50, &[(20, END)]);
+        assert_eq!(parts(&keeping.recordings()[0])[0].0.len(), 1);
+        keeping.step(&producer, 100, &[]);
+        assert_eq!(keeping.phase(), RECORDING);
+        assert!(keeping.recordings()[0].is_running());
+        let expected = vec![(10, WROTE_BEGIN), (20, EventKind::ZoneEnd)];
+        assert_eq!(
+            parts(&keeping.recordings()[0]),
+            [(expected, Ending::CutOff)]
+        );
+        // It is not needed after a proper end.
+        let live = live(false);
+        let keeping_live = std::mem::replace(&mut keeping.live, live);
+        let finished = keeping_live.drainer.finish(Timestamp(30), Instant::now());
+        assert!(finished.unwrap().is_none());
+        assert_eq!(fs::read_dir(&keeping.folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn viewers_come_and_go_without_a_gap_in_the_crash_memory() {
+        let mut keeping = keeping("viewer", false, limits(1_000, 100));
+        let producer = add_thread(&keeping.live.sender, 1);
+        keeping.step(&producer, 0, &[(10, BEGIN)]);
+        *keeping.live.listening.lock().unwrap() = true;
+        keeping.step(&producer, 1_000, &[(20, MARK)]);
+        assert!(keeping.live.drainer.is_connected());
+        keeping.step(&producer, 1_010, &[(30, MARK)]);
+        keeping.live.drainer.pump(true, keeping.start);
+        *keeping.live.broken.lock().unwrap() = true;
+        assert!(producer.push(record(40, MARK)));
+        keeping.live.drainer.pump(true, keeping.start);
+        assert!(!keeping.live.drainer.is_connected());
+        assert_eq!(keeping.phase(), RECORDING);
+        keeping.step(&producer, 1_300, &[(50, END)]);
+
+        let parts = parts(&keeping.recordings()[0]);
+        let times: Vec<_> = parts[0].0.iter().map(|(time, _)| *time).collect();
+        assert_eq!(times, [10, 20, 30, 40, 50]);
+        let (seen, _) = stream(&keeping.live.streams, 0);
+        let times = blocks(&seen).into_iter().flat_map(|block| &block.events);
+        assert_eq!(times.map(|event| event.time.0).collect::<Vec<_>>(), [30]);
+    }
+
+    #[test]
+    fn old_parts_go_and_open_zones_stay() {
+        let mut keeping = keeping("parts", false, limits(100, 1_000));
+        let producer = add_thread(&keeping.live.sender, 1);
+        keeping.step(&producer, 0, &[(10, BEGIN), (11, BEGIN), (12, END)]);
+        let mut most = 0;
+        for step in 1..=50_u64 {
+            keeping.step(&producer, step * 100, &[(step * 20, MARK)]);
+            let recording = &keeping.recordings()[0];
+            most = most.max(recording.parts.len());
+            let parts = parts(recording);
+            let first = parts[0].0.iter().find(|(_, kind)| *kind != WROTE_BEGIN);
+            let first = first.unwrap().0;
+            assert!(step < 6 || first + 100 <= step * 20, "too little is kept");
+            assert!(first + 260 >= step * 20, "too much is kept");
+            // Every later part begins with the one zone that is open, and every part but the
+            // last is finished.
+            for (index, (events, ending)) in parts.iter().enumerate() {
+                assert_eq!(events[0].1, WROTE_BEGIN);
+                let begins = events.iter().filter(|(_, kind)| *kind == WROTE_BEGIN);
+                assert!(begins.count() == 1 || events[0].0 == 10);
+                let last = index + 1 == parts.len();
+                assert_eq!(*ending == Ending::CutOff, last);
+            }
+        }
+        assert_eq!(most, 2);
+        // A program that hangs keeps its history, however long that lasts.
+        let before = keeping.recordings();
+        keeping.step(&producer, 1_000_000, &[]);
+        assert_eq!(keeping.recordings(), before);
+    }
+
+    #[test]
+    fn many_events_begin_a_new_part_too() {
+        let mut keeping = keeping("events", false, limits(1_000_000, 4));
+        let producer = add_thread(&keeping.live.sender, 1);
+        for step in 0..10 {
+            let events = [(step * 10, BEGIN), (step * 10 + 5, END)];
+            keeping.step(&producer, step * 100, &events);
+        }
+        let parts = parts(&keeping.recordings()[0]);
+        let counts: Vec<_> = parts.iter().map(|(events, _)| events.len()).collect();
+        assert_eq!(counts, [4, 0]);
+    }
+
+    #[test]
+    fn a_saved_recording_outlives_the_session() {
+        let mut keeping = keeping("save", false, limits(100, 1_000));
+        let producer = add_thread(&keeping.live.sender, 1);
+        keeping.step(&producer, 0, &[(10, BEGIN)]);
+        // Calls shortly after each other are one.
+        keeping.requests.fetch_add(2, Ordering::Relaxed);
+        keeping.step(&producer, 100, &[(20, MARK)]);
+        keeping.requests.fetch_add(1, Ordering::Relaxed);
+        keeping.step(&producer, 200, &[(30, MARK)]);
+        let list = keeping.recordings();
+        assert_eq!(list.len(), 2);
+        let saved = list.iter().find(|one| !one.is_running()).unwrap();
+        let mark = EventKind::FrameMark { name: StringId(1) };
+        let first = (vec![(10, WROTE_BEGIN), (20, mark)], Ending::Clean);
+        assert_eq!(parts(saved), std::slice::from_ref(&first));
+        // The end does not wait, and leaves only what was asked for.
+        let live = live(false);
+        let ending = std::mem::replace(&mut keeping.live, live);
+        ending
+            .drainer
+            .finish(Timestamp(40), Instant::now())
+            .unwrap();
+        let list = keeping.recordings();
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().all(|one| !one.is_running()));
+        let longest = list.iter().map(parts).max_by_key(Vec::len).unwrap();
+        let second = (vec![(20, WROTE_BEGIN), (30, mark)], Ending::Clean);
+        assert_eq!(longest, [first, second]);
+    }
+
+    #[test]
+    fn without_a_usable_folder_the_session_goes_on() {
+        let file = std::env::temp_dir().join(format!("timesaver-no-folder-{}", std::process::id()));
+        fs::write(&file, "").unwrap();
+        assert!(
+            Memory::create(
+                &file,
+                &program(),
+                Limits::default(),
+                Box::leak(Box::default())
+            )
+            .is_err()
+        );
+        fs::remove_file(file).unwrap();
+
+        // The folder disappears later, so the next part cannot be begun.
+        let mut keeping = keeping("gone", false, limits(100, 2));
+        let producer = add_thread(&keeping.live.sender, 1);
+        for entry in fs::read_dir(&keeping.folder).unwrap() {
+            // Windows does not delete open files; there the next part gets a name that is taken.
+            let _ = fs::remove_file(entry.unwrap().path());
+        }
+        let id = keeping.recordings().first().map(|one| one.id);
+        if fs::remove_dir(&keeping.folder).is_err() {
+            let next = format!("{}.2.trace", id.unwrap());
+            fs::write(keeping.folder.join(next), "").unwrap();
+        }
+        keeping.step(&producer, 0, &[(10, BEGIN), (20, END)]);
+        assert!(!keeping.live.drainer.keeps_memory());
+        assert_eq!(keeping.phase(), WAITING);
+        // It goes on as an ordinary live session.
+        *keeping.live.listening.lock().unwrap() = true;
+        keeping.step(&producer, 2_000, &[]);
+        assert_eq!(keeping.phase(), RECORDING);
+        keeping.step(&producer, 2_010, &[(30, MARK)]);
+        assert!(keeping.live.drainer.is_connected());
+    }
+
+    #[test]
+    fn the_background_thread_wakes_in_time_for_the_crash_memory() {
+        let mut keeping = keeping("pause", false, limits(100, 100));
+        let start = keeping.start;
+        keeping.live.drainer.pump(false, start);
+        assert_eq!(keeping.live.drainer.pause(start), SAVE_INTERVAL);
+        // Small buffers are full earlier.
+        let memory = keeping.live.drainer.memory.take().unwrap();
+        keeping.live.drainer.keep_in(memory, 16);
+        assert_eq!(keeping.live.drainer.pause(start), POLL_INTERVAL);
+        let memory = keeping.live.drainer.memory.take().unwrap();
+        keeping.live.drainer.keep_in(memory, 65_536);
+        *keeping.live.listening.lock().unwrap() = true;
+        keeping.live.drainer.pump(false, start + RETRY_INTERVAL);
+        assert_eq!(keeping.live.drainer.pause(start), POLL_INTERVAL);
     }
 }

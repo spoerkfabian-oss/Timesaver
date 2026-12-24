@@ -12,6 +12,7 @@ trace-format.workspace = true
 
 [dev-dependencies]
 allocation-counter.workspace = true
+trace-core.workspace = true
 
 [lints]
 workspace = true
