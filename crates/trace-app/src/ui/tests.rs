@@ -473,11 +473,17 @@ fn the_search_highlights_the_hits_and_jumps_between_them() {
     assert!(shows(&program, &format!("{count} of {count}")));
     click_button(&mut program, "Next");
     assert_eq!(state(&program).pinned, Some(first));
+    program.key(Modifiers::NONE, Key::Enter);
+    assert!(shows(&program, &format!("2 of {count}")));
+    click_button(&mut program, "Previous");
     click_button(&mut program, "Previous");
     assert!(shows(&program, &format!("{count} of {count}")));
 
     let pinned = state(&program).pinned;
-    search(&mut program, "x");
+    // The new text replaces the old one, wherever the cursor was.
+    program.key(Modifiers::NONE, Key::Home);
+    search(&mut program, "xyz");
+    assert_eq!(state(&program).search.text, "xyz");
     assert!(shows(&program, "Nothing found"));
     program.key(Modifiers::NONE, Key::Escape);
     assert_eq!(state(&program).search.text, "");

@@ -1,5 +1,7 @@
 //! The search field, how much was found, and the way from hit to hit.
 
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
 use egui::{Id, Key, Modifiers, TextEdit, Ui};
 
 use crate::document::Document;
@@ -21,6 +23,12 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
     if pressed(Modifiers::COMMAND, Key::F) {
         field.request_focus();
+        // What is typed next replaces the old text.
+        let end = CCursor::new(text.chars().count());
+        let all = CCursorRange::two(CCursor::new(0), end);
+        let mut typing = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        typing.cursor.set_char_range(Some(all));
+        typing.store(ui.ctx(), id);
     }
     let mut clear = false;
     let mut jump = None;
@@ -31,9 +39,6 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         } else if pressed(Modifiers::NONE, Key::Enter) {
             jump = Some(Direction::Next);
         }
-        if jump.is_some() {
-            field.request_focus();
-        }
         clear = pressed(Modifiers::NONE, Key::Escape);
     }
     if !state.search.text.is_empty() {
@@ -42,8 +47,15 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
                 jump = Some(direction);
             }
         }
-        clear |= ui.button("Clear").on_hover_text("Esc key").clicked();
+        clear |= ui
+            .button("Clear")
+            .on_hover_text("Esc key in the search field")
+            .clicked();
         ui.label(result(state, document));
+    }
+    if jump.is_some() {
+        // Also after a click on a button, so that Enter and Esc go on with the search.
+        field.request_focus();
     }
     if clear {
         actions.push(Action::Search(String::new()));

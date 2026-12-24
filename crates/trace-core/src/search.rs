@@ -8,7 +8,7 @@ use crate::timeline::Lanes;
 use crate::{Trace, Zone};
 
 /// A place in the order of the hits: by start, then by thread, then parents before children.
-type Place = (Timestamp, usize, u32);
+type Place = (Timestamp, u32, u32);
 
 /// All zones whose name contains a text. Upper and lower case do not matter.
 #[derive(Clone, Debug)]
@@ -36,23 +36,23 @@ impl Hits {
             zones: Vec::new(),
             lanes: Vec::new(),
         };
-        let mut found: Vec<(Place, ZoneId)> = Vec::new();
+        let mut found: Vec<Place> = Vec::new();
         for (position, thread) in trace.threads.iter().enumerate() {
             let wanted = |zone: &Zone| hits.matches(zone.name);
             let zones = thread.zones.iter().enumerate();
             found.extend(zones.filter(|(_, zone)| wanted(zone)).map(|(index, zone)| {
-                let index = index as u32;
-                let id = ZoneId {
-                    thread: thread.id,
-                    index,
-                };
-                ((zone.start, position, index), id)
+                // The ids of threads and zones are 32 bits wide too.
+                (zone.start, position as u32, index as u32)
             }));
             let lanes = Lanes::filtered(thread, wanted);
             hits.lanes.push(lanes);
         }
-        found.sort_unstable_by_key(|(place, _)| *place);
-        hits.zones = found.into_iter().map(|(_, id)| id).collect();
+        found.sort_unstable();
+        let id = |(_, position, index): Place| ZoneId {
+            thread: trace.threads[position as usize].id,
+            index,
+        };
+        hits.zones = found.into_iter().map(id).collect();
         hits
     }
 
@@ -124,7 +124,7 @@ impl Hits {
 
 fn place(trace: &Trace, zone: ZoneId) -> Option<Place> {
     let position = trace.thread_position(zone.thread)?;
-    Some((trace.zone(zone)?.start, position, zone.index))
+    Some((trace.zone(zone)?.start, position as u32, zone.index))
 }
 
 #[cfg(test)]
@@ -138,12 +138,12 @@ mod tests {
     }
 
     /// All hits, found the slow way.
-    fn expected(trace: &Trace, part: &str) -> Vec<(Timestamp, usize, u32)> {
+    fn expected(trace: &Trace, part: &str) -> Vec<Place> {
         let mut all = Vec::new();
         for (position, thread) in trace.threads.iter().enumerate() {
             for (index, zone) in thread.zones.iter().enumerate() {
                 if trace.name(zone.name).text.contains(part) {
-                    all.push((zone.start, position, index as u32));
+                    all.push((zone.start, position as u32, index as u32));
                 }
             }
         }

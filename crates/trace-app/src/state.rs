@@ -473,6 +473,8 @@ impl State {
         let ns_per_px = self.view.ns_per_px.min(length / MIN_HIT).max(narrow);
         if ns_per_px > 0.0 {
             self.view.ns_per_px = ns_per_px;
+            // The zoom has an end.
+            self.view = self.view.limited(self.limits());
         }
         self.view.start_ns = start + length / 2.0 - self.width / 2.0 * self.view.ns_per_px;
         self.pin_visibly(id);
@@ -968,6 +970,68 @@ mod tests {
         };
         builder.add(Chunk::Events(block)).unwrap();
         Document::new("Live".to_owned(), builder.snapshot())
+    }
+
+    #[test]
+    fn a_growing_trace_is_searched_again_and_the_old_hits_stay_usable() {
+        let mut state = with_live();
+        act(&mut state, Action::Search("tick".into()));
+        let hits = found(&mut state);
+        act(&mut state, hits);
+        let count = |state: &State| state.search.answer().unwrap().count();
+        assert_eq!(count(&state), 1_001);
+        let news = update(1, growing(2_000, false), Status::Running);
+        act(&mut state, Action::LiveUpdate(1, news));
+
+        let zone = |index| ZoneId {
+            thread: ThreadId(0),
+            index,
+        };
+        act(&mut state, Action::Pin(zone(999)));
+        act(&mut state, Action::Jump(Direction::Next));
+        assert_eq!(state.pinned, Some(zone(1_000)));
+        // Begun after the search, so it is not a hit yet.
+        act(&mut state, Action::Pin(zone(1_500)));
+        act(&mut state, Action::Jump(Direction::Previous));
+        assert_eq!(state.pinned, Some(zone(1_000)));
+
+        let hits = found(&mut state);
+        act(&mut state, hits);
+        assert_eq!(count(&state), 2_001);
+    }
+
+    #[test]
+    fn a_jump_to_a_very_short_zone_shows_it_in_the_middle() {
+        use trace_format::{Chunk, Event, EventBlock, EventKind, StringId};
+        let mut builder = trace_core::TraceBuilder::default();
+        let name = StringId(1);
+        let events = [
+            (0, EventKind::ZoneBegin { name }),
+            (1, EventKind::ZoneEnd),
+            (5_000, EventKind::ZoneBegin { name }),
+            (5_001, EventKind::ZoneEnd),
+            (10_000, EventKind::FrameMark { name }),
+        ];
+        let events = events.map(|(time, kind)| Event {
+            time: Timestamp(time),
+            kind,
+        });
+        let block = EventBlock {
+            thread: ThreadId(0),
+            dropped: 0,
+            events: events.into(),
+        };
+        builder.add(Chunk::Events(block)).unwrap();
+        let document = Document::new("Test".to_owned(), builder.snapshot());
+        let mut state = State::default();
+        assert!(state.apply(Action::LoadDemo).is_some());
+        act(&mut state, Action::Loaded(1, Ok(document.into())));
+        act(&mut state, Action::Search("unknown".into()));
+        let hits = found(&mut state);
+        act(&mut state, hits);
+        act(&mut state, Action::Jump(Direction::Previous));
+        let middle = state.view.x_of(Timestamp(5_000));
+        assert!((middle - state.width / 2.0).abs() < 10.0, "{middle}");
     }
 
     fn end_x(state: &State) -> f64 {

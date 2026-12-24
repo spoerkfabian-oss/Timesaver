@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use trace_core::demo::{DemoConfig, write_demo};
+use trace_core::search::Hits;
 use trace_core::{load, stats};
 
 #[test]
@@ -26,4 +27,13 @@ fn large_trace() {
         top.len(),
         start.elapsed()
     );
+    for query in ["e", "shadows"] {
+        let start = Instant::now();
+        let hits = Hits::new(&trace, query);
+        println!(
+            "search \"{query}\": {} hits {:?}",
+            hits.count(),
+            start.elapsed()
+        );
+    }
 }
