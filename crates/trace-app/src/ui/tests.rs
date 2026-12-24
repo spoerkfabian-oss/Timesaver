@@ -411,6 +411,17 @@ fn live_lists_several_programs_and_shows_the_one_that_is_clicked() {
     let mut window = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
     window.app.loader.set_port(0);
     click_button(&mut window, "Live");
+    // Connected, but nothing recorded yet.
+    let mut silent = program(1, "Synth", Vec::new());
+    silent.document = None;
+    let news = Update {
+        status: Status::Running,
+        programs: vec![silent],
+    };
+    window.app.act(Action::LiveUpdate(1, news));
+    window.frame(Vec::new(), None);
+    assert!(shows(&window, "waiting for data") && !shows(&window, "has ended"));
+
     let programs = vec![
         program(1, "Synth", vec![line("Audio block", 2_000_000, 0)]),
         program(2, "Game", vec![line("Frame", 16_000_000, 3)]),
@@ -439,6 +450,10 @@ fn live_lists_several_programs_and_shows_the_one_that_is_clicked() {
         "Game 7 #2: • Live, –, typical –, longest –, 0 spikes",
     );
     assert_eq!(state(&window).programs.shown, Some(3));
+    // Something else is opened: there is no list any more, and no empty page.
+    click_button(&mut window, "Load demo");
+    window.wait();
+    assert_eq!(state(&window).tab, None);
 }
 
 #[test]

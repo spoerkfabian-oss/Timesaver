@@ -30,7 +30,8 @@ const REST: u32 = 4;
 /// All recordings together have at most this many events: a few copies are in memory at the same
 /// time.
 const MAX_EVENTS: usize = 10_000_000;
-/// More programs at the same time are turned away and try again by themselves.
+/// More programs at the same time are turned away and try again by themselves. As many that have
+/// ended are kept.
 const MAX_PROGRAMS: usize = 16;
 /// A program has to begin its trace within this time, or it is not one of ours.
 pub(crate) const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
@@ -304,8 +305,6 @@ fn read(stream: TcpStream, programs: &AtomicU32, sender: &Sender<Message>) -> Op
 /// What is known of one program.
 struct Recording {
     program: Program,
-    /// Whether something has arrived, so that the name is known if there is one.
-    begun: bool,
     builder: TraceBuilder,
     /// The same recording once more, to save it.
     spool: Spool,
@@ -327,7 +326,6 @@ impl Recording {
                 dropped: 0,
                 document: None,
             },
-            begun: false,
             builder: TraceBuilder::default(),
             spool: Spool::new(),
             stats: LiveStats::default(),
@@ -425,8 +423,11 @@ impl Recordings {
                 let Some(recording) = self.get(id) else {
                     return Ok(false);
                 };
+                let empty = recording.events == 0;
                 let news = recording.add(chunk);
-                if !mem::replace(&mut recording.begun, true) {
+                // Only now, because a program that starts and fails at once must not replace a
+                // recording that may show why.
+                if empty && recording.events > 0 {
                     self.forget_earlier(id);
                 }
                 while self.events() > self.max_events {
@@ -447,6 +448,10 @@ impl Recordings {
                 // Nothing to see.
                 self.all
                     .retain(|one| one.program.connected || one.program.document.is_some());
+                let ended = self.all.iter().filter(|one| !one.program.connected);
+                if ended.count() > MAX_PROGRAMS {
+                    self.forget_oldest()?;
+                }
                 Ok(true)
             }
         }
@@ -456,12 +461,16 @@ impl Recordings {
         self.all.iter().map(|recording| recording.events).sum()
     }
 
-    /// A program that starts again replaces its earlier recordings.
+    /// A program that starts again replaces its earlier recordings. Without a name nobody knows
+    /// whether it is the same program.
     fn forget_earlier(&mut self, id: u32) {
         let Some(new) = self.get(id) else {
             return;
         };
         let name = new.program.name.clone();
+        if name.is_empty() {
+            return;
+        }
         self.all
             .retain(|old| old.program.connected || old.program.name != name);
     }
@@ -963,6 +972,28 @@ mod tests {
         messages.extend(begins(2, "Game", "7"));
         messages.extend([news(2, zone_at(1)), ends(1), ends(2)]);
         assert_eq!(ids(&after(messages, MAX_EVENTS)), [1, 2]);
+    }
+
+    #[test]
+    fn recordings_are_not_replaced_by_nothing_or_by_strangers() {
+        // It starts again and fails before it records anything.
+        let mut messages = Vec::from(begins(1, "Game", "7"));
+        messages.extend([news(1, zone_at(1)), ends(1)]);
+        messages.extend(begins(2, "Game", "7"));
+        messages.push(ends(2));
+        let last = after(messages, MAX_EVENTS);
+        assert_eq!(list(&last), [("Game 7", 1, false)]);
+
+        // Programs that do not tell their name. The oldest are forgotten at some point.
+        let recordings = |count| {
+            let one = |id| [news(id, News::Connected), news(id, zone_at(1)), ends(id)];
+            after((1..=count).flat_map(one), MAX_EVENTS)
+        };
+        let two = recordings(2);
+        assert_eq!(list(&two), [("Unnamed program", 1, false); 2]);
+        let many = recordings(MAX_PROGRAMS as u32 + 3);
+        assert_eq!(many.programs.len(), MAX_PROGRAMS);
+        assert_eq!(many.programs[0].id, 4);
     }
 
     #[test]

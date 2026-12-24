@@ -387,6 +387,7 @@ impl State {
                 match result {
                     Ok(document) => {
                         self.forget_programs();
+                        self.tab = self.tab.filter(|tab| *tab != Tab::Programs);
                         self.show(document);
                     }
                     Err(error) => self.error = Some(error),
@@ -908,7 +909,12 @@ impl State {
             return None;
         };
         live.waiting = update.status == Status::Waiting;
-        self.programs.list = update.programs;
+        let old = mem::replace(&mut self.programs.list, update.programs);
+        if matches!(update.status, Status::Stopped | Status::Failed(_)) {
+            // Until now the live view itself has freed old pictures.
+            self.garbage
+                .extend(old.into_iter().filter_map(|program| program.document));
+        }
         live.running = self.programs.is_running();
         // Without a program, or once it has ended, the next one that starts is shown by itself,
         // unless the user is looking at something.
@@ -1750,8 +1756,11 @@ pub(crate) mod tests {
             panic!("no update")
         };
         last.status = Status::Stopped;
-        act(&mut state, Action::LiveUpdate(1, last));
         while state.next_effect().is_some() {}
+        act(&mut state, Action::LiveUpdate(1, last));
+        // The pictures from before are not freed by the window.
+        let freed = std::iter::from_fn(|| state.next_effect()).count();
+        assert_eq!(freed, 3);
         act(&mut state, Action::ShowProgram(3));
         assert!(state.live.is_none() && zones(&state) == 31);
         while state.next_effect().is_some() {}

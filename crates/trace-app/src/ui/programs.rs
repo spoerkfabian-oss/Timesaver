@@ -15,6 +15,10 @@ pub(super) fn show(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.strong("Programs");
         ui.weak("Each is recorded by itself. The times are those of the last second.");
     });
+    if state.programs.list.is_empty() {
+        ui.weak("No program has connected yet.");
+        return;
+    }
     ui.spacing_mut().item_spacing.y = 0.0;
     let (row, _) = add_row(ui, Sense::hover());
     let columns = Columns::new(row);

@@ -109,6 +109,8 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.colored_label(LIVE, "• Live");
     } else if live.waiting {
         ui.colored_label(WARNING, "Waiting for a program…");
+    } else if state.programs.shown.is_none() {
+        ui.colored_label(WARNING, "Connected, waiting for data…");
     } else if !newer {
         ui.colored_label(WARNING, "This program has ended");
     }
