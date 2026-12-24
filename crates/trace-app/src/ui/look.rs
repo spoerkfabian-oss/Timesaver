@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use egui::{
-    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
-    Shadow, Stroke, Style, TextStyle, Theme, vec2,
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Label,
+    Margin, RichText, Shadow, Stroke, Style, TextStyle, Theme, Ui, vec2,
 };
 
 /// Behind the areas. It shows in the thin gaps between them.
@@ -140,6 +140,17 @@ fn set_style(style: &mut Style) {
     ] {
         style.text_styles.insert(text, FontId::new(size, family));
     }
+}
+
+/// The part of the width that a long name may take when something important follows.
+pub(super) const NAME_SHARE: f32 = 0.35;
+
+/// A title that is cut off instead of pushing away what follows.
+pub(super) fn short_title(ui: &mut Ui, text: &str, width: f32) {
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        ui.add(Label::new(RichText::new(text).strong()).truncate());
+    });
 }
 
 #[cfg(test)]

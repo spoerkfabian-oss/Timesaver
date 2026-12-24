@@ -13,7 +13,7 @@ use crate::format::duration;
 use crate::state::{Action, State};
 
 /// Low enough that ten rows fit into the panel.
-const ROW_HEIGHT: f32 = 16.0;
+pub(super) const ROW_HEIGHT: f32 = 16.0;
 /// Space on the right for the scroll bar.
 const SCROLL_BAR_WIDTH: f32 = 10.0;
 /// Space between two columns.

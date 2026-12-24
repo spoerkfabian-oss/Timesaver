@@ -168,6 +168,12 @@ impl Document {
         all.position(|new| new.thread == series.thread && self.trace.name(new.name).text == *text)
     }
 
+    /// The unchanged name of a frame series.
+    pub(crate) fn series_name(&self, series: usize) -> Option<&str> {
+        let series = self.trace.frame_series.get(series)?;
+        Some(&self.trace.name(series.name).text)
+    }
+
     /// The name of a thread, ready to show.
     pub(crate) fn thread_name(&self, id: ThreadId) -> Option<&str> {
         let position = self.trace.thread_position(id)?;

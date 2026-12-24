@@ -11,6 +11,7 @@ use trace_format::{Timestamp, ZoneId};
 
 use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::{Document, LANE_HEIGHT};
+use crate::limits;
 use crate::loading::Source;
 use crate::recording::{Recording, RecordingId};
 use crate::stream::{Status, Update};
@@ -64,6 +65,8 @@ pub(crate) enum Action {
     SelectFrame(Option<FrameRef>),
     /// Choose the frame to compare the selected one with.
     CompareWith(Option<FrameRef>),
+    /// Set how long the frames of this series may take in nanoseconds, or remove the limit.
+    SetLimit(usize, Option<u64>),
     /// Ask the user for a recording to compare the shown one with.
     PickBefore,
     /// Compare what is shown with this file.
@@ -259,6 +262,9 @@ pub(crate) struct State {
     pub(crate) question: Question,
     /// The frame series of the chart, once the user has chosen one.
     pub(crate) series: Option<usize>,
+    /// The name of the series that the user has chosen last. It may appear only later.
+    series_name: Option<String>,
+    pub(crate) limits: limits::Limits,
     /// The open page of the analysis panel.
     pub(crate) tab: Option<Tab>,
     /// The answer to `question`. Only calculated while a page is open.
@@ -301,6 +307,8 @@ impl Default for State {
             marking: None,
             question: Question::default(),
             series: None,
+            series_name: None,
+            limits: limits::Limits::default(),
             tab: None,
             analysis: None,
             flame_focus: None,
@@ -414,7 +422,9 @@ impl State {
             }
             Action::StopMarking => self.marking = None,
             Action::SelectFrame(frame) => {
-                self.series = frame.map(|frame| frame.series).or(self.series);
+                if let Some(frame) = frame {
+                    self.choose_series(frame.series);
+                }
                 let range =
                     frame.and_then(|frame| Some(self.document.as_ref()?.frame(frame)?.range));
                 if let Some(range) = range {
@@ -432,6 +442,12 @@ impl State {
                     other,
                     ..self.question
                 });
+            }
+            Action::SetLimit(series, limit) => {
+                self.choose_series(series);
+                if let Some(document) = &self.document {
+                    self.limits.set(document, series, limit);
+                }
             }
             Action::PickBefore => return Some(Effect::PickBefore),
             Action::OpenBefore(path) => {
@@ -464,6 +480,10 @@ impl State {
             }
             Action::OpenTab(tab) => {
                 self.tab = tab;
+                if tab == Some(Tab::Limit) {
+                    // It would be confusing if a new series took its place.
+                    self.choose_series(self.shown_series());
+                }
                 return self.ask(self.question);
             }
             Action::Analysed(number, analysis) if number == self.analysis_number => {
@@ -656,9 +676,38 @@ impl State {
         self.next_search().or_else(|| self.next_comparison())
     }
 
+    /// The frame series that the chart shows: the one that the user has chosen, or else the first
+    /// one that has a complete frame.
+    pub(crate) fn shown_series(&self) -> usize {
+        let first = || {
+            let mut frames = self.document.as_ref()?.frames.iter();
+            frames.position(Option::is_some)
+        };
+        self.series.or_else(first).unwrap_or(0)
+    }
+
+    fn choose_series(&mut self, series: usize) {
+        let document = self.document.as_ref();
+        if let Some(name) = document.and_then(|document| document.series_name(series)) {
+            self.series_name = Some(name.to_owned());
+            self.series = Some(series);
+        }
+    }
+
+    /// Looks for the chosen series by its name, if it is not known in this trace yet.
+    fn find_series(&mut self) {
+        let (None, Some(name), Some(document)) = (self.series, &self.series_name, &self.document)
+        else {
+            return;
+        };
+        self.series = (0..document.frames.len()).find(|&series| {
+            document.frames[series].is_some() && document.series_name(series) == Some(name)
+        });
+    }
+
     /// Whether the open page shows the [`Analysis`].
     fn shows_analysis(&self) -> bool {
-        self.tab.is_some_and(|tab| tab != Tab::Changes)
+        matches!(self.tab, Some(Tab::Flame | Tab::Top | Tab::Compare))
     }
 
     /// The stretch of time that the user is marking, if it has a length within the trace.
@@ -765,6 +814,7 @@ impl State {
 
     fn show(&mut self, document: Arc<Document>) -> Option<Effect> {
         let range = document.first_view();
+        self.limits.update(&document);
         let kept = self.shows_before();
         let mut old = self.document.replace(document);
         if kept {
@@ -784,9 +834,13 @@ impl State {
         self.forget_analysis();
         self.question = Question::default();
         self.series = None;
+        self.find_series();
         self.marking = None;
         // Recording again and looking at the changes at once is what that page is for.
-        self.tab = self.tab.filter(|tab| *tab == Tab::Changes);
+        // The same goes for the limit, which stays.
+        self.tab = self
+            .tab
+            .filter(|tab| matches!(tab, Tab::Changes | Tab::Limit));
         self.comparison.restart();
         self.saved = None;
         old.map(Effect::Discard)
@@ -827,6 +881,7 @@ impl State {
     /// The old version is freed by the live view.
     fn grow(&mut self, document: Arc<Document>) -> Option<Effect> {
         let old = self.document.replace(Arc::clone(&document))?;
+        self.limits.update(&document);
         // The list of series is sorted, so a new one can move the others.
         let moved = |frame: FrameRef| {
             let series = document.same_series(&old, frame.series)?;
@@ -839,6 +894,7 @@ impl State {
         };
         let series = self.series;
         self.series = series.and_then(|series| document.same_series(&old, series));
+        self.find_series();
         self.outdated = true;
         self.search.outdated = !self.search.query().is_empty();
         self.comparison.outdated = true;
@@ -881,7 +937,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::document::tests::demo;
     use crate::recording::Spool;
@@ -1101,7 +1157,7 @@ mod tests {
         assert!((width(&state) - state.width * MAX_HIT).abs() < 0.5);
     }
 
-    fn update(recording: u32, document: Document, status: Status) -> Update {
+    pub(crate) fn update(recording: u32, document: Document, status: Status) -> Update {
         Update {
             status,
             document: Some((recording, Arc::new(document))),
@@ -1121,10 +1177,15 @@ mod tests {
     }
 
     /// Frames of 10 ms, a zone in each, and maybe a second series that is sorted to the front.
-    fn growing(frames: u64, more: bool) -> Document {
+    pub(crate) fn growing(frames: u64, more: bool) -> Document {
+        named("Tick", frames, more)
+    }
+
+    /// The same with this name for the frames.
+    pub(crate) fn named(name: &str, frames: u64, more: bool) -> Document {
         use trace_format::{Chunk, Event, EventBlock, EventKind, StringDef, StringId};
         let mut builder = trace_core::TraceBuilder::default();
-        let names = [(1, "Tick"), (2, "Audio")].map(|(id, text)| StringDef {
+        let names = [(1, name), (2, "Audio")].map(|(id, text)| StringDef {
             id: StringId(id),
             text: text.to_owned(),
             color: None,
@@ -1308,6 +1369,48 @@ mod tests {
         act(&mut state, Action::Mark(Timestamp(7_000), Timestamp(7_000)));
         act(&mut state, Action::SelectMarked);
         assert_eq!((state.question.range, state.marking), (Some(range), None));
+    }
+
+    #[test]
+    fn a_limit_grows_with_the_recording_and_stays_for_the_next_one() {
+        let mut state = with_live();
+        let count = |state: &State, series| state.limits.too_long(series).len();
+        act(&mut state, Action::SetLimit(0, Some(9_999_999)));
+        assert_eq!(count(&state, 0), 1_000);
+        // Another series is now the first one.
+        let news = update(1, growing(1_500, true), Status::Running);
+        act(&mut state, Action::LiveUpdate(1, news));
+        assert_eq!([0, 1].map(|series| count(&state, series)), [0, 1_500]);
+        let news = update(2, growing(20, false), Status::Running);
+        assert!(state.apply(Action::LiveUpdate(1, news)).is_some());
+        assert_eq!(count(&state, 0), 20);
+        // Exactly the limit is not too long.
+        act(&mut state, Action::SetLimit(0, Some(10_000_000)));
+        assert_eq!(count(&state, 0), 0);
+    }
+
+    #[test]
+    fn the_limit_page_stays_with_its_series() {
+        let mut state = with_live();
+        act(&mut state, Action::OpenTab(Some(Tab::Limit)));
+        let name = |state: &State| {
+            let document = state.document.as_ref().unwrap();
+            let name = document.series_name(state.shown_series());
+            name.unwrap().to_owned()
+        };
+        assert_eq!(name(&state), "Tick");
+        // One that is sorted before it appears.
+        let news = update(1, growing(1_500, true), Status::Running);
+        act(&mut state, Action::LiveUpdate(1, news));
+        assert_eq!((state.series, name(&state).as_str()), (Some(1), "Tick"));
+
+        // Chosen, but not yet complete in the next recording.
+        act(&mut state, Action::SetLimit(0, Some(5)));
+        assert_eq!(name(&state), "Audio");
+        let news = update(2, growing(20, true), Status::Running);
+        assert!(state.apply(Action::LiveUpdate(1, news)).is_some());
+        assert_eq!((state.tab, state.series), (Some(Tab::Limit), None));
+        assert_eq!(name(&state), "Tick");
     }
 
     #[test]

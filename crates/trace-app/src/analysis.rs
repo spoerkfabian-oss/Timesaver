@@ -36,6 +36,8 @@ pub(crate) enum Tab {
     Compare,
     /// What has changed since another recording.
     Changes,
+    /// Frames that were too long.
+    Limit,
 }
 
 /// The answer to a [`Question`].
