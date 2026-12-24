@@ -108,13 +108,13 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
 fn save(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     let document = state.document.as_ref();
     if document.is_some_and(|document| document.recording.is_some()) {
-        let button = ui.add_enabled(!state.saving, Button::new("Save…"));
+        let button = ui.add_enabled(state.saving.is_none(), Button::new("Save…"));
         let button = button.on_hover_text("Save the live recording that is shown to a file");
         if button.clicked() {
             actions.push(Action::PickSave);
         }
     }
-    if state.saving {
+    if state.saving.is_some() {
         ui.label("Saving…");
     } else if let Some(name) = &state.saved {
         ui.label(format!("Saved {name}"));

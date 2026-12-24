@@ -59,7 +59,7 @@ impl App {
     pub(crate) fn finish_loading(&mut self) {
         while self.state.loading.is_some()
             || self.state.analysing()
-            || self.state.saving
+            || self.state.saving.is_some()
             || self.state.updates.busy()
         {
             let Some(action) = self.loader.wait() else {

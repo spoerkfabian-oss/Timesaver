@@ -66,8 +66,8 @@
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has
   not been tried on real computers yet, nor on Fedora.
 - On Windows an update is not installed while another Timesaver window is open. The next start says so.
-- A zone that began before a `ThreadScope` and ends inside it loses its end (Rust and C++). Ordinary blocks
-  never do that.
+- A zone that began before a `ThreadScope` and ends inside it loses its end (Rust and C++) and blocks one
+  place in the buffer. Ordinary blocks never do that.
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.

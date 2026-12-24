@@ -9,6 +9,7 @@ use trace_format::ZoneId;
 use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::{Document, LANE_HEIGHT};
 use crate::loading::Source;
+use crate::recording::{Recording, RecordingId};
 use crate::stream::{Status, Update};
 use crate::update::{UpdateAction, UpdateEffect, Updates};
 use crate::view::{Limits, View};
@@ -142,8 +143,8 @@ pub(crate) struct State {
     /// The live view, while it is on.
     pub(crate) live: Option<Live>,
     pub(crate) updates: Updates,
-    /// Whether a recording is being written to a file.
-    pub(crate) saving: bool,
+    /// The recording that is being written to a file.
+    pub(crate) saving: Option<RecordingId>,
     /// The name of the file that was saved last, until another trace is shown.
     pub(crate) saved: Option<String>,
     /// Number of the latest request to load something or to start the live view.
@@ -180,7 +181,7 @@ impl Default for State {
             outdated: false,
             live: None,
             updates: Updates::default(),
-            saving: false,
+            saving: None,
             saved: None,
         }
     }
@@ -309,10 +310,10 @@ impl State {
             Action::PickSave => {
                 return self.recorded().map(Effect::PickSave);
             }
-            Action::SaveTo(document, path) => return Some(self.save(document, path)),
+            Action::SaveTo(document, path) => return self.save(document, path),
             Action::Save(path) => match self.recorded() {
-                Some(document) => return Some(self.save(document, path)),
-                None if self.saving => {}
+                Some(document) => return self.save(document, path),
+                None if self.saving.is_some() => {}
                 None => {
                     self.error = Some(
                         "There is nothing to save. Only a live recording can be saved: click \
@@ -322,9 +323,10 @@ impl State {
                 }
             },
             Action::Saved(result) => {
-                self.saving = false;
+                let saved = self.saving.take();
                 match result {
-                    Ok(name) => self.saved = Some(name),
+                    // Another trace may be on the screen by now. The name is not about that one.
+                    Ok(name) => self.saved = (saved == self.shown_recording()).then_some(name),
                     Err(error) => self.error = Some(error),
                 }
             }
@@ -414,21 +416,29 @@ impl State {
 
     /// The shown document, if it can be saved now.
     fn recorded(&self) -> Option<Arc<Document>> {
-        let document = self.document.as_ref().filter(|_| !self.saving)?;
+        let document = self.document.as_ref().filter(|_| self.saving.is_none())?;
         document.recording.as_ref()?;
         Some(Arc::clone(document))
     }
 
+    fn shown_recording(&self) -> Option<RecordingId> {
+        let recording = self.document.as_ref()?.recording.as_ref()?;
+        Some(recording.id())
+    }
+
     /// Starts saving, unless that is happening already.
-    fn save(&mut self, document: Arc<Document>, path: PathBuf) -> Effect {
-        if self.saving {
+    fn save(&mut self, document: Arc<Document>, path: PathBuf) -> Option<Effect> {
+        let recording = document.recording.as_ref().map(Recording::id);
+        if self.saving.is_some() || recording.is_none() {
+            // Possible with two open file dialogs.
+            self.error = Some("Another recording is still being saved. Save again.".to_owned());
             // Freed elsewhere: this may be the last use of it.
-            return Effect::Discard(document);
+            return Some(Effect::Discard(document));
         }
-        self.saving = true;
+        self.saving = recording;
         self.saved = None;
         self.error = None;
-        Effect::Save(document, path)
+        Some(Effect::Save(document, path))
     }
 
     fn load(&mut self, source: Source) -> Effect {
@@ -890,18 +900,23 @@ mod tests {
         let Some(Effect::Save(saving, path)) = effect else {
             panic!("not saving")
         };
-        assert!(Arc::ptr_eq(&saving, &shown) && state.saving);
+        assert!(Arc::ptr_eq(&saving, &shown) && state.saving.is_some());
         assert_eq!(path, PathBuf::from("a.trace"));
 
         assert!(state.apply(Action::PickSave).is_none());
         let again = state.apply(Action::SaveTo(saving, "b.trace".into()));
         assert!(matches!(again, Some(Effect::Discard(_))));
+        assert!(state.error.take().unwrap().contains("still being saved"));
         act(&mut state, Action::Save("c.trace".into()));
         assert_eq!(state.error, None);
 
+        // The name would be next to the newer recording, which is not in that file.
         act(&mut state, Action::Saved(Ok("a.trace".into())));
-        assert!(!state.saving);
-        assert_eq!(state.saved.as_deref(), Some("a.trace"));
+        assert!(state.saving.is_none());
+        assert_eq!(state.saved, None);
+        assert!(state.apply(Action::Save("d.trace".into())).is_some());
+        act(&mut state, Action::Saved(Ok("d.trace".into())));
+        assert_eq!(state.saved.as_deref(), Some("d.trace"));
         let next = state.apply(Action::Save("d.trace".into()));
         assert!(matches!(next, Some(Effect::Save(..))));
         assert_eq!(state.saved, None);
@@ -912,8 +927,11 @@ mod tests {
 
         // The name belongs to what was on the screen.
         act(&mut state, Action::Saved(Ok("e.trace".into())));
+        assert_eq!(state.saved.as_deref(), Some("e.trace"));
+        assert!(state.apply(Action::Save("f.trace".into())).is_some());
         assert!(state.apply(Action::LoadDemo).is_some());
         assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
+        act(&mut state, Action::Saved(Ok("f.trace".into())));
         assert_eq!(state.saved, None);
     }
 
@@ -924,7 +942,7 @@ mod tests {
         assert_eq!(state.error, None);
         act(&mut state, Action::Save("a.trace".into()));
         assert!(state.error.as_ref().unwrap().contains("nothing to save"));
-        assert!(!state.saving);
+        assert!(state.saving.is_none());
     }
 
     #[test]

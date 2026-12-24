@@ -33,6 +33,22 @@ pub(crate) struct Recording {
     ending: Arc<OnceLock<Ending>>,
 }
 
+/// Tells recordings apart. All pictures of one recording have the same.
+#[derive(Clone, Debug)]
+pub(crate) struct RecordingId(Arc<OnceLock<Ending>>);
+
+impl PartialEq for RecordingId {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Recording {
+    pub(crate) fn id(&self) -> RecordingId {
+        RecordingId(Arc::clone(&self.ending))
+    }
+}
+
 impl Spool {
     pub(crate) fn new() -> Self {
         let mut spool = Self {

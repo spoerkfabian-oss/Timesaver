@@ -52,6 +52,9 @@
 //!
 //! - End a zone at the level where it began: neither after its scope nor inside another scope.
 //!   Ordinary blocks do this by themselves. Zones still open when a scope ends, end with it.
+//!   A zone of the thread's own registration that ends inside a scope is never closed. It also blocks
+//!   one place in the buffer until the next connection, so doing that again and again stops the thread
+//!   from recording.
 //! - Do not drop the token on the audio thread: that can free the buffer.
 //! - A token belongs to one session. A new session needs a new token.
 //!
