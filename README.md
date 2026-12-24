@@ -51,6 +51,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Drag, or Shift + wheel | move; dragging up and down scrolls the threads |
 | Point at a bar | see its name, duration and share of the frame |
 | Click a bar | pin it and see its details below; Esc unpins |
+| Drag on the ruler, or anywhere with the right mouse button | measure a stretch of time; "Top 10" and "Flame graph" then show only that. A click on the ruler or Esc removes it |
 | Double-click a bar | zoom to it (dimmed bars are several short ones) |
 | Click a column in the chart at the top | jump to that frame and select it; spikes are red |
 | Shift + click a column | compare that frame with the selected one |

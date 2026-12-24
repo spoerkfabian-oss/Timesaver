@@ -62,5 +62,5 @@ As in `Projekt-Leitfaden.md`, section 7.
 Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
 - [x] Search: highlight all zones with a name and jump from one to the next
 - [x] Compare two recordings: what became faster or slower
-- [ ] Measure a stretch of time chosen with the mouse, also in "Top 10" and "Flame graph"
+- [x] Measure a stretch of time chosen with the mouse, also in "Top 10" and "Flame graph"
 - [ ] Live view: a limit for frames, with a clickable list of all that were too long

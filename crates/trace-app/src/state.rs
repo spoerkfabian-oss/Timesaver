@@ -54,6 +54,10 @@ pub(crate) enum Action {
     Found(u64, Box<Hits>),
     /// Go to the next hit of the search, or to the one before.
     Jump(Direction),
+    /// The user is marking the time from the first moment to the second one, which can be earlier.
+    Mark(Timestamp, Timestamp),
+    /// Select what is marked. Without anything marked, select the whole trace.
+    SelectMarked,
     /// Select a frame and show it, or select the whole trace.
     SelectFrame(Option<FrameRef>),
     /// Choose the frame to compare the selected one with.
@@ -247,7 +251,9 @@ pub(crate) struct State {
     pub(crate) error: Option<String>,
     /// What is being loaded.
     pub(crate) loading: Option<Source>,
-    /// Which frames are selected.
+    /// What the user is marking: where the mouse button was pressed and where the pointer is.
+    pub(crate) marking: Option<(Timestamp, Timestamp)>,
+    /// Which stretch of time or which frames are selected.
     pub(crate) question: Question,
     /// The open page of the analysis panel.
     pub(crate) tab: Option<Tab>,
@@ -288,6 +294,7 @@ impl Default for State {
             comparison: Comparison::default(),
             error: None,
             loading: None,
+            marking: None,
             question: Question::default(),
             tab: None,
             analysis: None,
@@ -387,6 +394,18 @@ impl State {
                     self.jump(direction);
                 }
             }
+            Action::Mark(from, to) => {
+                self.stop_following();
+                self.marking = Some((from, to));
+            }
+            Action::SelectMarked => {
+                let range = self.marked();
+                self.marking = None;
+                return self.ask(Question {
+                    range,
+                    ..Question::default()
+                });
+            }
             Action::SelectFrame(frame) => {
                 let range =
                     frame.and_then(|frame| Some(self.document.as_ref()?.frame(frame)?.range));
@@ -395,6 +414,7 @@ impl State {
                     self.view = View::of(range, self.limits());
                 }
                 return self.ask(Question {
+                    range: None,
                     frame,
                     ..self.question
                 });
@@ -633,6 +653,15 @@ impl State {
         self.tab.is_some_and(|tab| tab != Tab::Changes)
     }
 
+    /// The stretch of time that the user is marking, if it has a length within the trace.
+    pub(crate) fn marked(&self) -> Option<TimeRange> {
+        let (from, to) = self.marking?;
+        let all = self.document.as_ref()?.trace.range();
+        let start = from.min(to).max(all.start);
+        let end = from.max(to).min(all.end);
+        (start < end).then_some(TimeRange { start, end })
+    }
+
     /// Whether an answer is still being calculated.
     pub(crate) fn analysing(&self) -> bool {
         self.document.is_some() && self.shows_analysis() && self.analysis.is_none()
@@ -644,7 +673,9 @@ impl State {
             // The flame graph stays the same if only the other frame changes, unless a longer trace
             // is or will be analysed.
             let shown = self.shows_analysis() && !self.outdated && !self.calculating;
-            let same = shown && question.frame == self.question.frame;
+            let same = shown
+                && question.frame == self.question.frame
+                && question.range == self.question.range;
             let focus = self.flame_focus.filter(|_| same);
             self.forget_analysis();
             self.flame_focus = focus;
@@ -744,6 +775,7 @@ impl State {
         };
         self.forget_analysis();
         self.question = Question::default();
+        self.marking = None;
         // Recording again and looking at the changes at once is what that page is for.
         self.tab = self.tab.filter(|tab| *tab == Tab::Changes);
         self.comparison.restart();
@@ -792,6 +824,7 @@ impl State {
             Some(FrameRef { series, ..frame })
         };
         let question = Question {
+            range: self.question.range,
             frame: self.question.frame.and_then(moved),
             other: self.question.other.and_then(moved),
         };
@@ -1236,6 +1269,34 @@ mod tests {
         );
         assert_eq!(state.error.as_deref(), Some("broken"));
         assert!(state.comparison.changes.is_some());
+    }
+
+    #[test]
+    fn marked_time_stays_within_the_trace_and_nothing_marks_nothing() {
+        let mut state = with_live();
+        let end = state.document.as_ref().unwrap().trace.end;
+        act(
+            &mut state,
+            Action::Mark(Timestamp(5_000), Timestamp(u64::MAX)),
+        );
+        assert_eq!(state.live.as_ref().unwrap().follow, None);
+        // Not analysed before the button is released.
+        act(&mut state, Action::OpenTab(None));
+        assert_eq!(state.question.range, None);
+        act(&mut state, Action::SelectMarked);
+        let range = TimeRange {
+            start: Timestamp(5_000),
+            end,
+        };
+        assert_eq!((state.question.range, state.marking), (Some(range), None));
+        // It stays while the recording grows.
+        let news = update(1, growing(2_000, true), Status::Running);
+        act(&mut state, Action::LiveUpdate(1, news));
+        assert_eq!(state.question.range, Some(range));
+
+        act(&mut state, Action::Mark(Timestamp(7_000), Timestamp(7_000)));
+        act(&mut state, Action::SelectMarked);
+        assert_eq!(state.question, Question::default());
     }
 
     #[test]

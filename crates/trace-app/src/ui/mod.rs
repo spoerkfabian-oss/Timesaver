@@ -89,6 +89,12 @@ fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {
         factor,
         x: state.width / 2.0,
     };
+    // One thing after the other, the latest first.
+    let escape = if state.pinned.is_none() && state.question.range.is_some() {
+        Action::SelectFrame(None)
+    } else {
+        Action::Unpin
+    };
     ui.input(|input| {
         // Together with Ctrl these keys change the size of the user interface.
         if input.modifiers.any() && !input.modifiers.shift_only() {
@@ -96,7 +102,7 @@ fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {
         }
         for (key, action) in [
             (Key::Home, Action::ShowAll),
-            (Key::Escape, Action::Unpin),
+            (Key::Escape, escape),
             (Key::ArrowLeft, Action::Move { dx: step, dy: 0.0 }),
             (Key::ArrowRight, Action::Move { dx: -step, dy: 0.0 }),
             (Key::ArrowUp, Action::Move { dx: 0.0, dy: 60.0 }),

@@ -1,8 +1,8 @@
 //! The timeline: a ruler, the zones of all threads and the counters.
 
 use egui::{
-    Align2, Color32, CursorIcon, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
-    Vec2, pos2, vec2,
+    Align2, Color32, CursorIcon, Id, Mesh, Painter, PointerButton, Pos2, Rect, Response, Sense,
+    Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
 use trace_core::search::Hits;
 use trace_core::timeline::{Bar, CounterIndex, Extremes, Lanes};
@@ -10,7 +10,7 @@ use trace_core::{Counter, FrameSeries, Thread, TimeRange};
 use trace_format::Timestamp;
 
 use super::details;
-use super::look::{AREA, LINE, RAISED, TEXT, small_font};
+use super::look::{AREA, LINE, RAISED, SELECTED, TEXT, small_font};
 use crate::document::{CURVE_HEIGHT, Content, Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
 use crate::format::{duration, value};
 use crate::state::{Action, State};
@@ -29,6 +29,9 @@ const MIN_LABEL: f32 = 40.0;
 /// Frame lines closer than this would only make everything grey.
 const MIN_FRAME_LINE: f64 = 4.0;
 
+/// Over everything in the marked time.
+const MARKED: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
+
 const FRAME_COLORS: [Color32; 2] = [Color32::from_gray(62), Color32::from_gray(50)];
 
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -36,6 +39,8 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     // A fixed id: the automatic one could change between the clicks of a double click.
     let response = ui.interact(rect, Id::unique("timeline"), Sense::click_and_drag());
     let (ruler, area) = rect.split_top_bottom_at_y(rect.top() + RULER_HEIGHT);
+    // Above the timeline, which would move otherwise.
+    let on_ruler = ui.interact(ruler, Id::unique("ruler"), Sense::click_and_drag());
     let size = (f64::from(area.width()), f64::from(area.height()));
     if size != (state.width, state.height) {
         let (width, height) = size;
@@ -76,7 +81,10 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         }
     }
 
-    navigate(ui, &response, &canvas, actions);
+    mark(state, ui, &response, &on_ruler, &canvas, actions);
+    draw_marked(state, &canvas, ui.painter(), ruler);
+    let pointer = response.hover_pos().or(on_ruler.hover_pos());
+    navigate(ui, &response, pointer, &canvas, actions);
     if let Some(bar) = hovered
         && !response.dragged()
     {
@@ -389,9 +397,93 @@ fn draw_counter(
     canvas.painter.add(Shape::mesh(mesh));
 }
 
+/// Marks a stretch of time: by dragging on the ruler, or anywhere with the right button.
+fn mark(
+    state: &State,
+    ui: &Ui,
+    response: &Response,
+    on_ruler: &Response,
+    canvas: &Canvas,
+    actions: &mut Vec<Action>,
+) {
+    let marking = on_ruler.dragged() || response.dragged_by(PointerButton::Secondary);
+    if marking {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        let (pressed, now) = ui.input(|input| {
+            let pointer = &input.pointer;
+            (pointer.press_origin(), pointer.interact_pos())
+        });
+        let time = |pos: Pos2| {
+            let x = f64::from(pos.x - canvas.area.left());
+            Timestamp(canvas.view.time_at(x).max(0.0) as u64)
+        };
+        // The view may move in between, so the start is remembered as a time.
+        let from = state.marking.map(|(from, _)| from).or(pressed.map(time));
+        if let (Some(from), Some(to)) = (from, now.map(time))
+            && state.marking != Some((from, to))
+        {
+            actions.push(Action::Mark(from, to));
+        }
+    } else if state.marking.is_some() {
+        actions.push(Action::SelectMarked);
+    } else if on_ruler.clicked() && state.question.range.is_some() {
+        actions.push(Action::SelectFrame(None));
+    }
+    if !marking && on_ruler.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        let help = "Drag to measure a stretch of time. A click removes it";
+        on_ruler.clone().on_hover_text(help);
+    }
+}
+
+/// Shows the marked time with its length.
+fn draw_marked(state: &State, canvas: &Canvas, painter: &Painter, ruler: Rect) {
+    let marked = match state.marking {
+        Some(_) => state.marked(),
+        None => state.question.range,
+    };
+    let Some(range) = marked else {
+        return;
+    };
+    let whole = ruler.union(canvas.area);
+    let painter = painter.with_clip_rect(whole);
+    let columns = canvas.x(range.start)..=canvas.x(range.end);
+    let below = Rect::from_x_y_ranges(columns.clone(), canvas.area.y_range());
+    painter.rect_filled(below, 0.0, MARKED);
+    let above = Rect::from_x_y_ranges(columns, ruler.y_range());
+    painter.rect_filled(above, 0.0, SELECTED);
+    for x in [below.left(), below.right()] {
+        painter.vline(x, whole.y_range(), Stroke::new(1.0, Color32::WHITE));
+    }
+
+    let text = duration(range.duration());
+    let galley = painter.layout_no_wrap(text, small_font(), Color32::WHITE);
+    // In the middle of what is visible, and beside it if it is too narrow.
+    let visible = above.intersect(ruler);
+    if visible.width() < 0.0 {
+        return;
+    }
+    let mut label = Rect::from_center_size(visible.center(), galley.size() + vec2(8.0, 0.0));
+    if visible.width() < label.width() {
+        label = label.translate(vec2(visible.right() - label.left(), 0.0));
+        if label.right() > ruler.right() {
+            label = label.translate(vec2(visible.left() - label.right(), 0.0));
+        }
+        let ground = Rect::from_x_y_ranges(label.x_range(), ruler.y_range());
+        painter.rect_filled(ground, 0.0, SELECTED);
+    }
+    painter.galley(label.min + vec2(4.0, 0.0), galley, Color32::WHITE);
+}
+
 /// Moves and zooms with the mouse.
-fn navigate(ui: &Ui, response: &Response, canvas: &Canvas, actions: &mut Vec<Action>) {
-    if response.dragged() {
+fn navigate(
+    ui: &Ui,
+    response: &Response,
+    pointer: Option<Pos2>,
+    canvas: &Canvas,
+    actions: &mut Vec<Action>,
+) {
+    if response.dragged() && !response.dragged_by(PointerButton::Secondary) {
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         let delta = response.drag_delta();
         if delta != Vec2::ZERO {
@@ -401,7 +493,7 @@ fn navigate(ui: &Ui, response: &Response, canvas: &Canvas, actions: &mut Vec<Act
             });
         }
     }
-    let Some(pointer) = response.hover_pos() else {
+    let Some(pointer) = pointer else {
         return;
     };
     let (wheel, pinch) = ui.input(|input| (input.smooth_scroll_delta(), input.zoom_delta()));

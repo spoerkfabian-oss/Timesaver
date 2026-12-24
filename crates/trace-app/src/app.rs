@@ -76,7 +76,7 @@ impl App {
         }
     }
 
-    fn act(&mut self, action: Action) {
+    pub(crate) fn act(&mut self, action: Action) {
         if let Some(effect) = self.state.apply(action) {
             self.loader.run(effect);
         }

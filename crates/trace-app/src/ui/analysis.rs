@@ -40,13 +40,16 @@ pub(super) fn panel(
         return changes::show(state, document, ui, actions);
     }
     ui.horizontal(|ui| {
-        let title = match state.question.frame {
-            Some(frame) => document.frame_title(frame),
-            None => "Whole trace".to_owned(),
+        let question = state.question;
+        let title = match (question.range, question.frame) {
+            (Some(_), _) => "Marked time".to_owned(),
+            (None, Some(frame)) => document.frame_title(frame),
+            (None, None) => "Whole trace".to_owned(),
         };
         ui.strong(title);
         ui.weak(duration(document.range_of(state.question).duration()));
-        if state.question.frame.is_some() && ui.button("Use whole trace").clicked() {
+        let whole = question.range.is_none() && question.frame.is_none();
+        if !whole && ui.button("Use whole trace").clicked() {
             actions.push(Action::SelectFrame(None));
         }
     });
