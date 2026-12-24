@@ -118,6 +118,7 @@ impl LiveStats {
                     self.add_event(block.thread, event.time, event.kind);
                 }
             }
+            Chunk::Program(_) => {}
             Chunk::End(time) => self.latest = self.latest.max(time),
         }
         let complete = (self.latest.0 / SECOND).saturating_sub(SETTLE_SECONDS);

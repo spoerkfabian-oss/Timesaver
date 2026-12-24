@@ -14,6 +14,7 @@ use trace_format::{ThreadId, Timestamp, WriteError};
 
 use crate::adopted::ThreadToken;
 use crate::drain::{Drainer, NewThread, Once, Sink};
+use crate::program;
 use crate::recorder::{
     self, Clock, FINISHED, RECORDING, Record, RecordKind, Recorder, State, phase,
 };
@@ -127,7 +128,7 @@ impl Session {
     fn spawn(sink: impl Sink, config: Config) -> Result<Self, WriteError> {
         let (new_threads, receiver) = channel();
         let state: State = Arc::new(AtomicU32::new(FINISHED));
-        let mut drainer = Drainer::new(receiver, sink, Arc::clone(&state))?;
+        let mut drainer = Drainer::new(receiver, sink, Arc::clone(&state), program::current())?;
         let clock = Clock::start_now();
         let stop = Arc::new(AtomicBool::new(false));
         let should_stop = Arc::clone(&stop);

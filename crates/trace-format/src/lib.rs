@@ -12,7 +12,9 @@ mod wire;
 mod writer;
 
 pub use error::{ReadError, WriteError};
-pub use event::{Chunk, Color, Event, EventBlock, EventKind, StringDef, ThreadDef, Timestamp};
+pub use event::{
+    Chunk, Color, Event, EventBlock, EventKind, Program, StringDef, ThreadDef, Timestamp,
+};
 pub use ids::{FrameId, StringId, ThreadId, ZoneId};
 pub use layout::{FORMAT_MAJOR, FORMAT_MINOR, MAX_TEXT_BYTES};
 pub use reader::{Ending, TraceReader};

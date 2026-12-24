@@ -107,7 +107,7 @@ int Encode(const char* path)
     std::vector<Event> many;
     for (std::uint64_t i = 0; i < 100001; ++i)
         many.push_back(Event{2000 + i * 3, kKindFrameMark, 0, 0.0});
-    const bool ok = encoder.ok() && encoder.WriteStrings(strings, 3) && encoder.WriteThreads(threads, 2) &&
+    const bool ok = encoder.WriteProgram({long_text, "7"}) && encoder.WriteStrings(strings, 3) && encoder.WriteThreads(threads, 2) &&
                     encoder.WriteEvents(0, 3, first, 4) && encoder.WriteEvents(1, 5, nullptr, 0) &&
                     encoder.WriteEvents(0, 0, many.data(), many.size()) && encoder.Finish(500000);
     std::fclose(file);
@@ -118,6 +118,8 @@ int Encode(const char* path)
 
 int Record(const char* path)
 {
+    timesaver::set_program("Never seen");
+    timesaver::set_program("Gr\xC3\xBC\xC3\x9F" "e", "1.4");
     if (!timesaver::start_file(path))
         return Fail("start_file");
     if (timesaver::start_file(path))
@@ -176,16 +178,16 @@ int Second(const char* path)
 
 // ---- lost --------------------------------------------------------------------------------------
 
-/// Takes the header of a trace and nothing else.
+/// Takes the header of a trace and a program without a name, and nothing else.
 class BrokenOut final : public timesaver::detail::Output {
 public:
-    bool Write(const std::uint8_t*, std::size_t size) override { return size == 16; }
+    bool Write(const std::uint8_t*, std::size_t size) override { return size <= 18; }
 };
 
 int Lost()
 {
     using namespace timesaver::detail;
-    Drainer drainer(std::make_unique<BrokenOut>(), 0);
+    Drainer drainer(std::make_unique<BrokenOut>(), 0, Program{});
     Ring*   rings[] = {new Ring(16, 1, 0, "First"), new Ring(16, 1, 1, "Second"), new Ring(16, 1, 2, "Third")};
     for (Ring* ring : rings)
         drainer.Add(ring);

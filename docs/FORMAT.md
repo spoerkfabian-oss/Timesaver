@@ -12,7 +12,7 @@ A text has at most 4096 bytes. Readers shorten longer ones.
 |---|---|---|
 | magic | 8 bytes | `89 54 52 43 0D 0A 1A 0A` |
 | major | u16 | 1. Readers refuse a higher number. |
-| minor | u16 | 0. Higher numbers only add things that can be ignored. |
+| minor | u16 | 1. Higher numbers only add things that can be ignored. |
 | header length | u32 | 16 to 4096. Readers skip bytes they do not know. |
 
 ## Chunk (16 bytes, then the stored bytes)
@@ -35,6 +35,7 @@ An unknown codec on a known chunk means that the reader is too old for the trace
 | 2 | Threads | records: `varint` length, then `varint` id, `text` name |
 | 3 | Events | `varint` thread id, `varint` base time, `varint` dropped count, then event records |
 | 4 | End | `varint` end time. The last chunk of a properly finished trace. |
+| 5 | Program | `text` name, `text` build (may be empty). Since 1.1. The first chunk, at most one per trace; older traces do not have it. |
 
 ### Ids and names
 - Ids are at most 32 bits. The writer counts them up itself; never use addresses or the thread

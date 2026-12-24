@@ -20,6 +20,7 @@ int main()
         unsigned load : 3;
         unsigned red : 8;
     } bits{5, 80};
+    timesaver::set_program("Game", "7");
     if (timesaver::start_live() || timesaver::start_file("never.trace") || timesaver::is_connected())
         return 1;
     timesaver::register_thread("Main");

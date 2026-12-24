@@ -8,7 +8,7 @@ use crate::layout::{
 };
 use crate::wire::{Cursor, Malformed};
 use crate::{
-    Chunk, Color, Event, EventBlock, EventKind, ReadError, StringDef, StringId, ThreadDef,
+    Chunk, Color, Event, EventBlock, EventKind, Program, ReadError, StringDef, StringId, ThreadDef,
     ThreadId, Timestamp,
 };
 
@@ -134,7 +134,10 @@ impl<R: Read> TraceReader<R> {
             return Ok(Step::Stop(Ending::Damaged));
         }
 
-        if !matches!(tag, tag::STRINGS | tag::THREADS | tag::EVENTS | tag::END) {
+        if !matches!(
+            tag,
+            tag::STRINGS | tag::THREADS | tag::EVENTS | tag::END | tag::PROGRAM
+        ) {
             return if flags & FLAG_REQUIRED != 0 {
                 Err(ReadError::TooNew)
             } else {
@@ -196,6 +199,10 @@ fn decode_chunk(tag: u16, raw: &[u8]) -> Result<Chunk, DecodeError> {
         tag::THREADS => Chunk::Threads(decode_records(cursor, decode_thread)?),
         tag::EVENTS => Chunk::Events(decode_events(cursor)?),
         tag::END => Chunk::End(Timestamp(cursor.varint()?)),
+        tag::PROGRAM => Chunk::Program(Program {
+            name: cursor.text()?,
+            build: cursor.text()?,
+        }),
         _ => return Err(DecodeError::Malformed),
     })
 }

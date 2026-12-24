@@ -66,6 +66,7 @@ fn write(chunks: &[Chunk], compression: Compression) -> Vec<u8> {
             Chunk::Strings(strings) => writer.write_strings(strings).unwrap(),
             Chunk::Threads(threads) => writer.write_threads(threads).unwrap(),
             Chunk::Events(b) => writer.write_events(b.thread, b.dropped, &b.events).unwrap(),
+            Chunk::Program(program) => writer.write_program(program).unwrap(),
             Chunk::End(end) => return writer.finish(*end).unwrap(),
         }
     }
@@ -99,7 +100,7 @@ fn plain_chunk(tag: u16, flags: u8, raw: &[u8]) -> Vec<u8> {
     raw_chunk(tag, 0, flags, raw.len() as u32, raw)
 }
 
-const HEADER: [u8; 16] = *b"\x89TRC\r\n\x1a\n\x01\0\0\0\x10\0\0\0";
+const HEADER: [u8; 16] = *b"\x89TRC\r\n\x1a\n\x01\0\x01\0\x10\0\0\0";
 
 #[test]
 fn everything_survives_a_round_trip() {
@@ -393,6 +394,7 @@ fn pieces_taken_from_the_output_add_up_to_the_same_trace() {
             Chunk::Strings(strings) => writer.write_strings(&strings).unwrap(),
             Chunk::Threads(threads) => writer.write_threads(&threads).unwrap(),
             Chunk::Events(b) => writer.write_events(b.thread, b.dropped, &b.events).unwrap(),
+            Chunk::Program(program) => writer.write_program(&program).unwrap(),
             Chunk::End(end) => {
                 pieces.push(writer.finish(end).unwrap());
                 break;
@@ -402,4 +404,23 @@ fn pieces_taken_from_the_output_add_up_to_the_same_trace() {
     }
     assert_eq!(pieces.len(), 5);
     assert_eq!(pieces.concat(), write(&sample_chunks(), Compression::Lz4));
+}
+
+#[test]
+fn the_program_is_written_with_its_build() {
+    let mut chunks = sample_chunks();
+    let program = Program {
+        name: "Größe".into(),
+        build: "1.4".into(),
+    };
+    chunks.insert(0, Chunk::Program(program));
+    for compression in [Compression::None, Compression::Lz4] {
+        let bytes = write(&chunks, compression);
+        assert_eq!(read(&bytes).unwrap(), (chunks.clone(), Ending::Clean));
+    }
+    // Later versions may add more to it.
+    let mut bytes = write(&[Chunk::End(Timestamp(0))], Compression::None)[..16].to_vec();
+    bytes.extend(raw_chunk(5, 0, 0, 6, b"\x01a\x01b??"));
+    let (chunks, _) = read(&bytes).unwrap();
+    assert!(matches!(&chunks[..], [Chunk::Program(p)] if (&*p.name, &*p.build) == ("a", "b")));
 }

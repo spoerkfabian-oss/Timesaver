@@ -14,7 +14,7 @@ use crate::document::{Document, LANE_HEIGHT};
 use crate::limits;
 use crate::loading::Source;
 use crate::recording::{Recording, RecordingId};
-use crate::stream::{Status, Update};
+use crate::stream::{Program, Status, Update};
 use crate::update::{UpdateAction, UpdateEffect, Updates};
 use crate::view::{Limits, View};
 
@@ -91,7 +91,9 @@ pub(crate) enum Action {
     StopLive,
     /// News of the live view with this number.
     LiveUpdate(u64, Update),
-    /// Keep the newest moment in view, also if it belongs to a newer recording.
+    /// Show this program of the live view.
+    ShowProgram(u32),
+    /// Keep the newest moment in view, also if the program has started again since.
     Follow,
     /// About a newer version of this program.
     Update(UpdateAction),
@@ -121,6 +123,8 @@ pub(crate) enum Effect {
     StartLive(u64),
     /// End the live view, but deliver what has arrived.
     StopLive,
+    /// The live view should make new pictures of this program.
+    Watch(u32),
     /// Answer a question about a trace.
     Analyse(u64, Arc<Document>, Question),
     PickBefore,
@@ -226,17 +230,57 @@ const LIVE_GAP: f64 = 0.02;
 /// The live view.
 #[derive(Debug)]
 pub(crate) struct Live {
-    /// Whether a program is connected.
+    /// Whether the program that is shown is connected.
     pub(crate) running: bool,
+    /// Whether no program at all is connected.
+    pub(crate) waiting: bool,
     /// How many nanoseconds are visible while the view follows the newest moment. `None` while the
     /// user looks at something else.
     pub(crate) follow: Option<f64>,
     /// The user has ended it, and the last data are on their way.
     pub(crate) stopping: bool,
-    /// The recording that is shown.
-    recording: Option<u32>,
-    /// A newer recording. It waits while the user looks at something in the one that is shown.
-    pub(crate) newer: Option<(u32, Arc<Document>)>,
+}
+
+/// The programs of the latest live view. They stay after it has ended.
+#[derive(Debug, Default)]
+pub(crate) struct Programs {
+    /// In the order they connected.
+    pub(crate) list: Vec<Program>,
+    /// The id of the one that is shown.
+    pub(crate) shown: Option<u32>,
+    /// Its name. The list forgets it once the program starts again.
+    name: String,
+    /// The latest program that could be shown so far.
+    seen: u32,
+}
+
+impl Programs {
+    fn get(&self, id: u32) -> Option<&Program> {
+        self.list.iter().find(|program| program.id == id)
+    }
+
+    /// Whether the program that is shown is connected.
+    fn is_running(&self) -> bool {
+        let shown = self.shown.and_then(|id| self.get(id));
+        shown.is_some_and(|program| program.connected)
+    }
+
+    /// The latest program that has something to show.
+    fn latest(&self) -> Option<&Program> {
+        self.list
+            .iter()
+            .rev()
+            .find(|program| program.document.is_some())
+    }
+
+    /// The same program as the one that is shown, if that has ended and was started again.
+    pub(crate) fn newer(&self) -> Option<u32> {
+        let shown = self.shown.filter(|_| !self.is_running())?;
+        let latest = self.list.iter().rfind(|program| {
+            program.id > shown && program.document.is_some() && program.name == self.name
+        });
+        latest.map(|program| program.id)
+    }
 }
 
 /// Everything the window shows.
@@ -273,6 +317,9 @@ pub(crate) struct State {
     pub(crate) flame_focus: Option<usize>,
     /// The live view, while it is on.
     pub(crate) live: Option<Live>,
+    pub(crate) programs: Programs,
+    /// Traces that are not needed any more. Freeing them takes a while.
+    garbage: Vec<Arc<Document>>,
     pub(crate) updates: Updates,
     /// The recording that is being written to a file.
     pub(crate) saving: Option<RecordingId>,
@@ -291,6 +338,8 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            programs: Programs::default(),
+            garbage: Vec::new(),
             document: None,
             view: View {
                 start_ns: 0.0,
@@ -336,7 +385,10 @@ impl State {
             Action::Loaded(request, result) if request == self.request => {
                 self.loading = None;
                 match result {
-                    Ok(document) => return self.show(document),
+                    Ok(document) => {
+                        self.forget_programs();
+                        self.show(document);
+                    }
                     Err(error) => self.error = Some(error),
                 }
             }
@@ -509,10 +561,10 @@ impl State {
                 self.live = Some(Live {
                     running: false,
                     follow: None,
+                    waiting: true,
                     stopping: false,
-                    recording: None,
-                    newer: None,
                 });
+                self.forget_programs();
                 return Some(Effect::StartLive(self.request));
             }
             Action::StopLive => {
@@ -520,14 +572,12 @@ impl State {
                 return Some(Effect::StopLive);
             }
             Action::LiveUpdate(number, update) => return self.update_live(number, update),
+            Action::ShowProgram(id) => return self.show_program(id),
             Action::Follow => {
                 let live = self.live.as_mut()?;
                 live.follow = Some(LIVE_SPAN_NS);
-                if let Some((recording, document)) = live.newer.take() {
-                    live.recording = Some(recording);
-                    let old = self.show(document);
-                    self.follow();
-                    return old;
+                if let Some(newer) = self.programs.newer() {
+                    return self.show_program(newer);
                 }
                 self.follow();
             }
@@ -673,7 +723,10 @@ impl State {
 
     /// Work that is due after an action. Call it until there is none.
     pub(crate) fn next_effect(&mut self) -> Option<Effect> {
-        self.next_search().or_else(|| self.next_comparison())
+        let garbage = self.garbage.pop().map(Effect::Discard);
+        garbage
+            .or_else(|| self.next_search())
+            .or_else(|| self.next_comparison())
     }
 
     /// The frame series that the chart shows: the one that the user has chosen, or else the first
@@ -812,7 +865,7 @@ impl State {
         Effect::Load(self.request, source)
     }
 
-    fn show(&mut self, document: Arc<Document>) -> Option<Effect> {
+    fn show(&mut self, document: Arc<Document>) {
         let range = document.first_view();
         self.limits.update(&document);
         let kept = self.shows_before();
@@ -840,31 +893,34 @@ impl State {
         // The same goes for the limit, which stays.
         self.tab = self
             .tab
-            .filter(|tab| matches!(tab, Tab::Changes | Tab::Limit));
+            .filter(|tab| matches!(tab, Tab::Changes | Tab::Limit | Tab::Programs));
         self.comparison.restart();
         self.saved = None;
-        old.map(Effect::Discard)
+        self.garbage.extend(old);
     }
 
     fn update_live(&mut self, number: u64, update: Update) -> Option<Effect> {
         let live = self.live.as_mut().filter(|_| number == self.request);
         let Some(live) = live else {
             // The user has asked for something else since.
-            return update.document.map(|(_, old)| Effect::Discard(old));
+            self.garbage
+                .extend(update.programs.into_iter().filter_map(|one| one.document));
+            return None;
         };
-        live.running = update.status == Status::Running;
-        let effect = match update.document {
-            Some((recording, document)) if live.recording == Some(recording) => self.grow(document),
-            Some(newer) => {
-                let undisturbed = live.recording.is_none() || live.follow.is_some();
-                live.newer = Some(newer);
-                if undisturbed {
-                    self.apply(Action::Follow)
-                } else {
-                    None
-                }
-            }
-            None => None,
+        live.waiting = update.status == Status::Waiting;
+        self.programs.list = update.programs;
+        live.running = self.programs.is_running();
+        // Without a program, or once it has ended, the next one that starts is shown by itself,
+        // unless the user is looking at something.
+        let undisturbed = self.programs.shown.is_none() || (live.follow.is_some() && !live.running);
+        let latest = self.programs.latest().map_or(0, |program| program.id);
+        let new = latest > self.programs.seen;
+        self.programs.seen = self.programs.seen.max(latest);
+        let shown = self.programs.shown.and_then(|id| self.programs.get(id));
+        let effect = match shown.and_then(|program| program.document.clone()) {
+            _ if new && undisturbed => self.show_program(latest),
+            Some(document) if !self.shows(&document) => self.grow(document),
+            _ => None,
         };
         match update.status {
             Status::Waiting | Status::Running => {}
@@ -875,6 +931,31 @@ impl State {
             }
         }
         effect
+    }
+
+    /// Shows another program and its newest moment.
+    fn show_program(&mut self, id: u32) -> Option<Effect> {
+        let program = self.programs.get(id)?;
+        let document = Arc::clone(program.document.as_ref()?);
+        self.programs.name = program.name.clone();
+        self.programs.shown = Some(id);
+        self.show(document);
+        let live = self.live.as_mut()?;
+        live.running = self.programs.is_running();
+        live.follow = Some(LIVE_SPAN_NS);
+        self.follow();
+        Some(Effect::Watch(id))
+    }
+
+    fn forget_programs(&mut self) {
+        let programs = mem::take(&mut self.programs);
+        let documents = programs.list.into_iter().filter_map(|one| one.document);
+        self.garbage.extend(documents);
+    }
+
+    fn shows(&self, document: &Arc<Document>) -> bool {
+        let shown = self.document.as_ref();
+        shown.is_some_and(|shown| Arc::ptr_eq(shown, document))
     }
 
     /// Replaces the trace by a longer version of itself. Everything the user has chosen stays.
@@ -958,6 +1039,18 @@ pub(crate) mod tests {
         assert!(state.apply(action).is_none());
     }
 
+    /// An action after which one trace is not needed any more.
+    fn act_and_free(state: &mut State, action: Action) {
+        act(state, action);
+        assert!(matches!(state.next_effect(), Some(Effect::Discard(_))));
+    }
+
+    /// An action that shows the program with this id.
+    fn act_and_watch(state: &mut State, action: Action, program: u32) {
+        let effect = state.apply(action);
+        assert!(matches!(effect, Some(Effect::Watch(id)) if id == program));
+    }
+
     const ZONE: ZoneId = ZoneId {
         thread: ThreadId(0),
         index: 3,
@@ -978,8 +1071,7 @@ pub(crate) mod tests {
         );
         assert!(state.apply(Action::Open("a.trace".into())).is_some());
         assert_eq!(state.pinned, Some(ZONE));
-        let effect = state.apply(Action::Loaded(2, Ok(demo().into())));
-        assert!(matches!(effect, Some(Effect::Discard(_))));
+        act_and_free(&mut state, Action::Loaded(2, Ok(demo().into())));
         assert_eq!((state.view, state.pinned), (first, None));
     }
 
@@ -1069,7 +1161,7 @@ pub(crate) mod tests {
         assert_eq!(state.flame_focus, None);
 
         assert!(state.apply(Action::LoadDemo).is_some());
-        assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
+        act_and_free(&mut state, Action::Loaded(2, Ok(demo().into())));
         assert_eq!(state.question, Question::default());
     }
 
@@ -1112,7 +1204,7 @@ pub(crate) mod tests {
         act(&mut state, Action::Search("Shadows".into()));
         let old = found(&mut state);
         assert!(state.apply(Action::LoadDemo).is_some());
-        assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
+        act_and_free(&mut state, Action::Loaded(2, Ok(demo().into())));
         let new = found(&mut state);
         act(&mut state, old);
         assert!(state.searching());
@@ -1157,10 +1249,27 @@ pub(crate) mod tests {
         assert!((width(&state) - state.width * MAX_HIT).abs() < 0.5);
     }
 
+    fn program(id: u32, name: &str, document: Document, connected: bool) -> Program {
+        Program {
+            id,
+            name: name.to_owned(),
+            title: name.to_owned(),
+            connected,
+            frames: Vec::new(),
+            dropped: 0,
+            document: Some(Arc::new(document)),
+        }
+    }
+
     pub(crate) fn update(recording: u32, document: Document, status: Status) -> Update {
         Update {
+            programs: vec![program(
+                recording,
+                "Game",
+                document,
+                status == Status::Running,
+            )],
             status,
-            document: Some((recording, Arc::new(document))),
         }
     }
 
@@ -1172,7 +1281,7 @@ pub(crate) mod tests {
             Some(Effect::StartLive(1))
         ));
         let news = update(1, growing(1_000, false), Status::Running);
-        act(&mut state, Action::LiveUpdate(1, news));
+        act_and_watch(&mut state, Action::LiveUpdate(1, news), 1);
         state
     }
 
@@ -1297,12 +1406,12 @@ pub(crate) mod tests {
         assert!(state.shows_before() && state.next_effect().is_none());
 
         assert!(state.apply(Action::LoadDemo).is_some());
-        assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
+        act_and_free(&mut state, Action::Loaded(2, Ok(demo().into())));
         assert_eq!(state.tab, Some(Tab::Changes));
         let old = compared(&mut state);
         // Another recording arrives before the answer.
         assert!(state.apply(Action::LoadDemo).is_some());
-        assert!(state.apply(Action::Loaded(3, Ok(demo().into()))).is_some());
+        act_and_free(&mut state, Action::Loaded(3, Ok(demo().into())));
         let new = compared(&mut state);
         act(&mut state, old);
         assert!(state.comparison.changes.is_none());
@@ -1382,7 +1491,7 @@ pub(crate) mod tests {
         act(&mut state, Action::LiveUpdate(1, news));
         assert_eq!([0, 1].map(|series| count(&state, series)), [0, 1_500]);
         let news = update(2, growing(20, false), Status::Running);
-        assert!(state.apply(Action::LiveUpdate(1, news)).is_some());
+        act_and_watch(&mut state, Action::LiveUpdate(1, news), 2);
         assert_eq!(count(&state, 0), 20);
         // Exactly the limit is not too long.
         act(&mut state, Action::SetLimit(0, Some(10_000_000)));
@@ -1408,7 +1517,7 @@ pub(crate) mod tests {
         act(&mut state, Action::SetLimit(0, Some(5)));
         assert_eq!(name(&state), "Audio");
         let news = update(2, growing(20, true), Status::Running);
-        assert!(state.apply(Action::LiveUpdate(1, news)).is_some());
+        act_and_watch(&mut state, Action::LiveUpdate(1, news), 2);
         assert_eq!((state.tab, state.series), (Some(Tab::Limit), None));
         assert_eq!(name(&state), "Tick");
     }
@@ -1443,15 +1552,20 @@ pub(crate) mod tests {
         let news = |recording: usize, frames| {
             let mut document = growing(frames, false);
             document.recording = spool[recording].snapshot();
-            let news = update(recording as u32, document, Status::Running);
+            let news = update(recording as u32 + 1, document, Status::Running);
             Action::LiveUpdate(1, news)
         };
-        act(&mut state, news(0, 10));
+        act_and_watch(&mut state, news(0, 10), 1);
         act(&mut state, Action::KeepAsBefore);
         act(&mut state, news(0, 500));
         assert!(state.shows_before());
         act(&mut state, Action::Follow);
-        assert!(state.apply(news(1, 5)).is_some());
+        let mut last = news(0, 500);
+        if let Action::LiveUpdate(_, update) = &mut last {
+            update.programs[0].connected = false;
+        }
+        act(&mut state, last);
+        act_and_watch(&mut state, news(1, 5), 2);
         assert!(!state.shows_before());
         let zones = |document: &Option<Arc<Document>>| document.as_ref().unwrap().zones;
         assert_eq!(zones(&state.comparison.before), 501);
@@ -1577,14 +1691,14 @@ pub(crate) mod tests {
             let news = update(number, growing(1_000, false), Status::Waiting);
             Action::LiveUpdate(1, news)
         };
-        assert!(matches!(state.apply(news(2)), Some(Effect::Discard(_))));
+        act_and_watch(&mut state, news(2), 2);
+        assert!(matches!(state.next_effect(), Some(Effect::Discard(_))));
         // Something the user looks at stays until they want to see the new recording.
         act(&mut state, Action::Pin(ZONE));
         act(&mut state, news(3));
         assert_eq!(state.pinned, Some(ZONE));
-        assert!(state.live.as_ref().unwrap().newer.is_some());
-        let effect = state.apply(Action::Follow);
-        assert!(matches!(effect, Some(Effect::Discard(_))));
+        assert!(state.programs.newer().is_some());
+        act_and_watch(&mut state, Action::Follow, 3);
         assert_eq!(state.pinned, None);
         assert!((end_x(&state) - 980.0).abs() < 0.1);
         let live = state.live.as_ref().unwrap();
@@ -1592,11 +1706,60 @@ pub(crate) mod tests {
 
         let failed = Update {
             status: Status::Failed("full".to_owned()),
-            document: None,
+            programs: Vec::new(),
         };
         act(&mut state, Action::LiveUpdate(1, failed));
         assert!(state.live.is_none() && state.document.is_some());
         assert_eq!(state.error.as_deref(), Some("full"));
+    }
+
+    /// Three programs with 10, 20 and 30 frames. The first one says whether it is connected.
+    fn three(first: bool) -> Action {
+        let programs = vec![
+            program(1, "Game", growing(10, false), first),
+            program(2, "Synth", growing(20, false), true),
+            program(3, "Game", growing(30, false), true),
+        ];
+        let status = Status::Running;
+        Action::LiveUpdate(1, Update { status, programs })
+    }
+
+    #[test]
+    fn programs_that_run_at_the_same_time_are_shown_one_by_one() {
+        let zones = |state: &State| state.document.as_ref().unwrap().zones;
+        let mut state = with_live();
+        act(&mut state, Action::OpenTab(Some(Tab::Programs)));
+        // Others that connect do not take over, also not once this one has ended.
+        act(&mut state, three(true));
+        assert_eq!((state.programs.shown, zones(&state)), (Some(1), 11));
+        act(&mut state, three(false));
+        assert_eq!(state.programs.shown, Some(1));
+        assert!(!state.live.as_ref().unwrap().running);
+
+        act(&mut state, Action::Pin(ZONE));
+        act_and_watch(&mut state, Action::ShowProgram(2), 2);
+        assert_eq!((state.programs.shown, zones(&state)), (Some(2), 21));
+        let live = state.live.as_ref().unwrap();
+        assert!(live.running && live.follow.is_some() && state.pinned.is_none());
+        assert_eq!(state.tab, Some(Tab::Programs));
+        act(&mut state, Action::ShowProgram(9));
+        assert_eq!(state.programs.shown, Some(2));
+
+        // All stay after the end, until something else is opened.
+        let Action::LiveUpdate(_, mut last) = three(false) else {
+            panic!("no update")
+        };
+        last.status = Status::Stopped;
+        act(&mut state, Action::LiveUpdate(1, last));
+        while state.next_effect().is_some() {}
+        act(&mut state, Action::ShowProgram(3));
+        assert!(state.live.is_none() && zones(&state) == 31);
+        while state.next_effect().is_some() {}
+        assert!(state.apply(Action::LoadDemo).is_some());
+        act(&mut state, Action::Loaded(2, Ok(demo().into())));
+        assert!(state.programs.list.is_empty() && state.programs.shown.is_none());
+        let freed = std::iter::from_fn(|| state.next_effect()).count();
+        assert_eq!(freed, 4);
     }
 
     #[test]
@@ -1618,8 +1781,7 @@ pub(crate) mod tests {
         assert!(state.live.is_none());
         // News that were on their way are ignored.
         let news = update(1, growing(5, false), Status::Running);
-        let effect = state.apply(Action::LiveUpdate(1, news));
-        assert!(matches!(effect, Some(Effect::Discard(_))));
+        act_and_free(&mut state, Action::LiveUpdate(1, news));
         assert_eq!(state.loading, Some(Source::Demo));
     }
 
@@ -1632,7 +1794,7 @@ pub(crate) mod tests {
             document.recording = Spool::new().snapshot();
             Action::LiveUpdate(1, update(number, document, Status::Running))
         };
-        act(&mut state, news(1));
+        act_and_watch(&mut state, news(1), 1);
         // A newer recording waits, because the user looks at something.
         act(&mut state, Action::Pin(ZONE));
         act(&mut state, news(2));
@@ -1643,7 +1805,7 @@ pub(crate) mod tests {
         assert!(Arc::ptr_eq(&picked, &shown));
 
         // It arrives while the dialog is open, and the old one is still saved.
-        assert!(state.apply(Action::Follow).is_some());
+        act_and_watch(&mut state, Action::Follow, 2);
         let effect = state.apply(Action::SaveTo(picked, "a.trace".into()));
         let Some(Effect::Save(saving, path)) = effect else {
             panic!("not saving")
@@ -1678,7 +1840,7 @@ pub(crate) mod tests {
         assert_eq!(state.saved.as_deref(), Some("e.trace"));
         assert!(state.apply(Action::Save("f.trace".into())).is_some());
         assert!(state.apply(Action::LoadDemo).is_some());
-        assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
+        act_and_free(&mut state, Action::Loaded(2, Ok(demo().into())));
         act(&mut state, Action::Saved(Ok("f.trace".into())));
         assert_eq!(state.saved, None);
     }

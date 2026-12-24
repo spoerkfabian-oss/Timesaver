@@ -6,6 +6,7 @@ use trace_core::stats::{compare, frame_closest_to, frame_stats, longest_frame, t
 use trace_core::{FrameSeries, Trace};
 use trace_format::Ending;
 
+use crate::document::program_title;
 use crate::format::duration;
 
 const ROWS: usize = 10;
@@ -39,6 +40,9 @@ fn write_report(out: &mut String, trace: &Trace) -> fmt::Result {
         )?;
     }
 
+    if let Some(program) = &trace.program {
+        writeln!(out, "Program: {}", program_title(Some(program)))?;
+    }
     writeln!(out, "Length: {}", duration(trace.range().duration()))?;
     writeln!(out, "\nThreads")?;
     for thread in &trace.threads {

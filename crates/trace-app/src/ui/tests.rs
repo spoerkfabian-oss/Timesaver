@@ -374,6 +374,74 @@ fn live_shows_a_running_program_and_keeps_it_afterwards() {
 }
 
 #[test]
+fn live_lists_several_programs_and_shows_the_one_that_is_clicked() {
+    use trace_core::TraceBuilder;
+    use trace_core::live::FrameLine;
+    use trace_format::{Chunk, Program as Measured};
+
+    use crate::stream::{Program, Status, Update};
+
+    let program = |id, name: &str, frames| {
+        let mut builder = TraceBuilder::default();
+        let measured = Measured {
+            name: name.to_owned(),
+            build: "7".to_owned(),
+        };
+        builder.add(Chunk::Program(measured)).unwrap();
+        let title = format!("{name} 7");
+        let trace = builder.finish(trace_format::Ending::Clean);
+        Program {
+            id,
+            name: name.to_owned(),
+            connected: true,
+            frames,
+            dropped: 0,
+            document: Some(Document::new(title.clone(), trace).into()),
+            title,
+        }
+    };
+    let line = |series: &str, median, spikes| FrameLine {
+        series: series.to_owned(),
+        thread: "Main".to_owned(),
+        count: 60,
+        median,
+        max: 40_000_000,
+        spikes,
+    };
+    let mut window = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    window.app.loader.set_port(0);
+    click_button(&mut window, "Live");
+    let programs = vec![
+        program(1, "Synth", vec![line("Audio block", 2_000_000, 0)]),
+        program(2, "Game", vec![line("Frame", 16_000_000, 3)]),
+        program(3, "Game", Vec::new()),
+    ];
+    let status = Status::Running;
+    // The number of the request that "Live" has made.
+    let news = Action::LiveUpdate(1, Update { status, programs });
+    window.app.act(news);
+    window.frame(Vec::new(), None);
+    // The latest one is shown first.
+    assert!(shows(&window, "• Live") && window.button("Show new recording").is_none());
+    assert_eq!(state(&window).programs.shown, Some(3));
+
+    click_button(&mut window, "Programs (3)");
+    assert!(shows(&window, "Audio block"), "{:?}", window.texts());
+    click_button(
+        &mut window,
+        "Synth 7: • Live, Audio block, typical 2.00 ms, longest 40.00 ms, 0 spikes",
+    );
+    assert_eq!(state(&window).programs.shown, Some(1));
+    assert_eq!(document(&window).title, "Synth 7");
+    // Two with the same name are told apart. The page stays open.
+    click_button(
+        &mut window,
+        "Game 7 #2: • Live, –, typical –, longest –, 0 spikes",
+    );
+    assert_eq!(state(&window).programs.shown, Some(3));
+}
+
+#[test]
 fn live_explains_a_port_in_use() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let mut program = with_demo();

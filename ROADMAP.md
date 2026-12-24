@@ -64,3 +64,9 @@ Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
 - [x] Compare two recordings: what became faster or slower
 - [x] Measure a stretch of time chosen with the mouse, also in "Top 10" and "Flame graph"
 - [x] Live view: a limit for frames, with a clickable list of all that were too long
+
+## Phase 7 – Every program, always
+Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
+- [x] Several programs at once, each recorded by itself, with name and build, and a list to choose from
+- [ ] Crash memory: a program keeps its last 30 seconds and saves them after a crash or on demand, also without
+      the viewer. Measure memory and time first

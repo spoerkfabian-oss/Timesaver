@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use trace_format::{
-    Chunk, Color, Ending, Event, EventBlock, EventKind, StringId, ThreadId, Timestamp, ZoneId,
+    Chunk, Color, Ending, Event, EventBlock, EventKind, Program, StringId, ThreadId, Timestamp,
+    ZoneId,
 };
 
 use crate::{Counter, FrameSeries, Name, Sample, Thread, Trace, Zone};
@@ -19,6 +20,7 @@ pub struct TooLarge;
 /// Collects chunks and turns them into a [`Trace`].
 #[derive(Clone, Debug, Default)]
 pub struct TraceBuilder {
+    program: Option<Program>,
     texts: HashMap<StringId, (String, Option<Color>)>,
     threads: Vec<ThreadState>,
     /// Position of each thread in `threads`.
@@ -55,6 +57,7 @@ impl TraceBuilder {
                 }
             }
             Chunk::Events(block) => self.add_events(block)?,
+            Chunk::Program(program) => self.program = Some(program),
             Chunk::End(time) => self.end = self.end.max(time),
         }
         Ok(())
@@ -126,6 +129,7 @@ impl TraceBuilder {
         counters.sort_by_cached_key(|counter| (text(counter.name), counter.name));
 
         Trace {
+            program: self.program,
             threads,
             thread_positions: self.thread_positions,
             frame_series,

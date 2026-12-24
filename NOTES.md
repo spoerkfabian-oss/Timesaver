@@ -74,6 +74,14 @@
 - 2026-12-24: A limit belongs to the name of the frames, so it stays for the next recording until the window closes.
   A frame lasts until the next one begins. So for audio the limit shows blocks that came late, not how long the
   calculation took. The live list follows its end to show the newest; after scrolling up it holds still.
+- 2026-12-24: Format 1.1: a new chunk "Program" with name and build (owner's decision). Older viewers skip it, and
+  older recordings stay readable.
+- 2026-12-24: The live view records up to 16 programs at the same time, each by itself. A program that starts again
+  replaces its own ended recording (same name). The view changes by itself only when the shown program has ended and
+  a new one starts; other running programs never take over.
+- 2026-12-24: The 10 million events are shared by all programs. Before the live view stops, it forgets ended
+  programs that are not shown, oldest first.
+- 2026-12-24: `trace-app live` still takes one program at a time, because its text would mix.
 
 ## Known issues
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has
@@ -85,6 +93,7 @@
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
+- A limit for frames counts for all programs whose frames have the same name.
 - The live view in the window stops after 10 million events (hours for a small program, much less for a busy one), to
   protect the memory. "Live" starts a new recording.
 - The save dialog of the system has not been tried on a real computer yet, only a made-up one in tests.

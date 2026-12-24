@@ -60,7 +60,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | "Limit" | set how long a frame or audio block may take; all that took longer are listed, also live. Click one to see it |
 | Type a name into "Search" (Ctrl + F) | highlight all bars with that name; Enter and Shift + Enter jump from one to the next |
 | Home, arrow keys, + and - | show everything, move, zoom |
-| "Live" | watch a program while it runs, see below |
+| "Live" | watch one or more programs while they run, see below |
 | "Open…", or drop a file on the window | open a `.trace` file |
 | "Help" | see the build number, look for a newer version |
 
@@ -99,11 +99,11 @@ with `--features profiling`:
 profiling = ["dep:trace-client"]
 
 [dependencies]
-trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", branch = "main", optional = true }
+trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", tag = "build-13", optional = true }
 ```
 
-There are no fixed versions yet. `Cargo.lock` remembers the exact state, and `cargo update -p trace-client`
-fetches the newest one.
+The tag is a [release](https://github.com/spoerkfabian-oss/Timesaver/releases). Take the newest number; to
+update, change it. Any viewer can read recordings of older builds.
 
 A small module keeps the rest of your code free of `#[cfg]`. Without the feature nothing is left of it:
 
@@ -127,6 +127,7 @@ Start a session once, register each thread before its loop, then record. This is
 without the module. The documentation of the crate has a full example:
 
 ```rust
+trace_client::set_program("My game", "1.4"); // optional: name and build, shown by the viewer
 let session = trace_client::Session::start("my.trace")?;
 session.handle().register_thread("Main");
 {
@@ -160,6 +161,14 @@ The view follows the newest moment. Move, pin a bar or select a frame to look at
 "Follow" goes back to the newest moment. If your program starts again meanwhile, what you look at stays
 until you click "Show new recording". Your own program streams with `Session::live()` instead of
 `Session::start("my.trace")`.
+
+Several programs at once are recorded separately. Click "Programs" to see all of them with the frame times of
+the last second; a click on a row shows that program. Programs that have ended stay in the list until they start
+again. To try it, start the pretend game twice with different names (30 seconds each):
+
+```bash
+cargo run --release -p trace-client --example live_demo -- 30 "Second game"
+```
 
 "Save…" keeps the recording that is shown in a file, while it runs or afterwards. "Open…" shows it again.
 
