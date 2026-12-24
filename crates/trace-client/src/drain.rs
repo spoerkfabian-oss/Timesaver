@@ -7,8 +7,8 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use trace_format::{
-    Color, Compression, Event, EventKind, StringDef, StringId, ThreadDef, ThreadId, Timestamp,
-    TraceWriter, WriteError,
+    Color, Compression, Event, EventKind, Program, StringDef, StringId, ThreadDef, ThreadId,
+    Timestamp, TraceWriter, WriteError,
 };
 
 use crate::Name;
@@ -19,6 +19,8 @@ use crate::ring::Consumer;
 
 /// A thread's events are written once this many are waiting (roughly 50 KB).
 const EVENTS_PER_BLOCK: usize = 8192;
+/// How often the background thread empties the buffers.
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Time between two connection attempts of a live session.
 pub(crate) const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -111,6 +113,7 @@ pub(crate) struct Drainer<S: Sink> {
     new_threads: Receiver<NewThread>,
     sources: Vec<Source>,
     names: Names,
+    program: Program,
     sink: S,
     /// The current output; `None` while a live session has no connection.
     writer: Option<TraceWriter<S::Output>>,
@@ -132,18 +135,22 @@ impl<S: Sink> Drainer<S> {
         new_threads: Receiver<NewThread>,
         mut sink: S,
         state: State,
+        program: Program,
     ) -> Result<Self, WriteError> {
         let writer = if sink.reconnects() {
             state.store(WAITING, Ordering::Relaxed);
             None
         } else {
             state.store(RECORDING, Ordering::Relaxed);
-            Some(TraceWriter::new(sink.open()?, Compression::Lz4)?)
+            let mut writer = TraceWriter::new(sink.open()?, Compression::Lz4)?;
+            writer.write_program(&program)?;
+            Some(writer)
         };
         Ok(Self {
             new_threads,
             sources: Vec::new(),
             names: Names::default(),
+            program,
             sink,
             writer,
             state,
@@ -151,6 +158,14 @@ impl<S: Sink> Drainer<S> {
             last_time: Timestamp(0),
             error: None,
         })
+    }
+
+    /// How long the background thread may sleep. While nobody watches there is nothing to empty, so
+    /// it does not wake the computer before the next connection attempt.
+    pub(crate) fn pause(&self, now: Instant) -> Duration {
+        let next = self.next_attempt.filter(|_| self.writer.is_none());
+        let wait = next.map_or(POLL_INTERVAL, |next| next.saturating_duration_since(now));
+        wait.max(POLL_INTERVAL)
     }
 
     /// Whether a live session has a connection now (always true for a file without errors).
@@ -214,7 +229,7 @@ impl<S: Sink> Drainer<S> {
         let Ok(mut writer) = TraceWriter::new(output, Compression::Lz4) else {
             return;
         };
-        // Each connection is a whole trace: it learns every thread and, before their first use,
+        // Each connection is a whole trace: it learns the program, every thread and, before their first use,
         // every name again.
         let threads: Vec<ThreadDef> = self
             .sources
@@ -224,7 +239,11 @@ impl<S: Sink> Drainer<S> {
                 name: source.name.clone(),
             })
             .collect();
-        if writer.write_threads(&threads).is_err() {
+        let program = writer.write_program(&self.program);
+        if program
+            .and_then(|()| writer.write_threads(&threads))
+            .is_err()
+        {
             return;
         }
         self.names.written = 0;
@@ -360,6 +379,19 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use trace_format::{Chunk, Ending, EventBlock, TraceReader};
 
+    fn program() -> Program {
+        Program {
+            name: "Game".to_owned(),
+            build: "7".to_owned(),
+        }
+    }
+
+    /// Takes away the first chunk, which has to say which program it is.
+    fn without_program(mut chunks: Vec<Chunk>) -> Vec<Chunk> {
+        assert_eq!(chunks.first(), Some(&Chunk::Program(program())));
+        chunks.split_off(1)
+    }
+
     fn recording() -> State {
         Arc::new(AtomicU32::new(RECORDING))
     }
@@ -388,7 +420,7 @@ mod tests {
 
     fn chunks(bytes: &[u8]) -> Vec<Chunk> {
         let mut reader = TraceReader::new(bytes).unwrap();
-        std::iter::from_fn(|| reader.next_chunk().unwrap()).collect()
+        without_program(std::iter::from_fn(|| reader.next_chunk().unwrap()).collect())
     }
 
     fn blocks(chunks: &[Chunk]) -> Vec<&EventBlock> {
@@ -402,7 +434,8 @@ mod tests {
     #[test]
     fn definitions_come_first_and_equal_texts_share_an_id() {
         let (sender, receiver) = channel();
-        let mut drainer = Drainer::new(receiver, Once(Some(Vec::new())), recording()).unwrap();
+        let mut drainer =
+            Drainer::new(receiver, Once(Some(Vec::new())), recording(), program()).unwrap();
         let producer = add_thread(&sender, 4);
         for (time, kind) in [
             (10, RecordKind::ZoneBegin(&WORK)),
@@ -451,7 +484,8 @@ mod tests {
     #[test]
     fn a_finished_thread_is_written_and_released() {
         let (sender, receiver) = channel();
-        let mut drainer = Drainer::new(receiver, Once(Some(Vec::new())), recording()).unwrap();
+        let mut drainer =
+            Drainer::new(receiver, Once(Some(Vec::new())), recording(), program()).unwrap();
         let producer = add_thread(&sender, 1);
         assert!(producer.push(record(5, RecordKind::FrameMark(&WORK))));
         drop(producer);
@@ -469,7 +503,8 @@ mod tests {
     #[test]
     fn the_trace_never_ends_before_its_last_event() {
         let (sender, receiver) = channel();
-        let drainer = Drainer::new(receiver, Once(Some(Vec::new())), recording()).unwrap();
+        let drainer =
+            Drainer::new(receiver, Once(Some(Vec::new())), recording(), program()).unwrap();
         let producer = add_thread(&sender, 1);
         assert!(producer.push(record(70, RecordKind::ZoneBegin(&WORK))));
         let chunks = chunks(
@@ -484,7 +519,8 @@ mod tests {
     #[test]
     fn drops_are_reported_once() {
         let (sender, receiver) = channel();
-        let mut drainer = Drainer::new(receiver, Once(Some(Vec::new())), recording()).unwrap();
+        let mut drainer =
+            Drainer::new(receiver, Once(Some(Vec::new())), recording(), program()).unwrap();
         let producer = add_thread(&sender, 1);
         producer.count_drop();
         producer.count_drop();
@@ -501,7 +537,7 @@ mod tests {
         assert_eq!(dropped, [2, 1]);
     }
 
-    /// Accepts the header, then behaves like a full disk.
+    /// Accepts the header and the program, then behaves like a full disk.
     struct FullDisk {
         writes: u32,
     }
@@ -509,7 +545,7 @@ mod tests {
     impl Write for FullDisk {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             self.writes += 1;
-            if self.writes > 1 {
+            if self.writes > 2 {
                 return Err(io::ErrorKind::StorageFull.into());
             }
             Ok(bytes.len())
@@ -523,8 +559,13 @@ mod tests {
     #[test]
     fn a_write_error_is_kept_and_later_threads_are_released() {
         let (sender, receiver) = channel();
-        let mut drainer =
-            Drainer::new(receiver, Once(Some(FullDisk { writes: 0 })), recording()).unwrap();
+        let mut drainer = Drainer::new(
+            receiver,
+            Once(Some(FullDisk { writes: 0 })),
+            recording(),
+            program(),
+        )
+        .unwrap();
         let _first = add_thread(&sender, 1);
         drainer.pump(true, Instant::now());
         let _second = add_thread(&sender, 2);
@@ -608,7 +649,7 @@ mod tests {
         );
         let state = recording();
         let (sender, receiver) = channel();
-        let drainer = Drainer::new(receiver, viewer, Arc::clone(&state)).unwrap();
+        let drainer = Drainer::new(receiver, viewer, Arc::clone(&state), program()).unwrap();
         Live {
             listening,
             broken,
@@ -626,7 +667,7 @@ mod tests {
         let bytes = streams.lock().unwrap()[index].lock().unwrap().clone();
         let mut reader = TraceReader::new(&bytes[..]).unwrap();
         let chunks = std::iter::from_fn(|| reader.next_chunk().unwrap()).collect();
-        (chunks, reader.ending().unwrap())
+        (without_program(chunks), reader.ending().unwrap())
     }
 
     #[test]
@@ -647,6 +688,18 @@ mod tests {
         // The ring was emptied all the time; nothing piles up for a later connection.
         assert!(producer.has_space(16));
         assert!(live.drainer.finish(Timestamp(9), start).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_background_thread_sleeps_while_nobody_watches() {
+        let mut live = live(false);
+        let start = Instant::now();
+        live.drainer.pump(true, start);
+        let later = start + Duration::from_millis(400);
+        assert_eq!(live.drainer.pause(later), Duration::from_millis(600));
+        *live.listening.lock().unwrap() = true;
+        live.drainer.pump(true, start + RETRY_INTERVAL);
+        assert_eq!(live.drainer.pause(start + RETRY_INTERVAL), POLL_INTERVAL);
     }
 
     #[test]

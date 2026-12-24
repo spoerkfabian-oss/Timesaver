@@ -2,7 +2,7 @@
 
 use egui::{ScrollArea, Ui};
 
-use super::{changes, flame, limit, tables};
+use super::{changes, flame, limit, programs, tables};
 use crate::analysis::Tab;
 use crate::document::Document;
 use crate::format::duration;
@@ -27,6 +27,15 @@ pub(super) fn buttons(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
             actions.push(Action::OpenTab((!open).then_some(tab)));
         }
     }
+    let count = state.programs.list.len();
+    let open = state.tab == Some(Tab::Programs);
+    if count > 1 || open {
+        let button = ui.selectable_label(open, format!("Programs ({count})"));
+        let button = button.on_hover_text("All programs that are or were connected");
+        if button.clicked() {
+            actions.push(Action::OpenTab((!open).then_some(Tab::Programs)));
+        }
+    }
 }
 
 pub(super) fn panel(
@@ -40,6 +49,7 @@ pub(super) fn panel(
     match tab {
         Tab::Changes => return changes::show(state, document, ui, actions),
         Tab::Limit => return limit::show(state, document, ui, actions),
+        Tab::Programs => return programs::show(state, ui, actions),
         Tab::Flame | Tab::Top | Tab::Compare => {}
     }
     ui.horizontal(|ui| {
@@ -66,6 +76,6 @@ pub(super) fn panel(
             Tab::Flame => flame::show(state, document, analysis, ui, actions),
             Tab::Top => tables::top(state, document, analysis, ui, actions),
             Tab::Compare => tables::compare(state, document, analysis, ui, actions),
-            Tab::Changes | Tab::Limit => {}
+            Tab::Changes | Tab::Limit | Tab::Programs => {}
         });
 }

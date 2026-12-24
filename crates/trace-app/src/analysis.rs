@@ -38,6 +38,8 @@ pub(crate) enum Tab {
     Changes,
     /// Frames that were too long.
     Limit,
+    /// All programs of the live view.
+    Programs,
 }
 
 /// The answer to a [`Question`].

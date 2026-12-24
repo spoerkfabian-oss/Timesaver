@@ -373,3 +373,25 @@ fn read_until(viewer: &TcpStream, zone: &str, count: usize) -> Summary {
     }
     summary
 }
+
+/// The only test of this file that chooses a name, because it counts for the whole process.
+#[test]
+fn a_trace_says_which_program_it_is() {
+    let program = |bytes: &[u8]| match read(bytes).0.first() {
+        Some(Chunk::Program(program)) => (program.name.clone(), program.build.clone()),
+        chunk => panic!("{chunk:?} instead of the program"),
+    };
+    let record = || {
+        let output = SharedOutput::default();
+        let session = Session::start_with(output.clone(), Config::default()).unwrap();
+        session.finish().unwrap();
+        let bytes = output.0.lock().unwrap();
+        program(&bytes)
+    };
+    let (name, build) = record();
+    let file = std::env::current_exe().unwrap();
+    assert_eq!(name, file.file_stem().unwrap().to_str().unwrap());
+    assert_eq!(build, "");
+    trace_client::set_program("My game", "1.4");
+    assert_eq!(record(), ("My game".to_owned(), "1.4".to_owned()));
+}

@@ -77,6 +77,15 @@ pub struct ThreadDef {
     pub name: String,
 }
 
+/// The measured program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    /// Name to show to the user.
+    pub name: String,
+    /// Which build of the program it is, such as a build number. Empty if that is not known.
+    pub build: String,
+}
+
 /// Consecutive events of one thread.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EventBlock {
@@ -100,4 +109,6 @@ pub enum Chunk {
     Events(EventBlock),
     /// The recording was finished properly at this time.
     End(Timestamp),
+    /// The measured program. Traces from before format 1.1 do not have it.
+    Program(Program),
 }

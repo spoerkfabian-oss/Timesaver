@@ -132,6 +132,11 @@ impl Loader {
                     stream.finish();
                 }
             }
+            Effect::Watch(program) => {
+                if let Some((_, stream)) = &self.live {
+                    stream.watch(program);
+                }
+            }
             Effect::Discard(document) => self.start(move || {
                 drop(document);
                 None
@@ -188,7 +193,7 @@ impl Loader {
                 );
                 let update = Update {
                     status: Status::Failed(text),
-                    document: None,
+                    programs: Vec::new(),
                 };
                 // Cannot fail, because the receiver is part of `self`.
                 let _ = self.sender.send(Action::LiveUpdate(number, update));

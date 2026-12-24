@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use trace_format::{Color, Ending, FrameId, StringId, ThreadId, Timestamp, ZoneId};
+use trace_format::{Color, Ending, FrameId, Program, StringId, ThreadId, Timestamp, ZoneId};
 
 /// A loaded trace. Built by [`TraceBuilder`](crate::TraceBuilder).
 #[derive(Clone, Debug)]
@@ -10,6 +10,8 @@ pub struct Trace {
     pub(crate) names: HashMap<StringId, Name>,
     pub(crate) unknown_name: Name,
     pub(crate) thread_positions: HashMap<ThreadId, usize>,
+    /// The measured program, unless the trace is from before the format had it.
+    pub program: Option<Program>,
     /// All threads, in the order they first appeared.
     pub threads: Vec<Thread>,
     /// All frame series. A series called "Frame" comes first.

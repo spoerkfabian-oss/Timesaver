@@ -1,6 +1,6 @@
 //! The line at the top: buttons, what is open, warnings.
 
-use egui::{Button, Color32, RichText, Ui};
+use egui::{Button, Color32, Label, RichText, Ui};
 use trace_format::Ending;
 
 use super::{analysis, look, search, update};
@@ -38,13 +38,18 @@ pub(super) fn show(
             ui.separator();
             search::show(state, document, ui, actions);
             ui.separator();
-            ui.strong(&document.title);
+            // Moves to the next line as a whole.
+            let whole = |ui: &mut Ui, text: RichText| ui.add(Label::new(text).extend());
+            whole(ui, RichText::new(&document.title).strong());
+            if let Some(program) = &document.program
+                && *program != document.title
+            {
+                whole(ui, RichText::new(program));
+            }
 
-            ui.label(format!(
-                "{}, {} zones",
-                duration(document.trace.range().duration()),
-                document.zones
-            ));
+            let length = duration(document.trace.range().duration());
+            let size = format!("{length}, {} zones", document.zones);
+            whole(ui, RichText::new(size));
             warnings(document, ui);
         }
         if let Some(source) = &state.loading {
@@ -84,16 +89,17 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     if ui.button("Stop live").clicked() {
         actions.push(Action::StopLive);
     }
-    if live.newer.is_some() {
+    let newer = state.programs.newer().is_some();
+    if newer {
         let button = ui.button("Show new recording");
         let button =
-            button.on_hover_text("A program has connected. This replaces what you see now");
+            button.on_hover_text("The program was started again. This replaces what you see now");
         if button.clicked() {
             actions.push(Action::Follow);
         }
     }
     if live.running {
-        if live.follow.is_none() && live.newer.is_none() {
+        if live.follow.is_none() {
             let button = ui.button("Follow");
             let button = button.on_hover_text("Keep the newest moment in view again");
             if button.clicked() {
@@ -101,8 +107,12 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
             }
         }
         ui.colored_label(LIVE, "• Live");
-    } else {
+    } else if live.waiting {
         ui.colored_label(WARNING, "Waiting for a program…");
+    } else if state.programs.shown.is_none() {
+        ui.colored_label(WARNING, "Connected, waiting for data…");
+    } else if !newer {
+        ui.colored_label(WARNING, "This program has ended");
     }
 }
 

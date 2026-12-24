@@ -3,7 +3,7 @@
 /// Files with a higher major version cannot be read by this version.
 pub const FORMAT_MAJOR: u16 = 1;
 /// Raised when something is added that older versions can safely ignore.
-pub const FORMAT_MINOR: u16 = 0;
+pub const FORMAT_MINOR: u16 = 1;
 /// Longer texts are shortened when they are written.
 pub const MAX_TEXT_BYTES: usize = 4096;
 
@@ -28,6 +28,7 @@ pub(crate) mod tag {
     pub(crate) const THREADS: u16 = 2;
     pub(crate) const EVENTS: u16 = 3;
     pub(crate) const END: u16 = 4;
+    pub(crate) const PROGRAM: u16 = 5;
 }
 
 pub(crate) mod codec {

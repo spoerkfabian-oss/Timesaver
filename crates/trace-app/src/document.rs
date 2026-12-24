@@ -6,7 +6,7 @@ use egui::Color32;
 use trace_core::frames::FrameIndex;
 use trace_core::timeline::{CounterIndex, Lanes};
 use trace_core::{Counter, FrameSeries, Name, Thread, TimeRange, Trace, Zone};
-use trace_format::{StringId, ThreadId, ZoneId};
+use trace_format::{Program, StringId, ThreadId, ZoneId};
 
 use crate::color;
 use crate::format::one_line;
@@ -31,6 +31,8 @@ const FIRST_FRAMES: usize = 5;
 pub(crate) struct Document {
     /// Where it came from, for the user.
     pub(crate) title: String,
+    /// Name and build of the measured program, if the trace says so.
+    pub(crate) program: Option<String>,
     pub(crate) trace: Trace,
     /// For each thread.
     pub(crate) lanes: Vec<Lanes>,
@@ -86,6 +88,18 @@ pub(crate) struct Row {
     pub(crate) content: Content,
 }
 
+/// Name and build of a program, for the user.
+pub(crate) fn program_title(program: Option<&Program>) -> String {
+    let name = program.map_or("", |program| program.name.trim());
+    let build = program.map_or("", |program| program.build.trim());
+    let name = if name.is_empty() {
+        "Unnamed program"
+    } else {
+        name
+    };
+    one_line(format!("{name} {build}").trim_end())
+}
+
 impl Document {
     pub(crate) fn new(title: String, trace: Trace) -> Self {
         let lanes: Vec<_> = trace.threads.iter().map(Lanes::new).collect();
@@ -112,6 +126,7 @@ impl Document {
         }
         Self {
             title,
+            program: trace.program.as_ref().map(|one| program_title(Some(one))),
             thread_names: trace.threads.iter().map(|t| one_line(&t.name)).collect(),
             labels: trace
                 .names()

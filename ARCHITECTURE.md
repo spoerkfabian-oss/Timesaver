@@ -38,12 +38,14 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
   each different text a `StringId`. `Name::intern` is for names built at run time (setup only).
 - **Balance:** a zone begins only if its end is sure to fit too. So a full buffer loses whole
   zones, never just an end. A lost zone counts as one drop.
-- **Background thread:** looks into the buffers every 10 ms; recording threads never wake it. It
-  writes full blocks at once and the rest every 250 ms.
+- **Background thread:** looks into the buffers every 10 ms; recording threads never wake it.
+  While nobody watches it only wakes once a second. It writes full blocks at once and the rest every 250 ms.
 - **Finish** never waits for the measured threads. Zones still open have no end in the file.
 - **Live** (`Session::live`): the background thread tries to connect to the viewer once a second.
   Threads record only while a viewer is connected. Each connection is a whole trace. A lost or slow
   viewer ends only that connection.
+- **Program**: `set_program` holds name and build for the whole process, so that `Session` keeps its interface.
+  They are the first chunk of every trace.
 
 ## The data model (`trace-core`)
 - `TraceBuilder` takes chunks one by one and ends in a `Trace`.
@@ -81,7 +83,7 @@ Windows).
 | `loading` | slow work on other threads: loading, file dialog, freeing memory |
 | `app` | connects these, without knowing about a real window |
 | `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
-| `stream` | the live view of the window: receives, and makes a new `Document` a few times per second |
+| `stream` | the live view of the window: receives several programs at once and makes new `Document`s |
 | `ui/look` | fonts, colours and spacing of the window |
 | `recording` | keeps a live recording as the bytes of a trace file, and saves it |
 | `update` | looks for a newer version, downloads and installs it |
@@ -96,7 +98,8 @@ input ─► ui::show(&State) ─► Vec<Action> ─► State::apply ─► Opti
 ```
 
 The live view works the same way: `Effect::StartLive` starts it, `Action::LiveUpdate` brings news. Only
-the newest update is kept, so nothing piles up behind a hidden window.
+the newest update is kept, so nothing piles up behind a hidden window. An update lists every program with its
+latest picture. Pictures cost time, so only the shown program (`Effect::Watch`) gets new ones while it runs.
 
 Updates: `update::Updates` is the part of the state that knows the step (offered, downloading, ready).
 `download` compares the build number with the newest GitHub release and checks the SHA-256; without a

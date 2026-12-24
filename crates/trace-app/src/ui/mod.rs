@@ -7,6 +7,7 @@ mod details;
 mod flame;
 mod limit;
 pub(crate) mod look;
+mod programs;
 mod search;
 mod tables;
 #[cfg(test)]

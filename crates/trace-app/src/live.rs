@@ -13,8 +13,9 @@ use std::thread;
 
 use anyhow::{Context, Result, bail};
 use trace_core::live::{LiveStats, SecondReport};
-use trace_format::{Ending, ReadError, TraceReader};
+use trace_format::{Chunk, Ending, ReadError, TraceReader};
 
+use crate::document::program_title;
 use crate::format::duration;
 use crate::stream::HEADER_TIMEOUT;
 
@@ -144,7 +145,12 @@ fn receive(
     begun()?;
     loop {
         match reader.next_chunk() {
-            Ok(Some(chunk)) => print(out, &stats.add(chunk))?,
+            Ok(Some(chunk)) => {
+                if let Chunk::Program(program) = &chunk {
+                    writeln!(out, "Program: {}", program_title(Some(program)))?;
+                }
+                print(out, &stats.add(chunk))?;
+            }
             Ok(None) => break,
             Err(error) => {
                 writeln!(out, "The trace is damaged ({error}).")?;

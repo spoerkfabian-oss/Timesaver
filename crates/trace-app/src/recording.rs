@@ -70,6 +70,7 @@ impl Spool {
             Chunk::Strings(strings) => writer.write_strings(strings),
             Chunk::Threads(threads) => writer.write_threads(threads),
             Chunk::Events(block) => writer.write_events(block.thread, block.dropped, &block.events),
+            Chunk::Program(program) => writer.write_program(program),
             Chunk::End(_) => return,
         };
         self.keep(written);

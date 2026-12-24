@@ -58,6 +58,9 @@
 //! - Do not drop the token on the audio thread: that can free the buffer.
 //! - A token belongs to one session. A new session needs a new token.
 //!
+//! # Name and build
+//! The viewer can watch several programs at once. [`set_program`] tells it which one this is.
+//!
 //! # Lost events
 //! When a thread records faster than the background thread can write, events are dropped and
 //! counted. Zones always stay balanced.
@@ -65,12 +68,14 @@
 mod adopted;
 mod drain;
 mod name;
+mod program;
 mod recorder;
 mod ring;
 mod session;
 
 pub use adopted::{ThreadScope, ThreadToken};
 pub use name::Name;
+pub use program::set_program;
 pub use recorder::{ZoneGuard, begin_zone, mark_frame, record_counter};
 pub use session::{Config, DEFAULT_PORT, Handle, Session};
 pub use trace_format::{Color, WriteError};

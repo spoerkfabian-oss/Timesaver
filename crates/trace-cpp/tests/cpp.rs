@@ -9,8 +9,8 @@ use std::{env, fs, thread};
 
 use trace_core::load;
 use trace_format::{
-    Color, Compression, Ending, Event, EventKind, StringDef, StringId, ThreadDef, ThreadId,
-    Timestamp, TraceWriter,
+    Color, Compression, Ending, Event, EventKind, Program, StringDef, StringId, ThreadDef,
+    ThreadId, Timestamp, TraceWriter,
 };
 
 fn run(program: &str, args: &[&str]) -> Output {
@@ -83,6 +83,11 @@ fn the_cpp_encoder_writes_the_same_bytes_as_the_rust_writer() {
         kind,
     };
     let mut writer = TraceWriter::new(Vec::new(), Compression::None).unwrap();
+    let program = Program {
+        name: "ü".repeat(3000),
+        build: "7".to_owned(),
+    };
+    writer.write_program(&program).unwrap();
     writer
         .write_strings(&[
             StringDef {
@@ -150,6 +155,8 @@ fn threads_of_a_cpp_program_end_up_in_one_trace() {
     let trace = load(&fs::read(&file.0).unwrap()[..]).unwrap();
     assert_eq!(trace.ending, Ending::Clean);
     assert_eq!(trace.dropped(), 0);
+    let program = trace.program.as_ref().unwrap();
+    assert_eq!((&*program.name, &*program.build), ("Grüße", "1.4"));
     let mut names: Vec<_> = trace.threads.iter().map(|t| t.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(
@@ -212,6 +219,12 @@ fn a_cpp_program_streams_live_to_a_viewer() {
 
     let trace = load(&bytes[..]).unwrap();
     assert_eq!(trace.ending, Ending::Clean);
+    // Without a chosen name it is that of the file.
+    let program = trace.program.as_ref().unwrap();
+    let file = PathBuf::from(env!("TRACE_CPP_TESTS"));
+    let file = file.file_name().unwrap().to_str().unwrap();
+    assert_eq!(program.name, file.trim_end_matches(env::consts::EXE_SUFFIX));
+    assert_eq!(program.build, "");
     assert_eq!(trace.threads[0].name, "Main");
     assert_eq!(trace.threads[0].zones.len(), 2000);
     let zones = &trace.threads[0].zones;
@@ -262,7 +275,7 @@ fn a_cpp_program_reconnects_with_a_whole_trace_and_balanced_zones() {
                     assert!(depth >= 0, "an end without a begin");
                 }
             }
-            Chunk::End(_) => {}
+            Chunk::End(_) | Chunk::Program(_) => {}
         }
     }
     assert_eq!(reader.ending(), Some(Ending::Clean));

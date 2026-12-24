@@ -14,6 +14,7 @@ use trace_format::{ThreadId, Timestamp, WriteError};
 
 use crate::adopted::ThreadToken;
 use crate::drain::{Drainer, NewThread, Once, Sink};
+use crate::program;
 use crate::recorder::{
     self, Clock, FINISHED, RECORDING, Record, RecordKind, Recorder, State, phase,
 };
@@ -46,8 +47,6 @@ impl Sink for Viewer {
     }
 }
 
-/// How often the background thread empties the buffers.
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Events are in the file after this time at the latest, even if there are few.
 const WRITE_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -127,7 +126,7 @@ impl Session {
     fn spawn(sink: impl Sink, config: Config) -> Result<Self, WriteError> {
         let (new_threads, receiver) = channel();
         let state: State = Arc::new(AtomicU32::new(FINISHED));
-        let mut drainer = Drainer::new(receiver, sink, Arc::clone(&state))?;
+        let mut drainer = Drainer::new(receiver, sink, Arc::clone(&state), program::current())?;
         let clock = Clock::start_now();
         let stop = Arc::new(AtomicBool::new(false));
         let should_stop = Arc::clone(&stop);
@@ -141,7 +140,7 @@ impl Session {
                         last_write = Instant::now();
                     }
                     drainer.pump(write_all, Instant::now());
-                    thread::park_timeout(POLL_INTERVAL);
+                    thread::park_timeout(drainer.pause(Instant::now()));
                 }
                 drainer.finish(clock.now(), Instant::now()).map(drop)
             })?;

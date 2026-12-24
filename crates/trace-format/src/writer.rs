@@ -7,7 +7,7 @@ use crate::layout::{
     MAGIC, MAX_TEXT_BYTES, codec, kind, tag,
 };
 use crate::wire::{put_text, put_varint};
-use crate::{Event, EventKind, StringDef, ThreadDef, ThreadId, Timestamp, WriteError};
+use crate::{Event, EventKind, Program, StringDef, ThreadDef, ThreadId, Timestamp, WriteError};
 
 /// Longer runs of events are split, which keeps every chunk far below the size limit
 /// (an event takes at most 25 bytes).
@@ -49,6 +49,14 @@ impl<W: Write> TraceWriter<W> {
             raw: Vec::new(),
             chunk: Vec::new(),
         })
+    }
+
+    /// Says which program is measured. Belongs at the start of the trace.
+    pub fn write_program(&mut self, program: &Program) -> Result<(), WriteError> {
+        self.raw.clear();
+        put_text(&mut self.raw, shortened(&program.name));
+        put_text(&mut self.raw, shortened(&program.build));
+        self.flush_chunk(tag::PROGRAM)
     }
 
     /// Writes texts. They must be written before events that use them.

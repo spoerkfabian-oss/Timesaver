@@ -27,6 +27,7 @@ exactly one `.cpp` file before including the header (or compile `trace_client.cp
 ```cpp
 #include "trace_client.hpp"
 
+timesaver::set_program("My game", "1.4"); // optional: name and build, shown by the viewer
 timesaver::start_live();                  // or timesaver::start_file("run.trace")
 timesaver::register_thread("Main");       // once per thread, before its loop
 while (running) {
@@ -67,7 +68,7 @@ names made at run time (setup only).
 wait, do I/O or throw; a test replaces `operator new` and proves it. A zone costs about 80–90 ns
 (most of it reading the clock). On a thread that is not registered they do nothing. When a thread
 records faster than the background thread writes (it empties the buffers every 10 ms), events are
-dropped and counted; zones always stay balanced. `start_file`, `start_live`, `register_thread`,
+dropped and counted; zones always stay balanced. `set_program`, `start_file`, `start_live`, `register_thread`,
 `prepare_thread`, `intern` and `finish` are setup calls: they allocate and may wait.
 
 The arguments of the macros are not evaluated in a build without `ENABLE_TIMESAVER`.
