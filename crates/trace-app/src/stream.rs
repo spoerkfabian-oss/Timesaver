@@ -368,7 +368,9 @@ mod tests {
 
     use trace_client::{Config, Session, counter, frame_mark, zone};
     use trace_core::{Trace, load_file};
-    use trace_format::{Event, EventBlock, EventKind, StringId, ThreadId, Timestamp};
+    use trace_format::{
+        Compression, Event, EventBlock, EventKind, StringId, ThreadId, Timestamp, TraceWriter,
+    };
 
     use super::*;
     use crate::output::tests::Folder;
@@ -560,6 +562,51 @@ mod tests {
             let (_, document) = stream.take_update().unwrap().document.unwrap();
             assert_eq!(saved(&folder, &document).ending, ending, "{stopped}");
         }
+    }
+
+    #[test]
+    fn a_picture_from_before_the_end_is_saved_as_cut_off_too() {
+        let folder = Folder::new("live-early");
+        let stream = start();
+        let socket = TcpStream::connect(stream.address()).unwrap();
+        let mut program = TraceWriter::new(socket, Compression::None).unwrap();
+        let Message::Chunk(Chunk::Events(block)) = zone_at(1) else {
+            panic!("not events")
+        };
+        program
+            .write_events(block.thread, block.dropped, &block.events)
+            .unwrap();
+        let early = update(&stream, |update| update.document.is_some());
+        let (_, early) = early.document.unwrap();
+        // The program is gone without saying goodbye. A save dialog may still be open.
+        drop(program);
+        update(&stream, |update| update.status == Status::Waiting);
+        assert_eq!(early.trace.ending, Ending::Clean);
+        assert_eq!(saved(&folder, &early).ending, Ending::CutOff);
+    }
+
+    #[test]
+    fn each_saved_recording_holds_only_its_own_program() {
+        let folder = Folder::new("live-second");
+        let stream = start();
+        let (sender, messages) = channel();
+        for message in [
+            Message::Connected,
+            zone_at(1),
+            Message::Ended(Ending::Clean),
+            Message::Connected,
+            zone_at(2),
+            Message::Ended(Ending::CutOff),
+        ] {
+            sender.send(message).unwrap();
+        }
+        drop(sender);
+        make_pictures(&messages, &stream.shared);
+        let (number, document) = stream.take_update().unwrap().document.unwrap();
+        assert_eq!(number, 2);
+        let loaded = saved(&folder, &document);
+        assert_eq!(loaded.threads, document.trace.threads);
+        assert_eq!(loaded.ending, Ending::CutOff);
     }
 
     /// A chunk with one zone.
