@@ -37,4 +37,21 @@ fn cost_of_a_zone() {
     session.handle().register_thread("Main");
     measure("recording");
     session.finish().unwrap();
+
+    let session = Session::start_with(io::sink(), config).unwrap();
+    let mut token = session.handle().prepare_thread("Audio");
+    {
+        let _scope = token.enter();
+        measure("recording in a scope");
+    }
+    session.finish().unwrap();
+
+    let start = Instant::now();
+    for _ in 0..ZONES {
+        black_box(&token.enter());
+    }
+    println!(
+        "entering and leaving a scope: {} ns",
+        start.elapsed().as_nanos() / u128::from(ZONES)
+    );
 }
