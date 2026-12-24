@@ -20,7 +20,9 @@ pub(crate) struct FrameRef {
 /// What to analyse.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Question {
-    /// The selected frame, or `None` for the whole trace.
+    /// The stretch of time that the user has marked. There is no selected frame then.
+    pub(crate) range: Option<TimeRange>,
+    /// The selected frame. Without it and without a stretch the question is about the whole trace.
     pub(crate) frame: Option<FrameRef>,
     /// The frame to compare the selected one with.
     pub(crate) other: Option<FrameRef>,
@@ -62,7 +64,7 @@ impl Analysis {
             (Some(first), Some(second)) => (compare(trace, first, second, None), None),
             _ => (Vec::new(), suggest(document, question.frame)),
         };
-        let range = selected.unwrap_or(trace.range());
+        let range = document.range_of(question);
         let top = top_consumers(trace, range, None);
         let shown = top.iter().take(ROWS).map(|consumer| consumer.name);
         Self {
@@ -150,7 +152,8 @@ impl Document {
     /// The time that the question is about.
     pub(crate) fn range_of(&self, question: Question) -> TimeRange {
         let frame = question.frame.and_then(|frame| self.frame(frame));
-        frame.map_or(self.trace.range(), |frame| frame.range)
+        let range = question.range.or(frame.map(|frame| frame.range));
+        range.unwrap_or(self.trace.range())
     }
 }
 
@@ -166,6 +169,7 @@ mod tests {
         let all = Analysis::new(&document, Question::default());
         assert!(all.differences.is_empty());
         let question = Question {
+            range: None,
             frame: frame(3),
             other: frame(4),
         };
@@ -192,7 +196,10 @@ mod tests {
             series: 0,
             index: 7,
         });
-        let question = Question { frame, other: None };
+        let question = Question {
+            frame,
+            ..Question::default()
+        };
         let range = document.range_of(question);
         let analysis = Analysis::new(&document, question);
         assert_eq!(analysis.longest.len(), analysis.top.len().min(ROWS));

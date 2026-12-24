@@ -104,7 +104,7 @@ impl Headless {
     }
 
     pub(crate) fn click(&mut self, pos: Pos2, times: u32) {
-        let press = [true, false].map(|pressed| button(pos, pressed));
+        let press = [true, false].map(|pressed| button(PointerButton::Primary, pos, pressed));
         let mut events = vec![Event::PointerMoved(pos)];
         for _ in 0..times {
             events.extend(press.clone());
@@ -115,13 +115,17 @@ impl Headless {
     }
 
     pub(crate) fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.drag_with(PointerButton::Primary, from, to);
+    }
+
+    pub(crate) fn drag_with(&mut self, which: PointerButton, from: Pos2, to: Pos2) {
         const STEPS: u8 = 5;
-        let mut events = vec![Event::PointerMoved(from), button(from, true)];
+        let mut events = vec![Event::PointerMoved(from), button(which, from, true)];
         events.extend((1..=STEPS).map(|step| {
             let part = f32::from(step) / f32::from(STEPS);
             Event::PointerMoved(from + (to - from) * part)
         }));
-        events.push(button(to, false));
+        events.push(button(which, to, false));
         self.input(events);
         self.time += 1.0;
     }
@@ -191,10 +195,10 @@ impl Headless {
     }
 }
 
-fn button(pos: Pos2, pressed: bool) -> Event {
+fn button(button: PointerButton, pos: Pos2, pressed: bool) -> Event {
     Event::PointerButton {
         pos,
-        button: PointerButton::Primary,
+        button,
         pressed,
         modifiers: Modifiers::NONE,
     }

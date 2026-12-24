@@ -69,6 +69,8 @@
   else per second. If a thread has other frames in the two recordings, both sides use seconds.
   Threads with the same name count as one. Work before the first and after the last frame does not count.
   Changes below 2 % are grey.
+- 2026-12-24: Marked time takes the place of a selected frame, so there is only one answer to what "Top 10" and
+  "Flame graph" show. It is analysed when the button is released, not while dragging.
 
 ## Known issues
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has

@@ -531,6 +531,7 @@ mod tests {
 
         press(&mut program, "Swap");
         let swapped = Question {
+            range: None,
             frame: Some(second),
             other: Some(first),
         };
