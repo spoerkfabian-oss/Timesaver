@@ -12,8 +12,11 @@ use std::time::{Duration, Instant};
 
 use trace_format::{ThreadId, Timestamp, WriteError};
 
+use crate::adopted::ThreadToken;
 use crate::drain::{Drainer, NewThread, Once, Sink};
-use crate::recorder::{self, Clock, FINISHED, RECORDING, Record, RecordKind, State, phase};
+use crate::recorder::{
+    self, Clock, FINISHED, RECORDING, Record, RecordKind, Recorder, State, phase,
+};
 use crate::ring::ring;
 
 /// The port the viewer listens on for live sessions (`trace-app live`).
@@ -199,9 +202,25 @@ impl Handle {
     /// **Setup only**: allocates the thread's buffer. Call it before the real-time loop starts.
     /// The registration ends with the thread. After the session has finished this does nothing.
     pub fn register_thread(&self, name: &str) {
+        if let Some(recorder) = self.new_recorder(name) {
+            recorder::bind(recorder);
+        }
+    }
+
+    /// Prepares recording under `name` for a thread the program does not start itself, such as an
+    /// audio callback. See [`ThreadToken`].
+    ///
+    /// **Setup only**: allocates the buffer. Call it on any thread before the callbacks start.
+    /// After the session has finished the token is empty: entering it does nothing.
+    pub fn prepare_thread(&self, name: &str) -> ThreadToken {
+        ThreadToken::new(self.new_recorder(name))
+    }
+
+    /// Creates a buffer and announces it as a thread, unless the session has finished.
+    fn new_recorder(&self, name: &str) -> Option<Recorder> {
         // While a live session waits for a viewer, threads still register.
         if phase(self.state.load(Ordering::Relaxed)) == FINISHED {
-            return;
+            return None;
         }
         let filler = Record {
             time: Timestamp(0),
@@ -214,8 +233,7 @@ impl Handle {
             records,
         };
         // Fails only if the session has just finished.
-        if self.new_threads.send(new).is_ok() {
-            recorder::bind(producer, self.clock, Arc::clone(&self.state));
-        }
+        self.new_threads.send(new).ok()?;
+        Some(Recorder::new(producer, self.clock, Arc::clone(&self.state)))
     }
 }
