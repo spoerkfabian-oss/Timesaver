@@ -411,6 +411,25 @@ pub(crate) mod tests {
         assert_eq!(consumer.dropped(), 0);
     }
 
+    #[test]
+    fn a_zone_of_an_earlier_connection_does_not_free_a_slot_of_the_next() {
+        static OLD: Name = Name::new("old");
+        static NEW: Name = Name::new("new");
+        let (mut consumer, state) = register();
+        let old = begin_zone(&OLD);
+        state.store(next_connection(waiting(RECORDING)), Ordering::Relaxed);
+        let new = begin_zone(&NEW);
+        drop(old);
+        // Fills everything but the slot reserved for the end of the new zone.
+        for _ in 0..20 {
+            frame_mark!();
+        }
+        drop(new);
+        let events = drained(&mut consumer);
+        assert_eq!(events.len(), 16);
+        assert_eq!(events.last().unwrap(), "-");
+    }
+
     fn nest_to_the_limit() {
         fn nest(depth: u32) {
             if depth > 0 {
