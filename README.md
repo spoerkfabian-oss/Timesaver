@@ -55,6 +55,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Click a column in the chart at the top | jump to that frame and select it; spikes are red |
 | Shift + click a column | compare that frame with the selected one |
 | "Flame graph", "Top 10", "Compare" | analyse the selected frame, or the whole trace |
+| "Before/After" | see what became faster or slower since an earlier recording, see below |
 | Type a name into "Search" (Ctrl + F) | highlight all bars with that name; Enter and Shift + Enter jump from one to the next |
 | Home, arrow keys, + and - | show everything, move, zoom |
 | "Live" | watch a program while it runs, see below |
@@ -66,6 +67,15 @@ double-clicking). `trace-app` also has the commands below.
 
 On Linux the window needs `libxkbcommon-x11` (package `libxkbcommon-x11-0` on Debian and Ubuntu) and
 an OpenGL driver.
+
+### Compare two recordings
+Did a change make your program faster? Click "Before/After", then either
+
+- "Open earlier recording…" and choose its file, or
+- "Keep to compare", then open or record the newer one. This also works with "Live".
+
+Times are averages per frame (or audio block, or second), so the recordings need not be equally long.
+Differences below 2 % are grey, because they are normal from run to run. A click on a row highlights the name.
 
 ### On the command line
 Create a demo trace with deliberate stutters, then look at its numbers:

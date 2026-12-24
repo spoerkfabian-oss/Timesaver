@@ -13,7 +13,7 @@ use crate::output;
 
 const HELP: &str = "\
 size WIDTH HEIGHT [SCALE] | click \"BUTTON\" | move X Y | click X Y | double-click X Y | \
-drag X1 Y1 X2 Y2 | scroll X Y STEPS [SIDEWAYS] | key [Ctrl+|Shift+]NAME | type TEXT | open FILE | wait | state | \
+drag X1 Y1 X2 Y2 | scroll X Y STEPS [SIDEWAYS] | key [Ctrl+|Shift+]NAME | type TEXT | open FILE | before FILE | wait | state | \
 save FILE | screenshot FILE.png | quit";
 
 /// The largest side of a screenshot in pixels.
@@ -98,6 +98,13 @@ fn execute(program: &mut Headless, line: &str) -> Result<String> {
                 bail!("{error}");
             }
         }
+        "before" if !rest.is_empty() => {
+            program.app.open_before(PathBuf::from(rest));
+            program.wait();
+            if let Some(error) = &program.app.state.error {
+                bail!("{error}");
+            }
+        }
         "wait" => program.wait(),
         "save" if !rest.is_empty() => {
             program.app.save(PathBuf::from(rest));
@@ -108,7 +115,7 @@ fn execute(program: &mut Headless, line: &str) -> Result<String> {
         }
         "state" => return Ok(describe(program)),
         "screenshot" if !rest.is_empty() => save(&program.screenshot(), Path::new(rest))?,
-        "open" | "save" | "screenshot" => bail!("the file name is missing"),
+        "open" | "before" | "save" | "screenshot" => bail!("the file name is missing"),
         _ => bail!("unknown command \"{command}\"; send \"help\" to list all"),
     }
     Ok(String::new())

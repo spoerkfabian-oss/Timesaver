@@ -517,3 +517,46 @@ fn a_short_hit_is_visible_in_the_whole_trace() {
     let found = image.pixels().iter().filter(|&&pixel| pixel == color);
     assert!(found.count() > 1_000);
 }
+
+#[test]
+fn before_and_after_shows_what_has_changed() {
+    let folder = crate::output::tests::Folder::new("before");
+    let file = |name: &str, seed| {
+        let path = folder.0.join(name);
+        let config = trace_core::demo::DemoConfig { seed, frames: 100 };
+        let bytes = trace_core::demo::write_demo(Vec::new(), config).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let mut program = with_demo();
+    click_button(&mut program, "Before/After");
+    assert!(shows(&program, "See what became faster or slower"));
+    program.app.open_before(file("old.trace", 7));
+    program.wait();
+    assert!(shows(&program, "Before: old.trace"));
+    assert!(shows(&program, "30006 zones"));
+    for unit in ["per Frame", "per Audio Block"] {
+        assert!(shows(&program, unit), "{:?}", program.texts());
+    }
+
+    // A click on a row highlights the name.
+    let row = |program: &Headless| {
+        let texts = program.texts();
+        let row = texts.iter().find(|text| text.starts_with("Shadows: "));
+        row.unwrap().to_string()
+    };
+    let shadows = row(&program);
+    click_button(&mut program, &shadows);
+    program.wait();
+    assert_eq!(state(&program).search.text, "Shadows");
+    assert!(shows(&program, "600 hits"));
+
+    click_button(&mut program, "Keep to compare");
+    assert!(shows(&program, "This recording is kept"));
+    program.drop_file(file("new.trace", 8));
+    program.wait();
+    assert!(shows(&program, "Before: Demo"));
+    row(&program);
+    click_button(&mut program, "Forget");
+    assert!(shows(&program, "See what became faster or slower"));
+}

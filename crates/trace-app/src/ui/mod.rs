@@ -1,6 +1,7 @@
 //! Draws the window. Reads the state and returns what the user wants; never changes anything.
 
 mod analysis;
+mod changes;
 mod chart;
 mod details;
 mod flame;

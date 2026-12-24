@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 
+use trace_core::changes::Changes;
 use trace_core::demo::{DemoConfig, write_demo};
 use trace_core::search::Hits;
 use trace_core::{Trace, load, load_file};
@@ -88,6 +89,18 @@ impl Loader {
             Effect::Analyse(number, document, question) => self.start(move || {
                 let analysis = Analysis::new(&document, question);
                 Some(Action::Analysed(number, Box::new(analysis)))
+            }),
+            Effect::PickBefore => {
+                if let Some(Dialogs { open, .. }) = self.dialogs {
+                    self.start(move || open().map(Action::OpenBefore));
+                }
+            }
+            Effect::LoadBefore(number, source) => {
+                self.start(move || Some(Action::BeforeLoaded(number, open(&source))));
+            }
+            Effect::Compare(number, before, after) => self.start(move || {
+                let changes = Changes::new(&before.trace, &after.trace);
+                Some(Action::Compared(number, Box::new(changes)))
             }),
             Effect::Search(number, document, query) => self.start(move || {
                 let hits = Hits::new(&document.trace, &query);
