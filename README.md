@@ -124,6 +124,18 @@ trace_client::frame_mark!();
 session.finish()?;
 ```
 
+Audio callbacks run on a thread you do not start yourself. Prepare a token during setup and enter it at the
+start of every callback; that never allocates or waits:
+
+```rust
+let mut audio = session.handle().prepare_thread("Audio"); // move it into the callback
+
+let _scope = audio.enter(); // first line of the callback
+trace_client::zone!("Audio block");
+```
+
+Do not drop the token on the audio thread, because that can free memory. A new session needs a new token.
+
 ### Watch it live
 Open the window and click "Live". Then start a pretend game in a second console:
 
@@ -135,6 +147,8 @@ The view follows the newest moment. Move, pin a bar or select a frame to look at
 "Follow" goes back to the newest moment. If your program starts again meanwhile, what you look at stays
 until you click "Show new recording". Your own program streams with `Session::live()` instead of
 `Session::start("my.trace")`.
+
+"Save…" keeps the recording that is shown in a file, while it runs or afterwards. "Open…" shows it again.
 
 Without the window, this prints a summary every second. `--save` keeps the trace, to open it later:
 

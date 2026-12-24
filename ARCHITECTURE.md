@@ -31,6 +31,9 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
 ## How recording works (`trace-client`)
 - `Session` owns the background thread. `Handle::register_thread` gives the current thread its own
   ring buffer (32 bytes per event). Unregistered threads record nothing.
+- **Callbacks** on threads of others use a `ThreadToken`: a buffer prepared during setup, which a thread
+  enters for a while. The entered buffers form a list per thread, so scopes may end in any order. That
+  list has no destructor, because registering one could allocate inside the callback.
 - **Names** are constants. The hot path stores only their address; the background thread gives
   each different text a `StringId`. `Name::intern` is for names built at run time (setup only).
 - **Balance:** a zone begins only if its end is sure to fit too. So a full buffer loses whole
@@ -75,6 +78,7 @@ Windows).
 | `app` | connects these, without knowing about a real window |
 | `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
 | `stream` | the live view of the window: receives, and makes a new `Document` a few times per second |
+| `recording` | keeps a live recording as the bytes of a trace file, and saves it |
 | `update` | looks for a newer version, downloads and installs it |
 | `window` | the real window (`eframe` with OpenGL) |
 | `headless`, `raster` | the same program without a window: made-up input and time, own drawing into an image |
