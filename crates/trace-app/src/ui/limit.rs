@@ -4,8 +4,8 @@ use egui::{Align, DragValue, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use trace_core::frames::spike_limit;
 use trace_format::FrameId;
 
+use super::look;
 use super::tables::{ROW_HEIGHT, TIME_WIDTH, add_row, cell, header, split_right};
-use super::{chart, look};
 use crate::analysis::FrameRef;
 use crate::document::Document;
 use crate::format::duration;
@@ -17,7 +17,7 @@ const LOWEST: f64 = 0.001;
 const HIGHEST: f64 = 3_600_000.0;
 
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let series = chart::shown_series(state, document);
+    let series = state.shown_series();
     let frames = document.trace.frame_series.get(series);
     let (Some(frames), Some(Some(index))) = (frames, document.frames.get(series)) else {
         ui.weak("There are no complete frames, so there is nothing to limit.");
@@ -27,7 +27,8 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     let limit = state.limits.of(document, series);
     let too_long = state.limits.too_long(series);
     ui.horizontal(|ui| {
-        ui.strong(format!("Limit for {name}"));
+        let width = ui.available_width() * look::NAME_SHARE;
+        look::short_title(ui, &format!("Limit for {name}"), width);
         let Some(limit) = limit else {
             let help = "Lists every frame that takes longer, also while a program runs";
             if ui.button("Set limit").on_hover_text(help).clicked() {
@@ -43,8 +44,9 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
             .speed(0.05)
             .max_decimals(3)
             .suffix(" ms")
+            .custom_parser(parse)
             .update_while_editing(false);
-        let field = ui.push_id(("limit", series), |ui| ui.add(field)).inner;
+        let field = ui.push_id(("limit", name), |ui| ui.add(field)).inner;
         if field
             .on_hover_text("Click to type a number, or drag to the side")
             .changed()
@@ -73,15 +75,19 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     }
 }
 
-/// What counts as a spike, rounded up to a tenth of a millisecond if it is not very short.
+/// Reads milliseconds as people type them: also with a comma or with the unit.
+fn parse(text: &str) -> Option<f64> {
+    let text = text.trim().trim_end_matches("ms").trim_end();
+    let number: f64 = text.replace(',', ".").parse().ok()?;
+    number.is_finite().then_some(number)
+}
+
+/// What counts as a spike, rounded up to a tenth of a millisecond, or to a microsecond if it is
+/// very short.
 fn suggestion(typical: u64) -> u64 {
-    const STEP: u64 = 100_000;
     let limit = spike_limit(typical).max((LOWEST * NS_PER_MS) as u64);
-    if limit < STEP {
-        limit
-    } else {
-        limit.div_ceil(STEP).saturating_mul(STEP)
-    }
+    let step = if limit < 100_000 { 1_000 } else { 100_000 };
+    limit.div_ceil(step).saturating_mul(step)
 }
 
 fn list(
@@ -121,7 +127,7 @@ fn list(
     }
     let running = state.live.as_ref().is_some_and(|live| live.running);
     ScrollArea::vertical()
-        .id_salt(("too long", series))
+        .id_salt(("too long", document.series_name(series)))
         .auto_shrink(false)
         // New ones come at the end.
         .stick_to_bottom(running)
@@ -203,7 +209,7 @@ impl Columns {
 mod tests {
     use super::*;
     use crate::headless::Headless;
-    use egui::{Key, Modifiers, vec2};
+    use egui::{Key, Modifiers, pos2, vec2};
 
     fn state(program: &Headless) -> &State {
         &program.app.state
@@ -266,7 +272,7 @@ mod tests {
         let field = program.button("Remove limit").unwrap() - vec2(85.0, 0.0);
         program.click(field, 1);
         program.key(Modifiers::COMMAND, Key::A);
-        program.write("30.5");
+        program.write("30,5");
         program.key(Modifiers::NONE, Key::Enter);
         let document = state(&program).document.clone().unwrap();
         assert_eq!(state(&program).limits.of(&document, 0), Some(30_500_000));
@@ -290,9 +296,87 @@ mod tests {
     }
 
     #[test]
+    fn a_long_name_leaves_room_for_the_controls() {
+        use crate::state::tests::named;
+        let mut program = Headless::new(vec2(640.0, 400.0), 1.0);
+        let name = "my::engine::audio::process_block_callback::".repeat(3);
+        let document = named(&name, 50, false);
+        _ = program.app.state.apply(Action::LoadDemo);
+        program.app.act(Action::Loaded(1, Ok(document.into())));
+        program.input([]);
+        press(&mut program, "Limit");
+        program.app.act(Action::SetLimit(0, Some(5_000_000)));
+        program.input([]);
+        for label in ["Remove limit", "50 over 5.00 ms"] {
+            let position = program.button(label).unwrap();
+            assert!(position.x < 600.0, "{label}: {position}");
+        }
+    }
+
+    #[test]
+    fn odd_numbers_are_ignored() {
+        assert_eq!(parse(" 5 ms"), Some(5.0));
+        for text in ["", "abc", "NaN", "inf", "1.000,5"] {
+            assert_eq!(parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_growing_list_follows_its_end() {
+        use crate::state::tests::{growing, update};
+        use crate::stream::Status;
+        let mut program = Headless::new(vec2(1000.0, 700.0), 1.0);
+        // Without listening for programs.
+        _ = program.app.state.apply(Action::StartLive);
+        let grow = |program: &mut Headless, frames| {
+            let news = update(1, growing(frames, false), Status::Running);
+            program.app.act(Action::LiveUpdate(1, news));
+            program.input([]);
+        };
+        grow(&mut program, 100);
+        press(&mut program, "Limit");
+        program.app.act(Action::SetLimit(0, Some(5_000_000)));
+        program.input([]);
+        assert!(shows(&program, "Tick 99: ") && !shows(&program, "Tick 0: "));
+        grow(&mut program, 200);
+        assert!(shows(&program, "Tick 199: ") && !shows(&program, "Tick 99: "));
+        // Not after scrolling up.
+        program.scroll(pos2(300.0, 550.0), vec2(0.0, 5.0));
+        grow(&mut program, 300);
+        assert!(!shows(&program, "Tick 299: "));
+    }
+
+    #[test]
+    fn the_chart_shows_the_limit_instead_of_spikes() {
+        let mut program = with_demo(vec2(1000.0, 700.0));
+        let red = |program: &mut Headless, limit| {
+            program.app.act(Action::SetLimit(0, limit));
+            program.input([]);
+            let image = program.screenshot();
+            // The bars lie right above the ruler, which is 22 pixels high.
+            let below = super::super::details::HEIGHT + super::super::analysis::HEIGHT;
+            let bottom = (700.0 - below) as usize - state(program).height as usize;
+            let pixels = image
+                .pixels()
+                .iter()
+                .skip((bottom - 72) * 1000)
+                .take(48_000);
+            let red = pixels.filter(|pixel| pixel.r() > pixel.g().saturating_add(60));
+            red.count()
+        };
+        let spikes = red(&mut program, None);
+        assert!((1..900).contains(&spikes), "{spikes}");
+        // The line goes from side to side.
+        let with_line = red(&mut program, Some(25_000_000));
+        assert!(with_line > spikes + 900, "{with_line}");
+        assert_eq!(red(&mut program, Some(3_600_000_000_000)), 0);
+    }
+
+    #[test]
     fn a_suggested_limit_can_be_set_for_any_frames() {
         assert_eq!(suggestion(16_640_000), 25_000_000);
         assert_eq!(suggestion(20_000), 30_000);
+        assert_eq!(suggestion(1_234), 2_000);
         assert_eq!(suggestion(0), 1_000);
         assert!(suggestion(u64::MAX) > u64::MAX / 2);
     }

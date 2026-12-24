@@ -73,7 +73,7 @@
   "Flame graph" show. It is analysed when the button is released, not while dragging.
 - 2026-12-24: A limit belongs to the name of the frames, so it stays for the next recording until the window closes.
   A frame lasts until the next one begins. So for audio the limit shows blocks that came late, not how long the
-  calculation took. The live list follows its end, so that rows do not move away under the mouse.
+  calculation took. The live list follows its end to show the newest; after scrolling up it holds still.
 
 ## Known issues
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has

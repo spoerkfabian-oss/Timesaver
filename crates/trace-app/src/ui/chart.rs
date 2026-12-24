@@ -38,7 +38,7 @@ const SELECTED: Color32 = Color32::WHITE;
 const COMPARED: Color32 = look::HIGHLIGHT;
 
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let position = shown_series(state, document);
+    let position = state.shown_series();
     let (Some(series), Some(Some(index))) = (
         document.trace.frame_series.get(position),
         document.frames.get(position),
@@ -95,12 +95,6 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     }
 }
 
-/// The series that the user has chosen, or else the first one that has a complete frame.
-pub(super) fn shown_series(state: &State, document: &Document) -> usize {
-    let first = || document.frames.iter().position(Option::is_some);
-    state.series.or_else(first).unwrap_or(0)
-}
-
 fn frame_ref(series: usize, frame: Frame) -> FrameRef {
     FrameRef {
         series,
@@ -124,12 +118,13 @@ fn draw_title(
         let series = document.trace.frame_series.get(position);
         series.map_or("", |series| &document.label(series.name).text)
     };
+    let name_width = ui.available_width() * look::NAME_SHARE;
     // There can be more series than fit.
     ScrollArea::horizontal()
         .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.strong(name(shown));
+                look::short_title(ui, name(shown), name_width);
                 ui.label(format!(
                     "typical {}, longest {}",
                     duration(index.typical),

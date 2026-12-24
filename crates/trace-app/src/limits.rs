@@ -19,7 +19,7 @@ pub(crate) struct Limits {
 impl Limits {
     /// Sets or removes the limit of this frame series and all others with the same name.
     pub(crate) fn set(&mut self, document: &Document, series: usize, limit: Option<u64>) {
-        let Some(name) = name(document, series) else {
+        let Some(name) = document.series_name(series) else {
             return;
         };
         match limit {
@@ -41,16 +41,11 @@ impl Limits {
 
     /// The limit of a frame series in nanoseconds.
     pub(crate) fn of(&self, document: &Document, series: usize) -> Option<u64> {
-        self.by_name.get(name(document, series)?).copied()
+        self.by_name.get(document.series_name(series)?).copied()
     }
 
     /// The frames of a series that are over its limit, in order.
     pub(crate) fn too_long(&self, series: usize) -> &[FrameId] {
         self.too_long.get(series).map_or(&[], Vec::as_slice)
     }
-}
-
-fn name(document: &Document, series: usize) -> Option<&str> {
-    let series = document.trace.frame_series.get(series)?;
-    Some(&document.trace.name(series.name).text)
 }
