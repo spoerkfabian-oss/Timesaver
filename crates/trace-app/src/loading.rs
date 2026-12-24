@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 
 use trace_core::demo::{DemoConfig, write_demo};
+use trace_core::search::Hits;
 use trace_core::{Trace, load, load_file};
 
 use crate::analysis::Analysis;
@@ -87,6 +88,10 @@ impl Loader {
             Effect::Analyse(number, document, question) => self.start(move || {
                 let analysis = Analysis::new(&document, question);
                 Some(Action::Analysed(number, Box::new(analysis)))
+            }),
+            Effect::Search(number, document, query) => self.start(move || {
+                let hits = Hits::new(&document.trace, &query);
+                Some(Action::Found(number, Box::new(hits)))
             }),
             Effect::PickFile => {
                 if let Some(Dialogs { open, .. }) = self.dialogs {

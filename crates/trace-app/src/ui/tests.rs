@@ -1,6 +1,6 @@
 //! Uses the program like a person: with real mouse and key events.
 
-use egui::{Key, Pos2, pos2, vec2};
+use egui::{Key, Modifiers, Pos2, pos2, vec2};
 use trace_format::{
     Chunk, Ending, Event, EventBlock, EventKind, StringDef, StringId, ThreadId, Timestamp, ZoneId,
 };
@@ -104,7 +104,7 @@ fn a_click_pins_a_zone_and_escape_unpins_it() {
     assert_eq!(state(&program).pinned, Some(shadows));
     assert!(shows(&program, "Inside: Render Frame"));
     assert!(shows(&program, "Thread: Render Thread"));
-    program.key(Key::Escape);
+    program.key(Modifiers::NONE, Key::Escape);
     assert_eq!(state(&program).pinned, None);
 
     program.click(middle(&program, shadows), 1);
@@ -164,7 +164,7 @@ fn a_double_click_fits_a_zone_and_home_shows_everything() {
     let width = (zone.duration() as f64) / view.ns_per_px;
     assert!((width - f64::from(WIDTH) / 1.1).abs() < 2.0, "{width}");
 
-    program.key(Key::Home);
+    program.key(Modifiers::NONE, Key::Home);
     let view = state(&program).view;
     let end = document(&program).trace.end;
     assert!(view.start_ns < 0.0 && view.x_of(end) < f64::from(WIDTH));
@@ -230,7 +230,7 @@ pub(super) fn with_zones(name: &str, zones: &[(u64, u64)]) -> Headless {
         .state
         .apply(Action::Loaded(0, Ok(document.into())));
     assert!(old.is_none());
-    program.key(Key::Home);
+    program.key(Modifiers::NONE, Key::Home);
     program
 }
 
@@ -270,10 +270,10 @@ fn zones_without_a_duration_can_be_pinned() {
 fn keys_zoom_and_move() {
     let mut program = with_demo();
     let start = state(&program).view;
-    program.key(Key::Plus);
+    program.key(Modifiers::NONE, Key::Plus);
     let zoomed = state(&program).view;
     assert!(zoomed.ns_per_px < start.ns_per_px);
-    program.key(Key::ArrowRight);
+    program.key(Modifiers::NONE, Key::ArrowRight);
     assert!(state(&program).view.start_ns > zoomed.start_ns);
 }
 
@@ -324,7 +324,7 @@ fn live_shows_a_running_program_and_keeps_it_afterwards() {
             program.frame(Vec::new(), None);
             std::thread::yield_now();
         }
-        program.key(Key::Escape);
+        program.key(Modifiers::NONE, Key::Escape);
     };
     while !session.handle().is_connected() {
         std::thread::yield_now();
@@ -398,7 +398,7 @@ fn speed_of_moving_and_zooming() {
         program.drop_file(file.clone());
         program.wait();
         std::fs::remove_file(file).unwrap();
-        program.key(Key::Home);
+        program.key(Modifiers::NONE, Key::Home);
         program.move_to(pos2(900.0, 200.0));
 
         let mut times: Vec<_> = (0..600)
@@ -430,4 +430,90 @@ fn the_smallest_window_still_shows_every_part() {
     assert!(state(&program).height >= 50.0, "{}", state(&program).height);
     program.click(program.button("Use whole trace").unwrap(), 1);
     assert_eq!(state(&program).question.frame, None);
+}
+
+fn search(program: &mut Headless, text: &str) {
+    program.key(Modifiers::CTRL | Modifiers::COMMAND, Key::F);
+    program.write(text);
+    program.wait();
+}
+
+#[test]
+fn the_search_highlights_the_hits_and_jumps_between_them() {
+    let mut program = with_demo();
+    search(&mut program, "shadow");
+    let trace = &document(&program).trace;
+    let named = |zone: &&trace_core::Zone| trace.name(zone.name).text == "Shadows";
+    let count = trace.threads[0].zones.iter().filter(named).count();
+    assert!(shows(&program, &format!("{count} hits")));
+
+    let image = program.screenshot();
+    let color = |name| {
+        let id = render_zone(&program, name);
+        let shown = document(&program);
+        let pos = middle(&program, id) - vec2(0.0, 8.0);
+        let pixel = image.pixels()[pos.y as usize * image.width() + pos.x as usize];
+        let own = shown.label(shown.zone(id).unwrap().1.name).color;
+        (pixel, own)
+    };
+    let (hit, own) = color("Shadows");
+    assert_eq!(hit, own);
+    let (other, own) = color("Present");
+    assert_ne!(other, own);
+
+    let first = render_zone(&program, "Shadows");
+    program.key(Modifiers::NONE, Key::Enter);
+    assert_eq!(state(&program).pinned, Some(first));
+    assert!(shows(&program, &format!("1 of {count}")));
+    // The field still has the focus.
+    program.key(Modifiers::NONE, Key::Enter);
+    assert!(shows(&program, &format!("2 of {count}")));
+    program.key(Modifiers::SHIFT, Key::Enter);
+    program.key(Modifiers::SHIFT, Key::Enter);
+    assert!(shows(&program, &format!("{count} of {count}")));
+    click_button(&mut program, "Next");
+    assert_eq!(state(&program).pinned, Some(first));
+    program.key(Modifiers::NONE, Key::Enter);
+    assert!(shows(&program, &format!("2 of {count}")));
+    click_button(&mut program, "Previous");
+    click_button(&mut program, "Previous");
+    assert!(shows(&program, &format!("{count} of {count}")));
+
+    let pinned = state(&program).pinned;
+    // The new text replaces the old one, wherever the cursor was.
+    program.key(Modifiers::NONE, Key::Home);
+    search(&mut program, "xyz");
+    assert_eq!(state(&program).search.text, "xyz");
+    assert!(shows(&program, "Nothing found"));
+    program.key(Modifiers::NONE, Key::Escape);
+    assert_eq!(state(&program).search.text, "");
+    // Escape has only cleared the search.
+    assert_eq!(state(&program).pinned, pinned);
+    program.key(Modifiers::NONE, Key::Escape);
+    assert_eq!(state(&program).pinned, None);
+}
+
+#[test]
+fn keys_typed_into_the_search_do_not_move_the_view() {
+    let mut program = with_demo();
+    let before = state(&program).view;
+    search(&mut program, "a+-");
+    program.key(Modifiers::NONE, Key::Home);
+    assert_eq!(state(&program).search.text, "a+-");
+    assert_eq!(state(&program).view, before);
+}
+
+#[test]
+fn a_short_hit_is_visible_in_the_whole_trace() {
+    let mut program = with_demo();
+    program.key(Modifiers::NONE, Key::Home);
+    search(&mut program, "Shadows");
+    let image = program.screenshot();
+    let color = {
+        let shown = document(&program);
+        let id = render_zone(&program, "Shadows");
+        shown.label(shown.zone(id).unwrap().1.name).color
+    };
+    let found = image.pixels().iter().filter(|&&pixel| pixel == color);
+    assert!(found.count() > 1_000);
 }

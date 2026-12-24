@@ -1,10 +1,12 @@
 //! Everything the window shows, and the only place that changes it.
 
+use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use trace_core::TimeRange;
-use trace_format::ZoneId;
+use trace_core::search::Hits;
+use trace_format::{Timestamp, ZoneId};
 
 use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::{Document, LANE_HEIGHT};
@@ -45,6 +47,12 @@ pub(crate) enum Action {
     Unpin,
     /// Pin a zone and bring it into view, also when its thread is scrolled away.
     Reveal(ZoneId),
+    /// Highlight all zones whose name contains this text. Nothing if it is empty.
+    Search(String),
+    /// The search with this number is ready.
+    Found(u64, Box<Hits>),
+    /// Go to the next hit of the search, or to the one before.
+    Jump(Direction),
     /// Select a frame and show it, or select the whole trace.
     SelectFrame(Option<FrameRef>),
     /// Choose the frame to compare the selected one with.
@@ -75,6 +83,13 @@ pub(crate) enum Action {
     Saved(Result<String, String>),
 }
 
+/// Where to look for another hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Next,
+    Previous,
+}
+
 /// Work that [`State::apply`] asks for but does not do itself.
 #[derive(Debug)]
 pub(crate) enum Effect {
@@ -86,6 +101,8 @@ pub(crate) enum Effect {
     StopLive,
     /// Answer a question about a trace.
     Analyse(u64, Arc<Document>, Question),
+    /// Search the names of a trace for a text.
+    Search(u64, Arc<Document>, String),
     PickFile,
     /// Ask the user where to save this document. It is the one they saw when they clicked, even
     /// if a newer one arrives while the dialog is open.
@@ -94,6 +111,41 @@ pub(crate) enum Effect {
     /// Free the memory of a trace, which can take a while.
     Discard(Arc<Document>),
     Update(UpdateEffect),
+}
+
+/// A hit that is jumped to is at least this many pixels wide.
+const MIN_HIT: f64 = 60.0;
+/// And at most this part of the width.
+const MAX_HIT: f64 = 0.8;
+
+/// The search for names.
+#[derive(Debug, Default)]
+pub(crate) struct Search {
+    /// What the user has typed.
+    pub(crate) text: String,
+    /// What was found last. It can still belong to an earlier text.
+    pub(crate) hits: Option<Box<Hits>>,
+    /// Number of the latest search.
+    number: u64,
+    /// Whether the latest search is still on its way.
+    calculating: bool,
+    /// The text or the trace has changed since the latest search began.
+    outdated: bool,
+    /// The user wants to go to a hit as soon as the hits are known.
+    jump: Option<Direction>,
+}
+
+impl Search {
+    /// Spaces around the text do not count.
+    fn query(&self) -> &str {
+        self.text.trim()
+    }
+
+    /// The hits for the current text.
+    pub(crate) fn answer(&self) -> Option<&Hits> {
+        let hits = self.hits.as_deref();
+        hits.filter(|hits| hits.query() == self.query())
+    }
 }
 
 /// How much time the live view shows until the user zooms.
@@ -129,6 +181,7 @@ pub(crate) struct State {
     pub(crate) scroll: f64,
     /// The zone whose details are shown.
     pub(crate) pinned: Option<ZoneId>,
+    pub(crate) search: Search,
     pub(crate) error: Option<String>,
     /// What is being loaded.
     pub(crate) loading: Option<Source>,
@@ -169,6 +222,7 @@ impl Default for State {
             height: 600.0,
             scroll: 0.0,
             pinned: None,
+            search: Search::default(),
             error: None,
             loading: None,
             question: Question::default(),
@@ -240,6 +294,36 @@ impl State {
             }
             Action::Unpin => self.pinned = None,
             Action::Reveal(zone) => self.reveal(zone),
+            Action::Search(text) => {
+                let search = &mut self.search;
+                search.text = text;
+                search.jump = None;
+                search.outdated = !search.query().is_empty();
+                if !search.outdated {
+                    search.hits = None;
+                }
+            }
+            Action::Found(number, hits) => {
+                // Otherwise the user has opened another trace or cleared the search since.
+                if number == self.search.number {
+                    self.search.calculating = false;
+                    if !self.search.query().is_empty() {
+                        self.search.hits = Some(hits);
+                    }
+                }
+                if self.search.answer().is_some()
+                    && let Some(direction) = self.search.jump.take()
+                {
+                    self.jump(direction);
+                }
+            }
+            Action::Jump(direction) => {
+                if self.searching() {
+                    self.search.jump = Some(direction);
+                } else {
+                    self.jump(direction);
+                }
+            }
             Action::SelectFrame(frame) => {
                 let range =
                     frame.and_then(|frame| Some(self.document.as_ref()?.frame(frame)?.range));
@@ -341,7 +425,7 @@ impl State {
         let Some(document) = &self.document else {
             return;
         };
-        let (Some((_, zone)), Some(top)) = (document.zone(id), document.top_of(id)) else {
+        let Some((_, zone)) = document.zone(id) else {
             return;
         };
         let range = TimeRange {
@@ -350,12 +434,71 @@ impl State {
         };
         self.stop_following();
         self.view = View::of(range, self.limits());
+        self.pin_visibly(id);
+    }
+
+    /// Pins a zone and scrolls to its lane.
+    fn pin_visibly(&mut self, id: ZoneId) {
+        self.pinned = Some(id);
+        let Some(top) = self.document.as_ref().and_then(|doc| doc.top_of(id)) else {
+            return;
+        };
         // The ruler covers a part of the timeline, so keep some distance from the edges.
         let hidden = top < self.scroll || top + 3.0 * LANE_HEIGHT > self.scroll + self.height;
         if hidden {
             self.scroll = top - self.height / 2.0;
         }
-        self.pinned = Some(id);
+    }
+
+    /// Goes to the next or previous hit: from the pinned zone, or else from the left edge.
+    fn jump(&mut self, direction: Direction) {
+        let (Some(document), Some(hits)) = (&self.document, self.search.answer()) else {
+            return;
+        };
+        let trace = &document.trace;
+        let left = Timestamp(self.view.start_ns.max(0.0).ceil() as u64);
+        let hit = match (direction, self.pinned) {
+            (Direction::Next, Some(zone)) => hits.after(trace, zone),
+            (Direction::Next, None) => hits.from(trace, left),
+            (Direction::Previous, Some(zone)) => hits.before_zone(trace, zone),
+            (Direction::Previous, None) => hits.before_time(trace, left),
+        };
+        let Some((id, (_, zone))) = hit.and_then(|id| Some((id, document.zone(id)?))) else {
+            return;
+        };
+        let (start, length) = (zone.start.0 as f64, zone.duration() as f64);
+        self.stop_following();
+        // The zoom stays, unless the hit would be too small to see or would not fit.
+        let narrow = length / (self.width * MAX_HIT).max(1.0);
+        let ns_per_px = self.view.ns_per_px.min(length / MIN_HIT).max(narrow);
+        if ns_per_px > 0.0 {
+            self.view.ns_per_px = ns_per_px;
+            // The zoom has an end.
+            self.view = self.view.limited(self.limits());
+        }
+        self.view.start_ns = start + length / 2.0 - self.width / 2.0 * self.view.ns_per_px;
+        self.pin_visibly(id);
+    }
+
+    /// Whether the hits for the current text are still being looked for.
+    pub(crate) fn searching(&self) -> bool {
+        let wanted = self.document.is_some() && !self.search.query().is_empty();
+        wanted && self.search.answer().is_none()
+    }
+
+    /// The search that is due after an action. One at a time, so that fast typing does not start
+    /// many.
+    pub(crate) fn next_search(&mut self) -> Option<Effect> {
+        if !self.search.outdated || self.search.calculating {
+            return None;
+        }
+        let document = Arc::clone(self.document.as_ref()?);
+        let search = &mut self.search;
+        search.number += 1;
+        search.calculating = true;
+        search.outdated = false;
+        let query = search.query().to_owned();
+        Some(Effect::Search(search.number, document, query))
     }
 
     /// Whether an answer is still being calculated.
@@ -455,6 +598,13 @@ impl State {
         self.view = View::of(range, self.limits());
         self.scroll = 0.0;
         self.pinned = None;
+        // The text stays. An answer that is still on its way is about the old trace.
+        self.search = Search {
+            outdated: !self.search.query().is_empty(),
+            text: mem::take(&mut self.search.text),
+            number: self.search.number + 1,
+            ..Search::default()
+        };
         self.forget_analysis();
         self.question = Question::default();
         self.tab = None;
@@ -507,6 +657,7 @@ impl State {
             other: self.question.other.and_then(moved),
         };
         self.outdated = true;
+        self.search.outdated = !self.search.query().is_empty();
         self.follow();
         if old.trace.frame_series.len() != document.trace.frame_series.len() {
             // The answer names frames by their series too.
@@ -550,7 +701,7 @@ mod tests {
     use super::*;
     use crate::document::tests::demo;
     use crate::recording::Spool;
-    use trace_format::{ThreadId, Timestamp};
+    use trace_format::ThreadId;
 
     fn with_demo() -> State {
         let mut state = State::default();
@@ -682,6 +833,90 @@ mod tests {
         assert_eq!(state.question, Question::default());
     }
 
+    /// Carries out the search that is due.
+    fn found(state: &mut State) -> Action {
+        let Some(Effect::Search(number, document, query)) = state.next_search() else {
+            panic!("no search")
+        };
+        Action::Found(number, Hits::new(&document.trace, &query).into())
+    }
+
+    #[test]
+    fn a_search_waits_for_the_one_before_and_remembers_the_jump() {
+        let mut state = with_demo();
+        act(&mut state, Action::Search("Sha".into()));
+        let first = found(&mut state);
+        act(&mut state, Action::Search(" Shadows ".into()));
+        act(&mut state, Action::Jump(Direction::Next));
+        assert!(state.next_search().is_none());
+        act(&mut state, first);
+        assert!(state.searching());
+        assert_eq!(state.pinned, None);
+        let second = found(&mut state);
+        act(&mut state, second);
+        assert!(!state.searching());
+        let document = state.document.as_ref().unwrap();
+        let (_, zone) = document.zone(state.pinned.unwrap()).unwrap();
+        assert_eq!(document.label(zone.name).text, "Shadows");
+
+        act(&mut state, Action::Search("Sha".into()));
+        let late = found(&mut state);
+        act(&mut state, Action::Search(String::new()));
+        act(&mut state, late);
+        assert!(state.search.hits.is_none() && state.next_search().is_none());
+    }
+
+    #[test]
+    fn another_trace_is_searched_for_the_same_text() {
+        let mut state = with_demo();
+        act(&mut state, Action::Search("Shadows".into()));
+        let old = found(&mut state);
+        assert!(state.apply(Action::LoadDemo).is_some());
+        assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
+        let new = found(&mut state);
+        act(&mut state, old);
+        assert!(state.searching());
+        act(&mut state, new);
+        assert!(state.search.answer().is_some());
+    }
+
+    #[test]
+    fn a_jump_makes_the_hit_large_enough_and_keeps_a_good_zoom() {
+        let mut state = with_demo();
+        act(&mut state, Action::Search("Shadows".into()));
+        let hits = found(&mut state);
+        act(&mut state, hits);
+        let width = |state: &State| {
+            let document = state.document.as_ref().unwrap();
+            let (_, zone) = document.zone(state.pinned.unwrap()).unwrap();
+            let (left, right) = (state.view.x_of(zone.start), state.view.x_of(zone.end));
+            assert!(left >= -0.5 && right <= state.width + 0.5, "{left} {right}");
+            right - left
+        };
+        act(&mut state, Action::ShowAll);
+        act(&mut state, Action::Jump(Direction::Next));
+        assert!((width(&state) - MIN_HIT).abs() < 0.5);
+        let zoom = state.view.ns_per_px;
+        act(
+            &mut state,
+            Action::Zoom {
+                factor: 3.0,
+                x: 0.0,
+            },
+        );
+        act(&mut state, Action::Jump(Direction::Next));
+        assert!((state.view.ns_per_px - zoom / 3.0).abs() < 1e-6 * zoom);
+        act(
+            &mut state,
+            Action::Zoom {
+                factor: 1e4,
+                x: 0.0,
+            },
+        );
+        act(&mut state, Action::Jump(Direction::Previous));
+        assert!((width(&state) - state.width * MAX_HIT).abs() < 0.5);
+    }
+
     fn update(recording: u32, document: Document, status: Status) -> Update {
         Update {
             status,
@@ -735,6 +970,68 @@ mod tests {
         };
         builder.add(Chunk::Events(block)).unwrap();
         Document::new("Live".to_owned(), builder.snapshot())
+    }
+
+    #[test]
+    fn a_growing_trace_is_searched_again_and_the_old_hits_stay_usable() {
+        let mut state = with_live();
+        act(&mut state, Action::Search("tick".into()));
+        let hits = found(&mut state);
+        act(&mut state, hits);
+        let count = |state: &State| state.search.answer().unwrap().count();
+        assert_eq!(count(&state), 1_001);
+        let news = update(1, growing(2_000, false), Status::Running);
+        act(&mut state, Action::LiveUpdate(1, news));
+
+        let zone = |index| ZoneId {
+            thread: ThreadId(0),
+            index,
+        };
+        act(&mut state, Action::Pin(zone(999)));
+        act(&mut state, Action::Jump(Direction::Next));
+        assert_eq!(state.pinned, Some(zone(1_000)));
+        // Begun after the search, so it is not a hit yet.
+        act(&mut state, Action::Pin(zone(1_500)));
+        act(&mut state, Action::Jump(Direction::Previous));
+        assert_eq!(state.pinned, Some(zone(1_000)));
+
+        let hits = found(&mut state);
+        act(&mut state, hits);
+        assert_eq!(count(&state), 2_001);
+    }
+
+    #[test]
+    fn a_jump_to_a_very_short_zone_shows_it_in_the_middle() {
+        use trace_format::{Chunk, Event, EventBlock, EventKind, StringId};
+        let mut builder = trace_core::TraceBuilder::default();
+        let name = StringId(1);
+        let events = [
+            (0, EventKind::ZoneBegin { name }),
+            (1, EventKind::ZoneEnd),
+            (5_000, EventKind::ZoneBegin { name }),
+            (5_001, EventKind::ZoneEnd),
+            (10_000, EventKind::FrameMark { name }),
+        ];
+        let events = events.map(|(time, kind)| Event {
+            time: Timestamp(time),
+            kind,
+        });
+        let block = EventBlock {
+            thread: ThreadId(0),
+            dropped: 0,
+            events: events.into(),
+        };
+        builder.add(Chunk::Events(block)).unwrap();
+        let document = Document::new("Test".to_owned(), builder.snapshot());
+        let mut state = State::default();
+        assert!(state.apply(Action::LoadDemo).is_some());
+        act(&mut state, Action::Loaded(1, Ok(document.into())));
+        act(&mut state, Action::Search("unknown".into()));
+        let hits = found(&mut state);
+        act(&mut state, hits);
+        act(&mut state, Action::Jump(Direction::Previous));
+        let middle = state.view.x_of(Timestamp(5_000));
+        assert!((middle - state.width / 2.0).abs() < 10.0, "{middle}");
     }
 
     fn end_x(state: &State) -> f64 {

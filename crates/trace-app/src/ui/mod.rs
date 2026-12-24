@@ -5,6 +5,7 @@ mod chart;
 mod details;
 mod flame;
 pub(crate) mod look;
+mod search;
 mod tables;
 #[cfg(test)]
 mod tests;

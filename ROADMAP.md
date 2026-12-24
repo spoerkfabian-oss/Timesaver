@@ -7,7 +7,8 @@
 | 2 | Interactive timeline viewer | done |
 | 3 | Analysis and flame graph | done |
 | 4 | Live connection and C++ header | done |
-| 5 | Installers and automatic updates | open |
+| 5 | Installers and automatic updates | done |
+| 6 | Finding and comparing | open |
 
 A phase starts only when every box of the phase before it is ticked.
 
@@ -56,3 +57,10 @@ As in `Projekt-Leitfaden.md`, section 7.
 - [x] Self-updater with SHA-256 check and safe work folder
 - [x] Failed updates are reported once at the next start
 - [x] Update played through once in a container with a fake `pkexec`
+
+## Phase 6 – Finding and comparing
+Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
+- [x] Search: highlight all zones with a name and jump from one to the next
+- [ ] Compare two recordings: what became faster or slower
+- [ ] Measure a stretch of time chosen with the mouse, also in "Top 10" and "Flame graph"
+- [ ] Live view: a limit for frames, with a clickable list of all that were too long

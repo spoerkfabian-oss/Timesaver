@@ -2,7 +2,7 @@
 //!
 //! [`load`] turns bytes into a [`Trace`]; the functions in [`stats`] answer questions about it;
 //! [`timeline`] and [`frames`] prepare it for drawing; [`live`] sums up a trace while it arrives;
-//! [`demo`] makes a trace to try things with.
+//! [`search`] finds zones by name; [`demo`] makes a trace to try things with.
 
 mod builder;
 pub mod demo;
@@ -11,6 +11,7 @@ pub mod frames;
 pub mod live;
 mod load;
 mod model;
+pub mod search;
 pub mod stats;
 pub mod timeline;
 

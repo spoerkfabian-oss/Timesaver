@@ -61,6 +61,8 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
 - `live` sums up the chunks of a live connection per second and forgets them afterwards.
 - `frames` finds the longest frame of any stretch of frames quickly, for the chart.
 - `flame` adds up zones with the same path of names. It never recurses, so depth does not matter.
+- `search` finds zones by name. The hits are sorted by time, so stepping is a binary search; they have lanes of
+  their own for drawing.
 - `stats` has only pure functions. Zones that stick out of a time range count with the part inside.
 
 ## The program (`trace-app`)

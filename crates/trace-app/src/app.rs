@@ -55,10 +55,11 @@ impl App {
         self.act(Action::Save(path));
     }
 
-    /// Waits until nothing is being loaded, analysed, saved or updated any more.
+    /// Waits until nothing is being loaded, analysed, searched, saved or updated any more.
     pub(crate) fn finish_loading(&mut self) {
         while self.state.loading.is_some()
             || self.state.analysing()
+            || self.state.searching()
             || self.state.saving.is_some()
             || self.state.updates.busy()
         {
@@ -72,6 +73,9 @@ impl App {
     fn act(&mut self, action: Action) {
         if let Some(effect) = self.state.apply(action) {
             self.loader.run(effect);
+        }
+        if let Some(search) = self.state.next_search() {
+            self.loader.run(search);
         }
     }
 }
