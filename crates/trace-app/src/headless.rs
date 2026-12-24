@@ -18,7 +18,7 @@ const MAX_FRAMES: u32 = 120;
 
 /// The program without a window.
 pub(crate) struct Headless {
-    ctx: Context,
+    pub(crate) ctx: Context,
     pub(crate) app: App,
     size: Vec2,
     scale: f32,

@@ -61,6 +61,8 @@
   `unsafe` was needed. The check for a token costs a zone on an unregistered thread 2-3 ns.
 - 2026-12-24: The window keeps a live recording as compressed chunks in memory, not in a temporary file. About
   an hour of 16 threads was 38 MB, and a snapshot of it took 2.6 ms.
+- 2026-12-24: The look follows Musiton, as the owner wants for all programs: flat, square, dark, font Inter. All
+  colours of the window are in `ui/look.rs`. Only a dark version, because nobody has asked for a light one.
 
 ## Known issues
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has

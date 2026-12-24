@@ -3,13 +3,13 @@
 use egui::{Button, Color32, RichText, Ui};
 use trace_format::Ending;
 
-use super::{analysis, update};
+use super::{analysis, look, update};
 use crate::document::Document;
 use crate::format::duration;
 use crate::state::{Action, State};
 
-const LIVE: Color32 = Color32::from_rgb(240, 90, 80);
-const WARNING: Color32 = Color32::from_rgb(240, 180, 60);
+const LIVE: Color32 = look::BAD;
+const WARNING: Color32 = look::HIGHLIGHT;
 
 pub(super) fn show(
     state: &State,

@@ -1,8 +1,8 @@
 //! The flame graph in the analysis panel.
 
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Id, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    Align2, Color32, CursorIcon, Id, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
+    Ui, pos2, vec2,
 };
 use trace_core::flame::{Flame, FlameBar};
 
@@ -172,7 +172,7 @@ fn draw(
                 rect.left_center() + vec2(4.0, 0.0),
                 Align2::LEFT_CENTER,
                 text,
-                FontId::proportional(12.0),
+                super::look::small_font(),
                 color,
             );
     }

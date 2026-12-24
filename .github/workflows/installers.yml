@@ -46,6 +46,7 @@ jobs:
           New-Item -ItemType Directory -Force dist, portable | Out-Null
           Copy-Item target/release/timesaver.exe portable/Timesaver.exe
           Copy-Item target/release/trace-app.exe, target/release/build.txt, LICENSE-MIT, LICENSE-APACHE portable
+          Copy-Item crates/trace-app/assets/fonts/OFL.txt portable/LICENSE-Inter-font.txt
           Compress-Archive -Path portable/* -DestinationPath dist/Timesaver-portable.zip
           $setup = @(Get-ChildItem target/packages/*.exe)
           if ($setup.Count -ne 1) { throw "expected one setup, found $($setup.Count)" }

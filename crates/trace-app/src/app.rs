@@ -17,7 +17,7 @@ pub(crate) struct App {
 
 impl App {
     pub(crate) fn new(ctx: &Context, dialogs: Option<Dialogs>) -> Self {
-        ctx.set_theme(egui::Theme::Dark);
+        ui::look::apply(ctx);
         let repaint = ctx.clone();
         Self {
             state: State::default(),

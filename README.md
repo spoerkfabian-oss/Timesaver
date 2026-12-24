@@ -178,3 +178,6 @@ Either of these, as you prefer:
 - [MIT licence](LICENSE-MIT)
 
 Contributions are accepted under the same two licences, without further conditions.
+
+The window uses the font [Inter](https://github.com/rsms/inter) under the
+[SIL Open Font License](crates/trace-app/assets/fonts/OFL.txt).

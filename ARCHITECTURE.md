@@ -78,6 +78,7 @@ Windows).
 | `app` | connects these, without knowing about a real window |
 | `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
 | `stream` | the live view of the window: receives, and makes a new `Document` a few times per second |
+| `ui/look` | fonts, colours and spacing of the window |
 | `recording` | keeps a live recording as the bytes of a trace file, and saves it |
 | `update` | looks for a newer version, downloads and installs it |
 | `window` | the real window (`eframe` with OpenGL) |
