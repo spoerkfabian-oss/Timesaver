@@ -19,7 +19,7 @@ const SCROLL_BAR_WIDTH: f32 = 10.0;
 /// Space between two columns.
 const GAP: f32 = 12.0;
 /// Width of a column with a duration.
-const TIME_WIDTH: f32 = 78.0;
+pub(super) const TIME_WIDTH: f32 = 78.0;
 const SLOWER: Color32 = look::BAD;
 const FASTER: Color32 = look::GOOD;
 
@@ -240,7 +240,7 @@ fn help(selected: bool, analysis: &Analysis, ui: &mut Ui, actions: &mut Vec<Acti
 }
 
 /// How much longer `first` is than `second`, with a sign, and in which colour to show it.
-fn difference(ui: &Ui, first: u64, second: u64) -> (String, Color32) {
+pub(super) fn difference(ui: &Ui, first: u64, second: u64) -> (String, Color32) {
     let size = duration(first.abs_diff(second));
     match first.cmp(&second) {
         std::cmp::Ordering::Less => (format!("−{size}"), FASTER),
@@ -306,7 +306,10 @@ impl CompareColumns {
 }
 
 /// Cuts columns of these widths off the right side. The first result is what remains.
-fn split_right<const N: usize, const M: usize>(row: Rect, widths: [f32; N]) -> [Rect; M] {
+pub(super) fn split_right<const N: usize, const M: usize>(
+    row: Rect,
+    widths: [f32; N],
+) -> [Rect; M] {
     const { assert!(M == N + 1) };
     let mut columns = [row; M];
     let mut right = row.right();
@@ -319,13 +322,13 @@ fn split_right<const N: usize, const M: usize>(row: Rect, widths: [f32; N]) -> [
     columns
 }
 
-fn add_row(ui: &mut Ui, sense: Sense) -> (Rect, Response) {
+pub(super) fn add_row(ui: &mut Ui, sense: Sense) -> (Rect, Response) {
     let width = (ui.available_width() - SCROLL_BAR_WIDTH).max(0.0);
     ui.allocate_exact_size(vec2(width, ROW_HEIGHT), sense)
 }
 
 /// The title of a column, which explains itself under the pointer.
-fn header(ui: &mut Ui, rect: Rect, align: Align, title: &str, help: &str) {
+pub(super) fn header(ui: &mut Ui, rect: Rect, align: Align, title: &str, help: &str) {
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);
     let response = ui.interact(rect, id, Sense::hover());
@@ -335,7 +338,7 @@ fn header(ui: &mut Ui, rect: Rect, align: Align, title: &str, help: &str) {
 }
 
 /// One line of text, shortened to fit.
-fn cell(ui: &Ui, rect: Rect, align: Align, text: impl Into<WidgetText>, color: Color32) {
+pub(super) fn cell(ui: &Ui, rect: Rect, align: Align, text: impl Into<WidgetText>, color: Color32) {
     let wrap = Some(TextWrapMode::Truncate);
     let galley = text
         .into()

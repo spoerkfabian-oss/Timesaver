@@ -2,7 +2,7 @@
 
 use egui::{ScrollArea, Ui};
 
-use super::{flame, tables};
+use super::{changes, flame, tables};
 use crate::analysis::Tab;
 use crate::document::Document;
 use crate::format::duration;
@@ -19,6 +19,7 @@ pub(super) fn buttons(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         (Tab::Flame, "Flame graph"),
         (Tab::Top, "Top 10"),
         (Tab::Compare, "Compare"),
+        (Tab::Changes, "Before/After"),
     ] {
         let open = state.tab == Some(tab);
         if ui.selectable_label(open, text).clicked() {
@@ -35,6 +36,9 @@ pub(super) fn panel(
     actions: &mut Vec<Action>,
 ) {
     ui.add_space(4.0);
+    if tab == Tab::Changes {
+        return changes::show(state, document, ui, actions);
+    }
     ui.horizontal(|ui| {
         let title = match state.question.frame {
             Some(frame) => document.frame_title(frame),
@@ -56,5 +60,6 @@ pub(super) fn panel(
             Tab::Flame => flame::show(state, document, analysis, ui, actions),
             Tab::Top => tables::top(state, document, analysis, ui, actions),
             Tab::Compare => tables::compare(state, document, analysis, ui, actions),
+            Tab::Changes => {}
         });
 }

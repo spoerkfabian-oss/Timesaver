@@ -32,6 +32,8 @@ pub(crate) enum Tab {
     Flame,
     Top,
     Compare,
+    /// What has changed since another recording.
+    Changes,
 }
 
 /// The answer to a [`Question`].

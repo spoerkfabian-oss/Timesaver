@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use egui::{Context, Ui};
 
 use crate::loading::{Dialogs, Loader};
-use crate::state::{Action, State};
+use crate::state::{Action, State, Work};
 use crate::ui;
 use crate::update::UpdateAction;
 
@@ -45,6 +45,11 @@ impl App {
         self.act(Action::Open(path));
     }
 
+    /// Compares what is shown with another recording.
+    pub(crate) fn open_before(&mut self, path: PathBuf) {
+        self.act(Action::OpenBefore(path));
+    }
+
     /// Looks for a newer version of the program.
     pub(crate) fn start_updates(&mut self) {
         self.act(Action::Update(UpdateAction::Start));
@@ -60,6 +65,7 @@ impl App {
         while self.state.loading.is_some()
             || self.state.analysing()
             || self.state.searching()
+            || self.state.comparison.work != Work::Nothing
             || self.state.saving.is_some()
             || self.state.updates.busy()
         {
@@ -74,8 +80,8 @@ impl App {
         if let Some(effect) = self.state.apply(action) {
             self.loader.run(effect);
         }
-        if let Some(search) = self.state.next_search() {
-            self.loader.run(search);
+        while let Some(effect) = self.state.next_effect() {
+            self.loader.run(effect);
         }
     }
 }

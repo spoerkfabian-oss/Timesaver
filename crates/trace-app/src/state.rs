@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use trace_core::TimeRange;
+use trace_core::changes::Changes;
 use trace_core::search::Hits;
 use trace_format::{Timestamp, ZoneId};
 
@@ -57,6 +58,18 @@ pub(crate) enum Action {
     SelectFrame(Option<FrameRef>),
     /// Choose the frame to compare the selected one with.
     CompareWith(Option<FrameRef>),
+    /// Ask the user for a recording to compare the shown one with.
+    PickBefore,
+    /// Compare what is shown with this file.
+    OpenBefore(PathBuf),
+    /// The recording to compare with has been loaded, or an error text.
+    BeforeLoaded(u64, Result<Arc<Document>, String>),
+    /// Remember the shown recording, to compare later ones with it.
+    KeepAsBefore,
+    /// Forget the recording to compare with.
+    ForgetBefore,
+    /// The comparison with this number is ready.
+    Compared(u64, Box<Changes>),
     /// Open a page of the analysis panel, or close the panel.
     OpenTab(Option<Tab>),
     /// The analysis with this number is ready.
@@ -101,6 +114,11 @@ pub(crate) enum Effect {
     StopLive,
     /// Answer a question about a trace.
     Analyse(u64, Arc<Document>, Question),
+    PickBefore,
+    /// Load a recording to compare with. The live view goes on.
+    LoadBefore(u64, Source),
+    /// Compare two recordings: before and after.
+    Compare(u64, Arc<Document>, Arc<Document>),
     /// Search the names of a trace for a text.
     Search(u64, Arc<Document>, String),
     PickFile,
@@ -148,6 +166,49 @@ impl Search {
     }
 }
 
+/// The comparison of two recordings.
+#[derive(Debug, Default)]
+pub(crate) struct Comparison {
+    /// The other recording. The one that is shown is compared with it.
+    pub(crate) before: Option<Arc<Document>>,
+    /// The latest answer.
+    pub(crate) changes: Option<Box<Changes>>,
+    pub(crate) work: Work,
+    /// Number of the latest work.
+    number: u64,
+    /// One of the recordings has changed since the latest comparison began.
+    outdated: bool,
+}
+
+/// What is being done for the comparison. Only one thing at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Work {
+    #[default]
+    Nothing,
+    Loading,
+    Comparing,
+}
+
+impl Comparison {
+    /// Begins new work. The result of the one before no longer counts.
+    fn begin(&mut self, work: Work) -> u64 {
+        // An answer that will not count has to be asked for again.
+        self.outdated |= self.work == Work::Comparing;
+        self.number += 1;
+        self.work = work;
+        self.number
+    }
+
+    /// One of the recordings is another one now.
+    fn restart(&mut self) {
+        self.changes = None;
+        self.outdated = true;
+        if self.work == Work::Comparing {
+            self.begin(Work::Nothing);
+        }
+    }
+}
+
 /// How much time the live view shows until the user zooms.
 const LIVE_SPAN_NS: f64 = 1e9;
 /// The part of the width that stays free to the right of the newest moment.
@@ -182,6 +243,7 @@ pub(crate) struct State {
     /// The zone whose details are shown.
     pub(crate) pinned: Option<ZoneId>,
     pub(crate) search: Search,
+    pub(crate) comparison: Comparison,
     pub(crate) error: Option<String>,
     /// What is being loaded.
     pub(crate) loading: Option<Source>,
@@ -223,6 +285,7 @@ impl Default for State {
             scroll: 0.0,
             pinned: None,
             search: Search::default(),
+            comparison: Comparison::default(),
             error: None,
             loading: None,
             question: Question::default(),
@@ -341,6 +404,35 @@ impl State {
                     other,
                     ..self.question
                 });
+            }
+            Action::PickBefore => return Some(Effect::PickBefore),
+            Action::OpenBefore(path) => {
+                self.error = None;
+                let number = self.comparison.begin(Work::Loading);
+                return Some(Effect::LoadBefore(number, Source::File(path)));
+            }
+            Action::BeforeLoaded(number, result) if number == self.comparison.number => {
+                self.comparison.work = Work::Nothing;
+                match result {
+                    Ok(document) => return self.compare_with(Some(document)),
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            // The user has chosen something else since.
+            Action::BeforeLoaded(_, result) => return result.ok().map(Effect::Discard),
+            Action::KeepAsBefore => {
+                self.comparison.begin(Work::Nothing);
+                return self.compare_with(self.document.clone());
+            }
+            Action::ForgetBefore => {
+                self.comparison.begin(Work::Nothing);
+                return self.compare_with(None);
+            }
+            Action::Compared(number, changes) => {
+                if number == self.comparison.number {
+                    self.comparison.work = Work::Nothing;
+                    self.comparison.changes = Some(changes);
+                }
             }
             Action::OpenTab(tab) => {
                 self.tab = tab;
@@ -488,7 +580,7 @@ impl State {
 
     /// The search that is due after an action. One at a time, so that fast typing does not start
     /// many.
-    pub(crate) fn next_search(&mut self) -> Option<Effect> {
+    fn next_search(&mut self) -> Option<Effect> {
         if !self.search.outdated || self.search.calculating {
             return None;
         }
@@ -501,9 +593,49 @@ impl State {
         Some(Effect::Search(search.number, document, query))
     }
 
+    /// Replaces the recording to compare with.
+    fn compare_with(&mut self, before: Option<Arc<Document>>) -> Option<Effect> {
+        self.comparison.restart();
+        let old = mem::replace(&mut self.comparison.before, before);
+        old.map(Effect::Discard)
+    }
+
+    /// Whether the shown recording is also the one to compare with.
+    pub(crate) fn shows_before(&self) -> bool {
+        let (Some(before), Some(shown)) = (&self.comparison.before, &self.document) else {
+            return false;
+        };
+        let recording = |document: &Document| document.recording.as_ref().map(Recording::id);
+        let same_recording = recording(before).is_some_and(|id| recording(shown) == Some(id));
+        Arc::ptr_eq(before, shown) || same_recording
+    }
+
+    /// The comparison that is due after an action, if its page is open.
+    fn next_comparison(&mut self) -> Option<Effect> {
+        let wanted = self.comparison.outdated && self.tab == Some(Tab::Changes);
+        if !wanted || self.comparison.work != Work::Nothing || self.shows_before() {
+            return None;
+        }
+        let before = Arc::clone(self.comparison.before.as_ref()?);
+        let after = Arc::clone(self.document.as_ref()?);
+        self.comparison.outdated = false;
+        let number = self.comparison.begin(Work::Comparing);
+        Some(Effect::Compare(number, before, after))
+    }
+
+    /// Work that is due after an action. Call it until there is none.
+    pub(crate) fn next_effect(&mut self) -> Option<Effect> {
+        self.next_search().or_else(|| self.next_comparison())
+    }
+
+    /// Whether the open page shows the [`Analysis`].
+    fn shows_analysis(&self) -> bool {
+        self.tab.is_some_and(|tab| tab != Tab::Changes)
+    }
+
     /// Whether an answer is still being calculated.
     pub(crate) fn analysing(&self) -> bool {
-        self.document.is_some() && self.tab.is_some() && self.analysis.is_none()
+        self.document.is_some() && self.shows_analysis() && self.analysis.is_none()
     }
 
     /// Changes the question and asks for the answer, unless it is known, on its way or not needed.
@@ -511,7 +643,7 @@ impl State {
         if question != self.question {
             // The flame graph stays the same if only the other frame changes, unless a longer trace
             // is or will be analysed.
-            let shown = self.tab.is_some() && !self.outdated && !self.calculating;
+            let shown = self.shows_analysis() && !self.outdated && !self.calculating;
             let same = shown && question.frame == self.question.frame;
             let focus = self.flame_focus.filter(|_| same);
             self.forget_analysis();
@@ -529,7 +661,7 @@ impl State {
     /// until then. An enlarged bar of the flame graph is known by its position, so it must not
     /// change while it is shown.
     fn update_analysis(&mut self) -> Option<Effect> {
-        let wanted = self.outdated && self.tab.is_some() && self.flame_focus.is_none();
+        let wanted = self.outdated && self.shows_analysis() && self.flame_focus.is_none();
         if wanted && !self.calculating {
             self.analyse()
         } else {
@@ -594,7 +726,12 @@ impl State {
 
     fn show(&mut self, document: Arc<Document>) -> Option<Effect> {
         let range = document.first_view();
-        let old = self.document.replace(document);
+        let kept = self.shows_before();
+        let mut old = self.document.replace(document);
+        if kept {
+            // It may have grown since it was kept. Its latest version is worth comparing with.
+            old = mem::replace(&mut self.comparison.before, old);
+        }
         self.view = View::of(range, self.limits());
         self.scroll = 0.0;
         self.pinned = None;
@@ -607,7 +744,9 @@ impl State {
         };
         self.forget_analysis();
         self.question = Question::default();
-        self.tab = None;
+        // Recording again and looking at the changes at once is what that page is for.
+        self.tab = self.tab.filter(|tab| *tab == Tab::Changes);
+        self.comparison.restart();
         self.saved = None;
         old.map(Effect::Discard)
     }
@@ -658,6 +797,7 @@ impl State {
         };
         self.outdated = true;
         self.search.outdated = !self.search.query().is_empty();
+        self.comparison.outdated = true;
         self.follow();
         if old.trace.frame_series.len() != document.trace.frame_series.len() {
             // The answer names frames by their series too.
@@ -835,7 +975,7 @@ mod tests {
 
     /// Carries out the search that is due.
     fn found(state: &mut State) -> Action {
-        let Some(Effect::Search(number, document, query)) = state.next_search() else {
+        let Some(Effect::Search(number, document, query)) = state.next_effect() else {
             panic!("no search")
         };
         Action::Found(number, Hits::new(&document.trace, &query).into())
@@ -848,7 +988,7 @@ mod tests {
         let first = found(&mut state);
         act(&mut state, Action::Search(" Shadows ".into()));
         act(&mut state, Action::Jump(Direction::Next));
-        assert!(state.next_search().is_none());
+        assert!(state.next_effect().is_none());
         act(&mut state, first);
         assert!(state.searching());
         assert_eq!(state.pinned, None);
@@ -863,7 +1003,7 @@ mod tests {
         let late = found(&mut state);
         act(&mut state, Action::Search(String::new()));
         act(&mut state, late);
-        assert!(state.search.hits.is_none() && state.next_search().is_none());
+        assert!(state.search.hits.is_none() && state.next_effect().is_none());
     }
 
     #[test]
@@ -1032,6 +1172,142 @@ mod tests {
         act(&mut state, Action::Jump(Direction::Previous));
         let middle = state.view.x_of(Timestamp(5_000));
         assert!((middle - state.width / 2.0).abs() < 10.0, "{middle}");
+    }
+
+    /// Carries out the comparison that is due.
+    fn compared(state: &mut State) -> Action {
+        let Some(Effect::Compare(number, before, after)) = state.next_effect() else {
+            panic!("no comparison")
+        };
+        Action::Compared(number, Changes::new(&before.trace, &after.trace).into())
+    }
+
+    #[test]
+    fn the_shown_recording_is_compared_with_the_kept_one() {
+        let mut state = with_demo();
+        act(&mut state, Action::OpenTab(Some(Tab::Changes)));
+        assert!(state.next_effect().is_none());
+        act(&mut state, Action::KeepAsBefore);
+        // Comparing a recording with itself says nothing.
+        assert!(state.shows_before() && state.next_effect().is_none());
+
+        assert!(state.apply(Action::LoadDemo).is_some());
+        assert!(state.apply(Action::Loaded(2, Ok(demo().into()))).is_some());
+        assert_eq!(state.tab, Some(Tab::Changes));
+        let old = compared(&mut state);
+        // Another recording arrives before the answer.
+        assert!(state.apply(Action::LoadDemo).is_some());
+        assert!(state.apply(Action::Loaded(3, Ok(demo().into()))).is_some());
+        let new = compared(&mut state);
+        act(&mut state, old);
+        assert!(state.comparison.changes.is_none());
+        act(&mut state, new);
+        assert!(state.comparison.changes.is_some());
+        assert_eq!(state.comparison.work, Work::Nothing);
+
+        assert!(state.apply(Action::ForgetBefore).is_some());
+        assert!(state.comparison.changes.is_none() && state.next_effect().is_none());
+    }
+
+    #[test]
+    fn a_file_to_compare_with_does_not_replace_what_is_shown() {
+        let mut state = with_demo();
+        act(&mut state, Action::OpenTab(Some(Tab::Changes)));
+        let open = |state: &mut State| match state.apply(Action::OpenBefore("a.trace".into())) {
+            Some(Effect::LoadBefore(number, _)) => number,
+            effect => panic!("{effect:?}"),
+        };
+        let first = open(&mut state);
+        let second = open(&mut state);
+        let effect = state.apply(Action::BeforeLoaded(first, Ok(demo().into())));
+        assert!(matches!(effect, Some(Effect::Discard(_))));
+        assert_eq!(state.comparison.work, Work::Loading);
+        let shown = Arc::clone(state.document.as_ref().unwrap());
+        act(&mut state, Action::BeforeLoaded(second, Ok(demo().into())));
+        assert!(Arc::ptr_eq(&shown, state.document.as_ref().unwrap()));
+        let answer = compared(&mut state);
+        act(&mut state, answer);
+
+        // An error keeps the old one.
+        let third = open(&mut state);
+        act(
+            &mut state,
+            Action::BeforeLoaded(third, Err("broken".into())),
+        );
+        assert_eq!(state.error.as_deref(), Some("broken"));
+        assert!(state.comparison.changes.is_some());
+    }
+
+    #[test]
+    fn a_failed_file_does_not_lose_the_comparison_that_was_running() {
+        let mut state = with_demo();
+        act(&mut state, Action::OpenTab(Some(Tab::Changes)));
+        let open = |state: &mut State| match state.apply(Action::OpenBefore("a.trace".into())) {
+            Some(Effect::LoadBefore(number, _)) => number,
+            effect => panic!("{effect:?}"),
+        };
+        let number = open(&mut state);
+        act(&mut state, Action::BeforeLoaded(number, Ok(demo().into())));
+        let late = compared(&mut state);
+        let number = open(&mut state);
+        act(&mut state, late);
+        act(
+            &mut state,
+            Action::BeforeLoaded(number, Err("broken".into())),
+        );
+        let answer = compared(&mut state);
+        act(&mut state, answer);
+        assert!(state.comparison.changes.is_some() && state.next_effect().is_none());
+    }
+
+    #[test]
+    fn a_live_recording_is_kept_until_its_end() {
+        let mut state = State::default();
+        assert!(state.apply(Action::StartLive).is_some());
+        let spool = [Spool::new(), Spool::new()];
+        let news = |recording: usize, frames| {
+            let mut document = growing(frames, false);
+            document.recording = spool[recording].snapshot();
+            let news = update(recording as u32, document, Status::Running);
+            Action::LiveUpdate(1, news)
+        };
+        act(&mut state, news(0, 10));
+        act(&mut state, Action::KeepAsBefore);
+        act(&mut state, news(0, 500));
+        assert!(state.shows_before());
+        act(&mut state, Action::Follow);
+        assert!(state.apply(news(1, 5)).is_some());
+        assert!(!state.shows_before());
+        let zones = |document: &Option<Arc<Document>>| document.as_ref().unwrap().zones;
+        assert_eq!(zones(&state.comparison.before), 501);
+        assert_eq!(zones(&state.document), 6);
+    }
+
+    #[test]
+    fn a_growing_recording_is_compared_again_while_the_page_is_open() {
+        let mut state = with_live();
+        act(&mut state, Action::OpenTab(Some(Tab::Changes)));
+        let number = match state.apply(Action::OpenBefore("a.trace".into())) {
+            Some(Effect::LoadBefore(number, _)) => number,
+            effect => panic!("{effect:?}"),
+        };
+        act(&mut state, Action::BeforeLoaded(number, Ok(demo().into())));
+        let first = compared(&mut state);
+        let grow = |state: &mut State, frames| {
+            let news = update(1, growing(frames, false), Status::Running);
+            act(state, Action::LiveUpdate(1, news));
+        };
+        grow(&mut state, 2_000);
+        // One at a time.
+        assert!(state.next_effect().is_none());
+        act(&mut state, first);
+        let second = compared(&mut state);
+        act(&mut state, second);
+        act(&mut state, Action::OpenTab(None));
+        grow(&mut state, 3_000);
+        assert!(state.next_effect().is_none());
+        act(&mut state, Action::OpenTab(Some(Tab::Changes)));
+        assert!(state.next_effect().is_some());
     }
 
     fn end_x(state: &State) -> f64 {
