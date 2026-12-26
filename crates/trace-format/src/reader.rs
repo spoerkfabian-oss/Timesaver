@@ -15,6 +15,9 @@ use crate::{
 /// LZ4 cannot shrink data further than this. Larger claims are damage.
 const MAX_LZ4_RATIO: u32 = 255;
 
+/// The end chunk has at most this many bytes: a header and one number.
+pub(crate) const END_LEN: usize = CHUNK_HEADER_LEN + 10;
+
 /// How a trace ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
@@ -190,6 +193,20 @@ fn read_up_to(input: &mut impl Read, len: u32) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     input.take(len.into()).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// Whether a trace of which `tail` is the last part was finished properly. It looks only at the last
+/// chunk, so [`END_LEN`] bytes are enough.
+pub(crate) fn ends_properly(tail: &[u8]) -> bool {
+    (0..tail.len()).any(|start| {
+        let mut reader = TraceReader {
+            input: &tail[start..],
+            ending: None,
+            failed: false,
+        };
+        // The checksum makes sure that this is not by chance.
+        matches!(reader.read_chunk(), Ok(Step::Chunk(Chunk::End(_)))) && reader.input.is_empty()
+    })
 }
 
 fn decode_chunk(tag: u16, raw: &[u8]) -> Result<Chunk, DecodeError> {

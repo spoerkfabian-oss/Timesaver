@@ -14,6 +14,7 @@ use crate::document::{Document, LANE_HEIGHT};
 use crate::limits;
 use crate::loading::Source;
 use crate::recording::{Recording, RecordingId};
+use crate::recordings::Entry;
 use crate::stream::{Program, Status, Update};
 use crate::update::{UpdateAction, UpdateEffect, Updates};
 use crate::view::{Limits, View};
@@ -28,6 +29,17 @@ pub(crate) enum Action {
     /// A trace has been loaded, or an error text. The number tells which request this answers.
     Loaded(u64, Result<Arc<Document>, String>),
     CloseError,
+    /// Look for what crashed programs have left behind, and show the list.
+    OpenRecordings,
+    CloseRecordings,
+    /// The list with this number, or an error text. Then the reason why a recording was not deleted.
+    RecordingsListed(u64, Result<Vec<Entry>, String>, Option<String>),
+    /// Show the recording at this position of the list.
+    OpenRecording(usize),
+    /// Ask whether the recording at this position may be deleted, or stop asking.
+    AskDelete(Option<usize>),
+    /// Delete the recording that was asked about.
+    DeleteRecording,
     /// The timeline has this many pixels.
     Resize {
         width: f64,
@@ -128,6 +140,11 @@ pub(crate) enum Effect {
     /// Answer a question about a trace.
     Analyse(u64, Arc<Document>, Question),
     PickBefore,
+    /// Delete a recording if there is one, then list all.
+    ListRecordings {
+        number: u64,
+        delete: Option<Box<Entry>>,
+    },
     /// Load a recording to compare with. The live view goes on.
     LoadBefore(u64, Source),
     /// Compare two recordings: before and after.
@@ -142,6 +159,15 @@ pub(crate) enum Effect {
     /// Free the memory of a trace, which can take a while.
     Discard(Arc<Document>),
     Update(UpdateEffect),
+}
+
+/// The page with the recordings that crashed programs have left behind.
+#[derive(Debug, Default)]
+pub(crate) struct Recordings {
+    /// The newest first. `None` until it is known.
+    pub(crate) list: Option<Vec<Entry>>,
+    /// The position of the recording that the user may want to delete.
+    pub(crate) asking: Option<usize>,
 }
 
 /// A hit that is jumped to is at least this many pixels wide.
@@ -321,6 +347,10 @@ pub(crate) struct State {
     /// Traces that are not needed any more. Freeing them takes a while.
     garbage: Vec<Arc<Document>>,
     pub(crate) updates: Updates,
+    /// The page with the recordings, while it is open.
+    pub(crate) recordings: Option<Recordings>,
+    /// Number of the latest list of recordings.
+    recordings_number: u64,
     /// The recording that is being written to a file.
     pub(crate) saving: Option<RecordingId>,
     /// The name of the file that was saved last, until another trace is shown.
@@ -367,6 +397,8 @@ impl Default for State {
             outdated: false,
             live: None,
             updates: Updates::default(),
+            recordings: None,
+            recordings_number: 0,
             saving: None,
             saved: None,
         }
@@ -396,6 +428,33 @@ impl State {
             // The user has asked for something else since.
             Action::Loaded(_, result) => return result.ok().map(Effect::Discard),
             Action::CloseError => self.error = None,
+            Action::OpenRecordings => {
+                self.error = None;
+                return Some(self.list_recordings(None));
+            }
+            Action::CloseRecordings => self.recordings = None,
+            Action::RecordingsListed(number, list, problem) => {
+                let page = self.recordings.as_mut();
+                let page = page.filter(|_| number == self.recordings_number)?;
+                self.error = problem;
+                match list {
+                    Ok(list) => page.list = Some(list),
+                    Err(error) => {
+                        self.recordings = None;
+                        self.error = Some(error);
+                    }
+                }
+            }
+            Action::OpenRecording(position) => {
+                let entry = self.recording_entry(position)?;
+                return Some(self.load(Source::Recording(entry)));
+            }
+            Action::AskDelete(position) => self.recordings.as_mut()?.asking = position,
+            Action::DeleteRecording => {
+                let position = self.recordings.as_ref()?.asking?;
+                let entry = self.recording_entry(position)?;
+                return Some(self.list_recordings(Some(entry)));
+            }
             Action::Resize { width, height } => {
                 self.width = width;
                 self.height = height;
@@ -557,6 +616,7 @@ impl State {
             }
             Action::StartLive => {
                 self.request += 1;
+                self.recordings = None;
                 self.loading = None;
                 self.error = None;
                 self.live = Some(Live {
@@ -591,7 +651,7 @@ impl State {
                 None if self.saving.is_some() => {}
                 None => {
                     self.error = Some(
-                        "There is nothing to save. Only a live recording can be saved: click \
+                        "There is nothing to save. Only recordings can be saved: click \
                          \"Live\" and start your program."
                             .to_owned(),
                     );
@@ -858,8 +918,35 @@ impl State {
         Some(Effect::Save(document, path))
     }
 
+    fn recording_entry(&self, position: usize) -> Option<Box<Entry>> {
+        let list = self.recordings.as_ref()?.list.as_ref()?;
+        list.get(position).cloned().map(Box::new)
+    }
+
+    /// Opens the page anew and asks for its list.
+    fn list_recordings(&mut self, delete: Option<Box<Entry>>) -> Effect {
+        self.recordings_number += 1;
+        self.recordings = Some(Recordings::default());
+        Effect::ListRecordings {
+            number: self.recordings_number,
+            delete,
+        }
+    }
+
+    /// The trace, unless the list of recordings covers it.
+    pub(crate) fn timeline(&self) -> Option<&Arc<Document>> {
+        self.document.as_ref().filter(|_| self.recordings.is_none())
+    }
+
+    /// Whether the list of recordings is on its way.
+    pub(crate) fn listing(&self) -> bool {
+        let page = self.recordings.as_ref();
+        page.is_some_and(|page| page.list.is_none())
+    }
+
     fn load(&mut self, source: Source) -> Effect {
         self.request += 1;
+        self.recordings = None;
         self.error = None;
         self.live = None;
         self.loading = Some(source.clone());

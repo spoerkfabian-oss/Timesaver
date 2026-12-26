@@ -20,6 +20,7 @@ pub use ids::{FrameId, StringId, ThreadId, ZoneId};
 pub use layout::{FORMAT_MAJOR, FORMAT_MINOR, MAX_TEXT_BYTES};
 pub use reader::{Ending, TraceReader};
 pub use recordings::{
-    OwnRecording, Recording, RecordingId, list_recordings, prune_recordings, recordings_folder,
+    OwnRecording, Recording, RecordingId, Summary, list_recordings, prune_recordings,
+    recordings_folder,
 };
 pub use writer::{Compression, TraceWriter};

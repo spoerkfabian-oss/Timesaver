@@ -64,7 +64,7 @@
 //! # Crash memory
 //! [`enable_crash_memory`] keeps the last 30 to 60 seconds on disk, also without a viewer. They stay if
 //! the program crashes, and the viewer lists them. [`save_recent`] keeps them after an error that is
-//! no crash.
+//! no crash. [`disable_crash_memory`] is for a switch in the settings of a program.
 //!
 //! # Lost events
 //! When a thread records faster than the background thread can write, events are dropped and
@@ -80,7 +80,7 @@ mod ring;
 mod session;
 
 pub use adopted::{ThreadScope, ThreadToken};
-pub use memory::{enable_crash_memory, enable_crash_memory_in, save_recent};
+pub use memory::{disable_crash_memory, enable_crash_memory, enable_crash_memory_in, save_recent};
 pub use name::Name;
 pub use program::set_program;
 pub use recorder::{ZoneGuard, begin_zone, mark_frame, record_counter};

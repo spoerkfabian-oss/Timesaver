@@ -4,10 +4,13 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::reader::{END_LEN, ends_properly};
+use crate::{Chunk, Program, TraceReader};
 
 /// The folder of the current user, or `None` if the system does not name one.
 pub fn recordings_folder() -> Option<PathBuf> {
@@ -181,7 +184,36 @@ fn parse_part(name: &str) -> Option<(RecordingId, u32)> {
     (part.to_string() == number).then_some((RecordingId::parse(id)?, part))
 }
 
+/// What a recording is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The program that was recorded, if the files say so.
+    pub program: Option<Program>,
+    /// When something was written the last time.
+    pub written: Option<SystemTime>,
+    /// Whether the end is there. It is missing if the program ended suddenly or is still running.
+    pub finished: bool,
+}
+
 impl Recording {
+    /// Reads only the beginning and the end, so it is quick. What cannot be read is left out.
+    pub fn summary(&self) -> Summary {
+        let program = |path: &PathBuf| {
+            let mut reader = TraceReader::new(BufReader::new(File::open(path).ok()?)).ok()?;
+            match reader.next_chunk() {
+                Ok(Some(Chunk::Program(program))) => Some(program),
+                _ => None,
+            }
+        };
+        let written = |path: &PathBuf| fs::metadata(path).ok()?.modified().ok();
+        let last = self.parts.last();
+        Summary {
+            program: self.parts.iter().find_map(program),
+            written: self.parts.iter().filter_map(written).max(),
+            finished: last.is_some_and(|path| is_finished(path).unwrap_or(false)),
+        }
+    }
+
     /// Whether a running program still writes it.
     pub fn is_running(&self) -> bool {
         self.claim().is_none()
@@ -213,6 +245,16 @@ impl Recording {
     }
 }
 
+fn is_finished(path: &Path) -> io::Result<bool> {
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(END_LEN as u64)))?;
+    let mut tail = Vec::new();
+    // It may be growing.
+    file.take(END_LEN as u64).read_to_end(&mut tail)?;
+    Ok(ends_properly(&tail))
+}
+
 /// Deletes the oldest recordings until at most `count` with at most `bytes` together are left.
 /// Those that are still being written do not count and are never touched.
 pub fn prune_recordings(folder: &Path, count: usize, bytes: u64) -> io::Result<()> {
@@ -238,6 +280,7 @@ pub fn prune_recordings(folder: &Path, count: usize, bytes: u64) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Compression, Timestamp, TraceWriter};
 
     /// An empty folder of its own for each test.
     fn folder(name: &str) -> PathBuf {
@@ -286,6 +329,37 @@ mod tests {
         assert!(list[1].delete().unwrap());
         assert_eq!(names(&folder).len(), 6);
         assert_eq!(list_recordings(&folder).unwrap().len(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_summary_tells_the_program_and_whether_the_end_is_there() {
+        let folder = folder("summary");
+        fs::create_dir_all(&folder).unwrap();
+        let program = Program {
+            name: "Game".to_owned(),
+            build: "7".to_owned(),
+        };
+        let summary = |end: u64, cut: usize| {
+            let mut writer = TraceWriter::new(Vec::new(), Compression::Lz4).unwrap();
+            writer.write_program(&program).unwrap();
+            let mut bytes = writer.finish(Timestamp(end)).unwrap();
+            bytes.truncate(bytes.len() - cut);
+            fs::write(folder.join("5-1-0.1.trace"), bytes).unwrap();
+            list_recordings(&folder).unwrap()[0].summary()
+        };
+        for end in [0, 200, u64::MAX] {
+            let whole = summary(end, 0);
+            assert!(whole.finished, "{end}");
+            assert!(whole.written.is_some());
+            assert_eq!(whole.program.as_ref(), Some(&program));
+            assert!(!summary(end, 1).finished, "{end}");
+        }
+        for junk in ["", "junk"] {
+            fs::write(folder.join("5-1-0.1.trace"), junk).unwrap();
+            let summary = list_recordings(&folder).unwrap()[0].summary();
+            assert_eq!((summary.program, summary.finished), (None, false));
+        }
         fs::remove_dir_all(folder).unwrap();
     }
 

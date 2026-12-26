@@ -63,6 +63,7 @@ impl App {
     /// Waits until nothing is being loaded, analysed, searched, saved or updated any more.
     pub(crate) fn finish_loading(&mut self) {
         while self.state.loading.is_some()
+            || self.state.listing()
             || self.state.analysing()
             || self.state.searching()
             || self.state.comparison.work != Work::Nothing

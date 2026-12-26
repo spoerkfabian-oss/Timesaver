@@ -78,6 +78,24 @@ with an unknown kind from 128 on.
 - Numbers are never reused or given a new meaning.
 - Anything else needs a new `major`, and the owner's decision.
 
+## Crash memory
+Programs can keep their last seconds in files, which stay if the program crashes. Everybody uses the
+same folder: `%LOCALAPPDATA%\TimesaverRecordings`, on Linux `$XDG_STATE_HOME/timesaver/recordings`
+(normally `~/.local/state/timesaver/recordings`).
+
+- A recording has the id `SECONDS-PROCESS-NUMBER`: seconds since 1970, process id and a running number,
+  all decimal without leading zeros.
+- Its parts are the files `ID.N.trace`, with N counting up. Each is a whole trace with its own names and
+  threads. Ids mean the same in all parts of a recording. All parts but the last have an End chunk.
+- A part begins with a "zone begins" event for every zone that is open at that time. A reader that joins the
+  parts leaves these out, because the part before has them already.
+- The program deletes the oldest parts while it runs. After a gap in the numbers only the later parts count.
+- While the program runs it holds an exclusive lock on the file `ID.lock` (`flock`, on Windows `LockFileEx`).
+  Nobody else may change or delete such a recording.
+- After a proper end the program deletes its recording. So what is left without a lock belongs to a crash, or
+  was kept on purpose; then the last part has an End chunk too.
+- Every program that starts deletes the oldest until at most 20 with 2 GiB together are left.
+
 ## Damaged and cut-off traces
 A trace without an End chunk was cut off, for example by a crash. Readers keep every complete
 chunk and warn the user. They stop at the first chunk with a wrong checksum, an impossible size or

@@ -25,10 +25,17 @@ pub(super) fn show(
         if ui.button("Open…").clicked() {
             actions.push(Action::PickFile);
         }
+        let button = ui.button("Recordings");
+        let button = button
+            .on_hover_text("What programs kept of their last seconds, for example after a crash");
+        if button.clicked() {
+            actions.push(Action::OpenRecordings);
+        }
         live(state, ui, actions);
         save(state, ui, actions);
         update::menu(ui, actions);
-        if let Some(document) = &state.document {
+        // They are about the timeline, which the list of recordings covers.
+        if let Some(document) = state.timeline() {
             let show_all = ui.button("Show all").on_hover_text("Home key");
             if show_all.clicked() {
                 actions.push(Action::ShowAll);
@@ -116,12 +123,12 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     }
 }
 
-/// The button that saves a live recording and how that went.
+/// The button that saves a recording and how that went.
 fn save(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let document = state.document.as_ref();
+    let document = state.timeline();
     if document.is_some_and(|document| document.recording.is_some()) {
         let button = ui.add_enabled(state.saving.is_none(), Button::new("Save…"));
-        let button = button.on_hover_text("Save the live recording that is shown to a file");
+        let button = button.on_hover_text("Save the recording that is shown to a file");
         if button.clicked() {
             actions.push(Action::PickSave);
         }

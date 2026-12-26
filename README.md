@@ -62,6 +62,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Home, arrow keys, + and - | show everything, move, zoom |
 | "Live" | watch one or more programs while they run, see below |
 | "Open…", or drop a file on the window | open a `.trace` file |
+| "Recordings" | see the last seconds of programs that crashed, see below |
 | "Help" | see the build number, look for a newer version |
 
 There are two programs: `timesaver` only opens the window, without a console (for
@@ -171,6 +172,28 @@ cargo run --release -p trace-client --example live_demo -- 30 "Second game"
 ```
 
 "Save…" keeps the recording that is shown in a file, while it runs or afterwards. "Open…" shows it again.
+
+### After a crash
+A program can keep its last 30 to 60 seconds on disk, also while no window is open. Switch that on once, before
+the session starts:
+
+```rust
+trace_client::enable_crash_memory(); // before Session::live()
+let session = trace_client::Session::live()?;
+```
+
+If the program crashes or hangs, click "Recordings" and then its row. You see its last moments; "Save…" keeps
+them in a file. The newest 20 recordings stay. To try it, let the pretend game crash after 5 seconds:
+
+```bash
+cargo run --release -p trace-client --example live_demo -- 5 "Pretend game" --crash
+```
+
+- Finish the session before the program ends. Otherwise it looks like a crash.
+- `trace_client::save_recent()` keeps a copy after an error that is no crash. Any thread may call it.
+- The program records all the time then: about 2 bytes on disk per event, up to about 50 MB.
+- Give your users a switch. For "off", do not call `enable_crash_memory`; to switch it off later, finish the session,
+  call `disable_crash_memory()` and start a new one.
 
 Without the window, this prints a summary every second. `--save` keeps the trace, to open it later:
 

@@ -68,5 +68,6 @@ Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
 ## Phase 7 – Every program, always
 Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
 - [x] Several programs at once, each recorded by itself, with name and build, and a list to choose from
-- [ ] Crash memory: a program keeps its last 30 seconds and saves them after a crash or on demand, also without
-      the viewer. Measure memory and time first
+- [x] Crash memory: a program keeps its last 30 seconds and saves them after a crash or on demand, also without
+      the viewer. Measure memory and time first (Rust)
+- [ ] The same for C++, for Ungine

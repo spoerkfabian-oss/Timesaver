@@ -6,7 +6,7 @@ use egui::Color32;
 use trace_core::frames::FrameIndex;
 use trace_core::timeline::{CounterIndex, Lanes};
 use trace_core::{Counter, FrameSeries, Name, Thread, TimeRange, Trace, Zone};
-use trace_format::{Program, StringId, ThreadId, ZoneId};
+use trace_format::{Ending, Program, StringId, ThreadId, ZoneId};
 
 use crate::color;
 use crate::format::one_line;
@@ -206,10 +206,16 @@ impl Document {
             .or(self.trace.frame_series.first())
     }
 
-    /// The part that is shown after opening: the first frames, or everything without frames.
+    /// The part that is shown after opening: the first frames, or everything without frames. If the
+    /// end is missing, the last frames, because the program may have crashed there.
     pub(crate) fn first_view(&self) -> TimeRange {
         let series = self.trace.frame_series.first();
         let marks = series.map_or(&[][..], |series| &series.marks);
+        if self.trace.ending == Ending::CutOff && !marks.is_empty() {
+            let all = self.trace.range();
+            let start = marks[marks.len().saturating_sub(FIRST_FRAMES)];
+            return TimeRange { start, ..all };
+        }
         match (marks.first(), marks.get(FIRST_FRAMES).or(marks.last())) {
             (Some(&start), Some(&end)) if start < end => TimeRange { start, end },
             _ => self.trace.range(),
@@ -261,6 +267,13 @@ pub(crate) mod tests {
         let range = document.first_view();
         let marks = &document.trace.frame_series[0].marks;
         assert_eq!((range.start, range.end), (marks[0], marks[5]));
+
+        let mut document = demo();
+        document.trace.ending = Ending::CutOff;
+        let range = document.first_view();
+        let marks = &document.trace.frame_series[0].marks;
+        assert_eq!(range.start, marks[marks.len() - 5]);
+        assert_eq!(range.end, document.trace.end);
     }
 
     #[test]

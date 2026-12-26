@@ -47,6 +47,12 @@ pub fn enable_crash_memory_in(folder: impl Into<PathBuf>) {
     *FOLDER.lock().unwrap_or_else(PoisonError::into_inner) = Some(folder.into());
 }
 
+/// Sessions that start from now on have no crash memory. For a switch in the settings of a program:
+/// finish the session, call this, and start a new one.
+pub fn disable_crash_memory() {
+    *FOLDER.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 /// Keeps a copy of the crash memory as a recording of its own, for example after an error.
 ///
 /// Follows the real-time rules: it only asks the background thread, which does it within about

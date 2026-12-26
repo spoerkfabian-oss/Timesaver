@@ -44,6 +44,9 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
 - **Live** (`Session::live`): the background thread tries to connect to the viewer once a second.
   Threads record only while a viewer is connected. Each connection is a whole trace. A lost or slow
   viewer ends only that connection.
+- **Crash memory** (`memory`): the background thread also writes the events into part files, every 100 ms,
+  and deletes the oldest part. No crash handler is needed: the files are simply still there. If writing fails,
+  the crash memory ends and the program goes on. The folder and its files are described in `docs/FORMAT.md`.
 - **Program**: `set_program` holds name and build for the whole process, so that `Session` keeps its interface.
   They are the first chunk of every trace.
 
@@ -88,6 +91,7 @@ Windows).
 | `stream` | the live view of the window: receives several programs at once and makes new `Document`s |
 | `ui/look` | fonts, colours and spacing of the window |
 | `recording` | keeps a live recording as the bytes of a trace file, and saves it |
+| `recordings` | lists, opens and deletes what the crash memory of programs has left behind |
 | `update` | looks for a newer version, downloads and installs it |
 | `window` | the real window (`eframe` with OpenGL) |
 | `headless`, `raster` | the same program without a window: made-up input and time, own drawing into an image |

@@ -8,6 +8,7 @@ mod flame;
 mod limit;
 pub(crate) mod look;
 mod programs;
+mod recordings;
 mod search;
 mod tables;
 #[cfg(test)]
@@ -31,7 +32,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
         .frame(look::top_area())
         .show_separator_line(false);
     toolbar.show(ui, |ui| toolbar::show(state, ui, cpu_seconds, &mut actions));
-    if let Some(document) = &state.document {
+    if let Some(document) = state.timeline() {
         let mut free = ui.available_height() - MIN_TIMELINE;
         // Always there and of the same height. If it came with the first click, it could cover
         // the bar that the user is double-clicking.
@@ -61,9 +62,10 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
                 });
         }
     }
-    CentralPanel::no_frame().show(ui, |ui| match &state.document {
-        Some(document) => timeline::show(state, document, ui, &mut actions),
-        None => welcome(state, ui),
+    CentralPanel::no_frame().show(ui, |ui| match (&state.recordings, &state.document) {
+        (Some(page), _) => recordings::show(page, ui, &mut actions),
+        (None, Some(document)) => timeline::show(state, document, ui, &mut actions),
+        (None, None) => welcome(state, ui),
     });
     keys(state, ui, &mut actions);
     actions
@@ -76,14 +78,23 @@ fn welcome(state: &State, ui: &mut Ui) {
         "Waiting for a program on this computer.\nStart yours with live profiling switched on."
     } else {
         "Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here.\n\
-         \"Live\" shows a program while it runs."
+         \"Live\" shows a program while it runs, \"Recordings\" what happened before a crash."
     };
     ui.centered_and_justified(|ui| ui.label(RichText::new(text).heading()));
 }
 
 fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {
     // A focused button may use the keys itself.
-    if state.document.is_none() || ui.ctx().egui_wants_keyboard_input() {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    if state.recordings.is_some() {
+        if ui.input(|input| input.key_pressed(Key::Escape)) {
+            actions.push(Action::CloseRecordings);
+        }
+        return;
+    }
+    if state.document.is_none() {
         return;
     }
     let step = state.width / 8.0;

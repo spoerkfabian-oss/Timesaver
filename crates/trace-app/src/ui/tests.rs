@@ -7,6 +7,8 @@ use trace_format::{
 
 use crate::document::{Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
 use crate::headless::{Headless, wheel};
+use crate::output::tests::Folder;
+use crate::recordings::tests::leave;
 use crate::state::{Action, State};
 
 pub(super) const WIDTH: f32 = 1000.0;
@@ -234,12 +236,18 @@ pub(super) fn with_zones(name: &str, zones: &[(u64, u64)]) -> Headless {
     program
 }
 
+/// The middle of the first lane of a trace without frames.
+fn first_lane(program: &Headless) -> f32 {
+    let top = f64::from(program.height() - super::details::HEIGHT) - state(program).height;
+    (top + TITLE_HEIGHT + LANE_HEIGHT / 2.0) as f32
+}
+
 #[test]
 fn long_names_with_line_breaks_do_not_cover_the_window() {
     let name = "many words\n".repeat(300);
     let mut program = with_zones(&name, &[(0, 1_000)]);
     let height = state(&program).height;
-    program.click(pos2(500.0, 92.0), 1);
+    program.click(pos2(500.0, first_lane(&program)), 1);
     assert!(state(&program).pinned.is_some());
     assert_eq!(state(&program).height, height);
     assert!(program.button("Unpin").is_some());
@@ -249,7 +257,7 @@ fn long_names_with_line_breaks_do_not_cover_the_window() {
 fn zones_without_a_duration_can_be_pinned() {
     let mut program = with_zones("Quick", &[(0, 10), (500, 500), (500, 500), (990, 1_000)]);
     let view = state(&program).view;
-    let bar = pos2(view.x_of(Timestamp(500)) as f32 + 0.5, 92.0);
+    let bar = pos2(view.x_of(Timestamp(500)) as f32 + 0.5, first_lane(&program));
     program.move_to(bar);
     assert!(
         shows(&program, "All at the same moment"),
@@ -262,7 +270,8 @@ fn zones_without_a_duration_can_be_pinned() {
     // It is marked, also without the pointer.
     program.move_to(pos2(5.0, HEIGHT - 100.0));
     let image = program.screenshot();
-    let near = (0..4).map(|x| image.pixels()[92 * image.width() + bar.x as usize - 2 + x]);
+    let near =
+        (0..4).map(|x| image.pixels()[bar.y as usize * image.width() + bar.x as usize - 2 + x]);
     assert!(near.into_iter().any(|pixel| pixel == egui::Color32::WHITE));
 }
 
@@ -874,4 +883,82 @@ fn the_marked_time_is_highlighted_and_the_wheel_works_on_the_ruler() {
     let zoom = state(&program).view.ns_per_px;
     program.scroll(pos2(400.0, y), vec2(0.0, 1.0));
     assert!(state(&program).view.ns_per_px < zoom);
+}
+
+#[test]
+fn a_crash_recording_is_found_opened_and_deleted() {
+    let folder = Folder::new("ui-recordings");
+    drop(leave(&folder.0, "Game", false));
+    let mut program = with_demo();
+    program.app.loader.recordings = Some(folder.0.clone());
+    click_button(&mut program, "Recordings");
+    program.wait();
+    // The list covers the timeline and everything about it.
+    assert!(
+        shows(&program, "Crashed or was killed"),
+        "{:?}",
+        program.texts()
+    );
+    assert_eq!(program.button("Show all"), None);
+    program.key(Modifiers::NONE, Key::Escape);
+    assert!(program.button("Show all").is_some());
+
+    click_button(&mut program, "Recordings");
+    program.wait();
+    let entry = &state(&program)
+        .recordings
+        .as_ref()
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap()[0];
+    let size = crate::format::size(entry.bytes());
+    let row = format!("Game 7: Crashed or was killed, just now, {size}");
+    click_button(&mut program, &row);
+    program.wait();
+    assert_eq!(document(&program).title, "Game 7");
+    assert!(shows(&program, "⚠ Cut off"));
+    // The moment of the crash is in view.
+    let end = document(&program).trace.end;
+    let x = state(&program).view.x_of(end);
+    assert!((0.0..=f64::from(WIDTH)).contains(&x), "{x}");
+    assert!(program.button("Save…").is_some());
+
+    click_button(&mut program, "Recordings");
+    program.wait();
+    click_button(&mut program, "Delete");
+    click_button(&mut program, "Keep it");
+    assert!(folder.files() > 0);
+    click_button(&mut program, "Delete");
+    click_button(&mut program, "Delete it");
+    program.wait();
+    assert_eq!(folder.files(), 0);
+    assert!(shows(&program, "There are none"));
+    // What was open is still there.
+    click_button(&mut program, "Close");
+    assert_eq!(document(&program).title, "Game 7");
+}
+
+#[test]
+fn a_recording_that_cannot_be_deleted_or_listed_is_explained() {
+    let folder = Folder::new("ui-recordings-busy");
+    let mut own = Some(leave(&folder.0, "Game", false));
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    program.app.loader.recordings = Some(folder.0.clone());
+    click_button(&mut program, "Recordings");
+    program.wait();
+    assert!(shows(&program, "Still running"));
+    // The button is off, but the program may also have started writing since.
+    program.app.act(Action::AskDelete(Some(0)));
+    program.app.act(Action::DeleteRecording);
+    program.wait();
+    assert!(shows(&program, "Game 7 is still running"));
+    assert!(shows(&program, "Still running"));
+    drop(own.take());
+
+    program.app.loader.recordings = None;
+    click_button(&mut program, "Recordings");
+    program.wait();
+    assert!(shows(&program, "names no folder"));
+    assert!(state(&program).recordings.is_none());
 }

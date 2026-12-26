@@ -11,6 +11,26 @@ pub(crate) fn duration(nanoseconds: u64) -> String {
     }
 }
 
+/// How long ago something was, roughly.
+pub(crate) fn ago(seconds: u64) -> String {
+    let (count, unit) = match seconds {
+        0..60 => return "just now".to_owned(),
+        60..3_600 => (seconds / 60, "minute"),
+        3_600..86_400 => (seconds / 3_600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    let more = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{more} ago")
+}
+
+/// The size of a file.
+pub(crate) fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+    }
+}
+
 /// A name that fits into one line: without line breaks and not endless. The middle is left out,
 /// because long names often differ only at the end.
 pub(crate) fn one_line(text: &str) -> String {
@@ -44,6 +64,21 @@ mod tests {
     fn durations_are_easy_to_read() {
         let texts = [999, 1_500, 16_670_000, 2_500_000_000].map(duration);
         assert_eq!(texts, ["999 ns", "1.5 µs", "16.67 ms", "2.50 s"]);
+    }
+
+    #[test]
+    fn ages_and_sizes_are_rough() {
+        let texts = [59, 60, 3_599, 3_600, 86_399, 200_000].map(ago);
+        let expected = [
+            "just now",
+            "1 minute ago",
+            "59 minutes ago",
+            "1 hour ago",
+            "23 hours ago",
+            "2 days ago",
+        ];
+        assert_eq!(texts, expected);
+        assert_eq!([0, 1, 5_260_000].map(size), ["0 KB", "1 KB", "5.3 MB"]);
     }
 
     #[test]

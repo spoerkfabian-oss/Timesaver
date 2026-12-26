@@ -82,14 +82,21 @@
 - 2026-12-24: The 10 million events are shared by all programs. Before the live view stops, it forgets ended
   programs that are not shown, oldest first.
 - 2026-12-24: `trace-app live` still takes one program at a time, because its text would mix.
+- 2026-12-26: Crash memory (owner): always on in the owner's programs, with a switch to turn it off. C++ gets it too,
+  after Rust. Finished and checked points go to `main` without asking.
+- 2026-12-26: The crash memory is written to disk all the time instead of in a crash handler, because nothing in a
+  crashed program can be relied on. Measured: 1.6 bytes per event, and 82 ns per zone as before.
+- 2026-12-26: Old releases are deleted, but their tags stay, because programs name them in `Cargo.toml`.
+- 2026-12-26: A trace without a proper end opens at its last frames.
 
 ## Known issues
+- After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.
 - The update was played through in a container with a fake `pkexec`, and the Windows scripts run in CI. It has
   not been tried on real computers yet, nor on Fedora.
 - On Windows an update is not installed while another Timesaver window is open. The next start says so.
 - A zone that began before a `ThreadScope` and ends inside it loses its end (Rust and C++) and blocks one
   place in the buffer. Ordinary blocks never do that.
-- If the measured program crashes, up to the last 0.25 seconds are missing in the trace.
+- If the measured program crashes, up to the last 0.25 seconds are missing in the trace, with crash memory 0.1.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
@@ -118,3 +125,4 @@
 - **After phase 5** (2026-12-24): "Save…" for live recordings, and audio callbacks in the Rust client.
 - **Phase 6** (2026-12-24): search, comparison of two recordings, measuring with the mouse, and a limit for
   frames with a list. Each was reviewed and released on its own.
+- **Phase 7** (since 2026-12-24): several programs at once, and the crash memory for Rust with the page "Recordings".

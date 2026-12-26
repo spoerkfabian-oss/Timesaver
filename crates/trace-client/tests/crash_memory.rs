@@ -7,7 +7,9 @@ use std::process::Command;
 use std::{env, fs, thread};
 
 use allocation_counter::measure;
-use trace_client::{Config, Session, enable_crash_memory_in, frame_mark, save_recent, zone};
+use trace_client::{
+    Config, Session, disable_crash_memory, enable_crash_memory_in, frame_mark, save_recent, zone,
+};
 use trace_core::{TraceBuilder, read_parts};
 use trace_format::{Ending, Recording, list_recordings};
 
@@ -125,5 +127,11 @@ fn recording_for_the_crash_memory_does_not_allocate() {
     assert!(panicking.join().is_err());
     let list = list_recordings(&folder).unwrap();
     assert!(list.len() > saved && list.iter().all(|one| !one.is_running()));
+
+    disable_crash_memory();
+    let session = self::session();
+    assert!(!session.handle().keeps_crash_memory());
+    drop(session);
+    assert_eq!(list_recordings(&folder).unwrap(), list);
     fs::remove_dir_all(folder).unwrap();
 }

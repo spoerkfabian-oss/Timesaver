@@ -5,16 +5,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
+use std::time::SystemTime;
 
 use trace_core::changes::Changes;
 use trace_core::demo::{DemoConfig, write_demo};
 use trace_core::search::Hits;
-use trace_core::{Trace, load, load_file};
+use trace_core::{load, load_file};
 
 use crate::analysis::Analysis;
 use crate::args::DEFAULT_PORT;
 use crate::document::Document;
 use crate::recording;
+use crate::recordings::{self, Entry};
 use crate::state::{Action, Effect};
 use crate::stream::{Status, Stream, Update};
 use crate::update::{Installation, UpdateAction, UpdateEffect};
@@ -24,12 +26,15 @@ use crate::update::{Installation, UpdateAction, UpdateEffect};
 pub(crate) enum Source {
     Demo,
     File(PathBuf),
+    /// What the crash memory of a program has left behind.
+    Recording(Box<Entry>),
 }
 
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Demo => write!(f, "Demo"),
+            Self::Recording(entry) => write!(f, "{}", entry.program),
             Self::File(path) => match path.file_name() {
                 Some(name) => write!(f, "{}", name.display()),
                 None => write!(f, "{}", path.display()),
@@ -63,6 +68,8 @@ pub(crate) struct Loader {
     port: u16,
     /// The running copy of the program, for updates.
     pub(crate) installation: Arc<Installation>,
+    /// Where other programs keep their crash memory.
+    pub(crate) recordings: Option<PathBuf>,
 }
 
 impl Loader {
@@ -77,6 +84,7 @@ impl Loader {
             live: None,
             port: DEFAULT_PORT,
             installation: Arc::new(Installation::detect()),
+            recordings: trace_format::recordings_folder(),
         }
     }
 
@@ -125,6 +133,16 @@ impl Loader {
                     };
                     Some(Action::Saved(saved))
                 }));
+            }
+            Effect::ListRecordings { number, delete } => {
+                let folder = self.recordings.clone();
+                self.start(move || {
+                    let deleted = delete.map_or(Ok(()), |entry| recordings::delete(&entry));
+                    let problem = deleted.err().map(|error| format!("Not deleted: {error:#}"));
+                    let list = recordings::list(folder.as_deref(), SystemTime::now());
+                    let list = list.map_err(|error| format!("Recordings: {error:#}"));
+                    Some(Action::RecordingsListed(number, list, problem))
+                });
             }
             Effect::StartLive(number) => self.start_live(number),
             Effect::StopLive => {
@@ -251,15 +269,18 @@ impl Drop for Loader {
 }
 
 fn open(source: &Source) -> Result<Arc<Document>, String> {
-    let trace = read(source).map_err(|error| format!("{source}: {error:#}"))?;
-    Ok(Arc::new(Document::new(source.to_string(), trace)))
+    read(source)
+        .map(Arc::new)
+        .map_err(|error| format!("{source}: {error:#}"))
 }
 
-fn read(source: &Source) -> anyhow::Result<Trace> {
-    Ok(match source {
+fn read(source: &Source) -> anyhow::Result<Document> {
+    let trace = match source {
         Source::Demo => load(&write_demo(Vec::new(), DemoConfig::default())?[..])?,
         Source::File(path) => load_file(path)?,
-    })
+        Source::Recording(entry) => return recordings::open(entry),
+    };
+    Ok(Document::new(source.to_string(), trace))
 }
 
 #[cfg(test)]
