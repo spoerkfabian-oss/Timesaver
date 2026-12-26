@@ -33,13 +33,15 @@ fn tests(args: &[&str]) -> Output {
 fn accept(listener: &TcpListener, program: &JoinHandle<Output>) -> TcpStream {
     listener.set_nonblocking(true).unwrap();
     loop {
+        // Ask first: the program may connect and end right after a look at the listener.
+        let ended = program.is_finished();
         match listener.accept() {
             Ok((stream, _)) => {
                 stream.set_nonblocking(false).unwrap();
                 return stream;
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                assert!(!program.is_finished(), "the program ended too early");
+                assert!(!ended, "the program ended too early");
                 thread::yield_now();
             }
             Err(error) => panic!("{error}"),
