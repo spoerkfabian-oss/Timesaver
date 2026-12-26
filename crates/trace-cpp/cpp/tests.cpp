@@ -431,7 +431,7 @@ std::size_t Files(const char* dir, const char* ending)
 {
     std::size_t     count = 0;
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::u8path(dir), error))
+    for (const auto& entry : std::filesystem::directory_iterator(timesaver::detail::Utf8Path(dir), error))
         count += entry.path().extension() == ending ? 1u : 0u;
     return count;
 }
@@ -468,7 +468,7 @@ int Rotate(const char* dir)
     timesaver::register_thread("Main");
     TS_ZONE("Outer");
     const auto part = [&](const char* number) {
-        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::u8path(dir)))
+        for (const auto& entry : std::filesystem::directory_iterator(timesaver::detail::Utf8Path(dir)))
             if (entry.path().stem().extension() == number)
                 return true;
         return false;
@@ -486,9 +486,9 @@ int Memory(const char* dir)
         return Fail("no crash memory");
     timesaver::register_thread("Main");
     t_counting = true;
+    timesaver::save_recent();
     for (int i = 0; i < 1000; ++i) {
         TS_ZONE("Work");
-        timesaver::save_recent();
     }
     t_counting = false;
     if (g_allocations != 0 || g_frees != 0)
@@ -503,7 +503,18 @@ int Memory(const char* dir)
     timesaver::disable_crash_memory();
     if (!timesaver::start_live(1) || timesaver::keeps_crash_memory() || timesaver::is_connected())
         return Fail("still on");
-    return timesaver::finish() ? 0 : Fail("finish");
+    if (!timesaver::finish())
+        return Fail("finish");
+    // Out of memory: the files must outlast the crash that is likely now, but not a proper end.
+    const std::size_t          before = Files(dir, ".lock");
+    timesaver::detail::Drainer drainer(nullptr, 1, {}, [] {});
+    if (!drainer.KeepIn(timesaver::detail::Utf8Path(dir), 1024))
+        return Fail("KeepIn");
+    drainer.MarkFailed();
+    if (Files(dir, ".lock") != before + 1)
+        return Fail("lost with the memory");
+    drainer.Finish(0);
+    return Files(dir, ".lock") == before ? 0 : Fail("left behind");
 }
 
 // ---- restart -----------------------------------------------------------------------------------

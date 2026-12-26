@@ -447,6 +447,17 @@ fn a_cpp_program_tidies_up_and_respects_the_locks_of_others() {
     let mut output = BufReader::new(program.stdout.take().unwrap());
     output.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "running");
+    // The copy that it has asked for, with the lock given back.
+    let copied = |list: &[Recording]| {
+        let of_program = format!("-{}-", program.id());
+        let mut own = list
+            .iter()
+            .filter(|one| one.id.to_string().contains(&of_program));
+        own.any(|one| !one.is_running() && one.summary().finished)
+    };
+    while !copied(&folder.recordings()) {
+        thread::yield_now();
+    }
     let list = folder.recordings();
     let own: Vec<_> = list.iter().filter(|one| one.is_running()).collect();
     assert_eq!(own.len(), 2);

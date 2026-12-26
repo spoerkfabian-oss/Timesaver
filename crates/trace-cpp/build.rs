@@ -20,6 +20,7 @@ fn main() {
         &header_dir,
         &out,
         "cpp_tests",
+        "c++17",
         true,
     );
     let disabled = compile(
@@ -27,13 +28,30 @@ fn main() {
         &header_dir,
         &out,
         "cpp_disabled",
+        "c++17",
         false,
+    );
+    // Only that it compiles without warnings: engines use newer standards too.
+    compile(
+        &root.join("cpp/tests.cpp"),
+        &header_dir,
+        &out,
+        "cpp_tests_20",
+        "c++20",
+        true,
     );
     println!("cargo::rustc-env=TRACE_CPP_TESTS={}", tests.display());
     println!("cargo::rustc-env=TRACE_CPP_DISABLED={}", disabled.display());
 }
 
-fn compile(source: &Path, include: &Path, out: &Path, name: &str, enabled: bool) -> PathBuf {
+fn compile(
+    source: &Path,
+    include: &Path,
+    out: &Path,
+    name: &str,
+    standard: &str,
+    enabled: bool,
+) -> PathBuf {
     let compiler = cc::Build::new().cpp(true).warnings(false).get_compiler();
     let exe = out.join(if cfg!(windows) {
         format!("{name}.exe")
@@ -42,25 +60,20 @@ fn compile(source: &Path, include: &Path, out: &Path, name: &str, enabled: bool)
     });
     let mut command: Command = compiler.to_command();
     if compiler.is_like_msvc() {
-        command.args([
-            "/nologo",
-            "/std:c++17",
-            "/EHsc",
-            "/W4",
-            "/WX",
-            "/O2",
-            "/permissive-",
-        ]);
+        command.args(["/nologo", "/EHsc", "/W4", "/WX", "/O2", "/permissive-"]);
+        command.arg(format!("/std:{standard}"));
         command.arg(format!("/I{}", include.display()));
         if enabled {
             command.arg("/DENABLE_TIMESAVER");
         }
         command.arg(source);
         command.arg(format!("/Fe:{}", exe.display()));
-        command.arg(format!("/Fo:{}\\", out.display()));
+        command.arg(format!(
+            "/Fo:{}",
+            out.join(name).with_extension("obj").display()
+        ));
     } else {
         command.args([
-            "-std=c++17",
             "-O2",
             "-Wall",
             "-Wextra",
@@ -70,6 +83,7 @@ fn compile(source: &Path, include: &Path, out: &Path, name: &str, enabled: bool)
             "-Werror",
             "-pthread",
         ]);
+        command.arg(format!("-std={standard}"));
         command.arg("-I").arg(include);
         if enabled {
             command.arg("-DENABLE_TIMESAVER");

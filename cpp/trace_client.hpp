@@ -858,6 +858,22 @@ struct Source {
 // ---- Crash memory ------------------------------------------------------------------------------
 // The same files as the Rust client writes. docs/FORMAT.md describes them.
 
+/// The path that this UTF-8 text names, empty if it is damaged. `u8path` is deprecated in C++20.
+inline std::filesystem::path Utf8Path(const char* text)
+{
+#    if defined(_WIN32)
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+    if (size <= 0)
+        return {};
+    std::wstring wide(static_cast<std::size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, &wide[0], size);
+    wide.pop_back(); // the terminator
+    return wide;
+#    else
+    return text;
+#    endif
+}
+
 /// Keeps a file for this process alone. The system gives it back however the process ends.
 class FileLock {
 public:
@@ -936,7 +952,8 @@ inline std::optional<std::pair<RecordingId, std::uint32_t>> ParsePart(const std:
     if (path.extension() != ".trace")
         return std::nullopt;
     std::string name;
-    for (const auto letter : path.stem().native()) {
+    const auto  stem = path.stem(); // must live as long as the loop
+    for (const auto letter : stem.native()) {
         if ((letter < '0' || letter > '9') && letter != '-' && letter != '.')
             return std::nullopt;
         name.push_back(static_cast<char>(letter));
@@ -964,7 +981,7 @@ inline std::optional<std::pair<RecordingId, std::uint32_t>> ParsePart(const std:
 inline bool IsFinished(const std::filesystem::path& path)
 {
 #    if defined(_WIN32)
-    std::FILE* const file = _wfsopen(path.c_str(), L"rb", _SH_DENYNO);
+    std::FILE* const file = _wfsopen(path.c_str(), L"rbN", _SH_DENYNO);
 #    else
     std::FILE* const file = std::fopen(path.c_str(), "rb");
 #    endif
@@ -1203,12 +1220,14 @@ private:
 
     std::uint64_t Since(std::uint64_t time) const noexcept { return m_newest > time ? m_newest - time : 0; }
 
+    /// Opens this part and then finishes the one before it.
     bool BeginPart(std::uint32_t number)
     {
         const std::filesystem::path path = m_id.Part(m_folder, number);
-        // Fails if the file exists. Others may read it meanwhile.
+        // Fails if the file exists. Others may read it meanwhile, and child processes do not inherit
+        // it (N): they would keep it open after the end of the program.
 #    if defined(_WIN32)
-        std::FILE* const file = _wfsopen(path.c_str(), L"wbx", _SH_DENYWR);
+        std::FILE* const file = _wfsopen(path.c_str(), L"wbxN", _SH_DENYWR);
 #    else
         std::FILE* const file = std::fopen(path.c_str(), "wbx");
 #    endif
@@ -1216,11 +1235,16 @@ private:
             return false;
         auto output  = std::make_unique<FileOutput>(file);
         auto encoder = std::make_unique<Encoder>(*output);
+        if (!encoder->WriteProgram(m_program))
+            return false;
+        // The old part gets its end only now: a crash before this line must not look like a proper end.
+        if (m_encoder != nullptr && !m_encoder->Finish(m_newest))
+            return false;
         // First the encoder, because it uses the file.
         m_encoder = std::move(encoder);
         m_file    = std::move(output);
         m_names   = 0;
-        return m_encoder->WriteProgram(m_program);
+        return true;
     }
 
     bool WriteNames(const std::vector<StringDef>& names)
@@ -1234,7 +1258,7 @@ private:
     bool BeginNext(const std::vector<StringDef>& names, const std::vector<Source>& sources)
     {
         const std::uint32_t number = m_current.number + 1;
-        if (!m_encoder->Finish(m_newest) || !BeginPart(number))
+        if (!BeginPart(number))
             return false;
         m_finished.push_back(m_current);
         m_current = Extent{number, m_newest, 0};
@@ -1351,6 +1375,20 @@ public:
     Drainer& operator=(const Drainer&) = delete;
 
     bool Failed() const noexcept { return m_failed; }
+    /// Deletes the crash memory.
+    void GiveUpMemory() noexcept
+    {
+        g_keepsMemory.store(false, std::memory_order_relaxed);
+        for (std::unique_ptr<CrashMemory>* memory : {&m_memory, &m_brokenMemory}) {
+            try {
+                if (*memory != nullptr)
+                    (*memory)->Discard();
+            } catch (...) {
+                // Out of memory: some files stay.
+            }
+            memory->reset();
+        }
+    }
     /// Writes all events into the crash memory too. False if the folder cannot be used.
     bool KeepIn(const std::filesystem::path& folder, std::size_t eventsPerThread)
     {
@@ -1366,11 +1404,10 @@ public:
     void MarkFailed() noexcept
     {
         m_failed = true;
-        try {
-            GiveUpMemory();
-        } catch (...) {
-            m_memory.reset();
-        }
+        // The program will probably crash soon, so what is on disk stays until a proper end.
+        g_keepsMemory.store(false, std::memory_order_relaxed);
+        if (m_memory != nullptr)
+            m_brokenMemory = std::move(m_memory);
         m_encoder.reset();
         m_output.reset();
         for (Source& source : m_sources)
@@ -1575,14 +1612,6 @@ private:
         }
     }
 
-    void GiveUpMemory()
-    {
-        g_keepsMemory.store(false, std::memory_order_relaxed);
-        if (m_memory != nullptr)
-            m_memory->Discard();
-        m_memory.reset();
-    }
-
     /// Without a viewer and without crash memory a live session does not record.
     void StopRecordingForNobody()
     {
@@ -1696,6 +1725,8 @@ private:
     std::vector<StringDef>                  m_defs;
     std::size_t                             m_written = 0;
     std::unique_ptr<CrashMemory>            m_memory;
+    /// Takes no events any more, see MarkFailed.
+    std::unique_ptr<CrashMemory>            m_brokenMemory;
     /// The crash memory gets the events again from then on.
     std::chrono::steady_clock::time_point   m_nextSave{};
     /// How long the background thread may sleep while only the crash memory takes events.
@@ -1735,13 +1766,8 @@ inline std::size_t RingCapacity(std::size_t wanted)
 inline std::FILE* OpenForWriting(const char* path)
 {
 #    if defined(_WIN32)
-    const int size = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
-    if (size <= 0)
-        return nullptr;
-    std::wstring wide(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, path, -1, &wide[0], size);
     std::FILE* file = nullptr;
-    return _wfopen_s(&file, wide.c_str(), L"wb") == 0 ? file : nullptr;
+    return _wfopen_s(&file, Utf8Path(path).c_str(), L"wb") == 0 ? file : nullptr;
 #    else
     return std::fopen(path, "wb");
 #    endif
@@ -1855,7 +1881,7 @@ inline bool Start(const char* path, std::uint16_t port, const Config& config)
         });
     } catch (...) {
         g_state.store(kFinished, std::memory_order_relaxed);
-        s->drainer->MarkFailed();
+        s->drainer->GiveUpMemory();
         return false;
     }
     g_running = session.release();
@@ -1876,7 +1902,7 @@ void set_program(const char* name, const char* build)
 void enable_crash_memory(const char* folder)
 {
     std::lock_guard<std::mutex> lock(detail::g_control);
-    const auto path = folder != nullptr ? std::filesystem::u8path(folder) : detail::RecordingsFolder();
+    const auto path = folder != nullptr ? detail::Utf8Path(folder) : detail::RecordingsFolder();
     delete std::exchange(detail::g_memoryFolder, nullptr);
     if (!path.empty())
         detail::g_memoryFolder = new std::filesystem::path(path);
