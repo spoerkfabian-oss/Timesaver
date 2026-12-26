@@ -962,3 +962,143 @@ fn a_recording_that_cannot_be_deleted_or_listed_is_explained() {
     assert!(shows(&program, "names no folder"));
     assert!(state(&program).recordings.is_none());
 }
+
+/// The names, starts and lengths of all markers.
+fn markers(program: &Headless) -> Vec<(String, u64, u64)> {
+    let list = state(program).markers.list().iter();
+    list.map(|one| (one.name.clone(), one.range.start.0, one.range.duration()))
+        .collect()
+}
+
+#[test]
+fn markers_are_named_kept_with_the_file_and_found_again() {
+    let folder = Folder::new("ui-markers");
+    let file = folder.0.join("game.trace");
+    let demo = trace_core::demo::write_demo(Vec::new(), Default::default()).unwrap();
+    std::fs::write(&file, demo).unwrap();
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    let open = |program: &mut Headless| {
+        program.drop_file(file.clone());
+        program.wait();
+        assert_eq!(state(program).error, None);
+    };
+    open(&mut program);
+    assert_eq!(folder.files(), 1);
+
+    // Under the mouse. The name can be typed at once, and typing does not make another marker.
+    let place = pos2(600.0, ruler_y(&program) + 60.0);
+    let time = state(&program).view.time_at(600.0) as u64;
+    program.move_to(place);
+    program.key(Modifiers::NONE, Key::M);
+    program.write("Mammoth");
+    program.key(Modifiers::NONE, Key::Enter);
+    assert_eq!(markers(&program), [("Mammoth".to_owned(), time, 0)]);
+
+    // A stretch that was measured, and a zone that was clicked.
+    let [from, to] = [200.0, 400.0].map(|x| pos2(x, ruler_y(&program)));
+    program.drag(from, to);
+    let range = state(&program).question.range.unwrap();
+    program.key(Modifiers::NONE, Key::M);
+    let measured = ("Marker 1".to_owned(), range.start.0, range.duration());
+    assert_eq!(markers(&program)[0], measured);
+    assert_eq!(state(&program).question.range, None);
+    program.key(Modifiers::NONE, Key::Enter);
+    let zone = render_zone(&program, "Shadows");
+    program.app.act(Action::Pin(zone));
+    click_button(&mut program, "Add marker");
+    let (_, shadows) = document(&program).zone(zone).unwrap();
+    let marked = ("Marker 2".to_owned(), shadows.start.0, shadows.duration());
+    assert!(markers(&program).contains(&marked));
+    // The zone is still pinned, but it has its marker. So this is about the place under the mouse.
+    program.key(Modifiers::NONE, Key::Enter);
+    program.move_to(place);
+    program.key(Modifiers::NONE, Key::M);
+    assert!(markers(&program).contains(&("Marker 3".to_owned(), time, 0)));
+
+    program.wait();
+    let before = markers(&program);
+    let mut again = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    open(&mut again);
+    assert_eq!(markers(&again), before);
+    click_button(&mut again, "Markers");
+    assert!(shows(&again, "Kept in game.markers.csv"));
+    // The first one is in the middle afterwards, also from far away.
+    again.key(Modifiers::NONE, Key::Home);
+    click_button(&mut again, "Show");
+    let start = state(&again).view.x_of(Timestamp(before[0].1));
+    assert!((0.0..500.0).contains(&start), "{start}");
+
+    for _ in 0..4 {
+        click_button(&mut again, "Delete");
+    }
+    again.wait();
+    assert_eq!(folder.files(), 1);
+}
+
+#[test]
+fn a_marker_is_visible_in_its_color() {
+    let mut program = with_demo();
+    let place = pos2(600.0, ruler_y(&program) + 60.0);
+    program.move_to(place);
+    program.key(Modifiers::NONE, Key::M);
+    let color = |program: &Headless| {
+        let expected = state(program).markers.list()[0].color;
+        let image = program.screenshot();
+        let y = ruler_y(program) as usize + 6;
+        // Behind the text, near the edge of the name on the ruler.
+        (image.pixels()[y * image.width() + 602], expected)
+    };
+    let (shown, first) = color(&program);
+    assert_eq!(shown, first);
+    click_button(&mut program, "Change colour");
+    let (shown, second) = color(&program);
+    assert_eq!(shown, second);
+    assert_ne!(first, second);
+    assert!(shows(&program, "Not kept"));
+}
+
+#[test]
+fn a_damaged_list_of_markers_is_explained_and_not_replaced() {
+    let folder = Folder::new("ui-markers-damaged");
+    let (trace, list) = (folder.0.join("a.trace"), folder.0.join("a.markers.csv"));
+    let demo = trace_core::demo::write_demo(Vec::new(), Default::default()).unwrap();
+    std::fs::write(&trace, demo).unwrap();
+    std::fs::write(&list, "something else").unwrap();
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    program.drop_file(trace);
+    program.wait();
+    assert!(shows(&program, "30006 zones"));
+    assert!(shows(&program, "will not be changed"));
+    click_button(&mut program, "Markers");
+    click_button(&mut program, "Add marker");
+    program.wait();
+    assert_eq!(markers(&program).len(), 1);
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), "something else");
+}
+
+#[test]
+fn a_recording_is_saved_with_its_markers() {
+    let folder = Folder::new("ui-markers-recording");
+    let kept = Folder::new("ui-markers-crash");
+    drop(leave(&kept.0, "Game", false));
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    program.app.loader.recordings = Some(kept.0.clone());
+    click_button(&mut program, "Recordings");
+    program.wait();
+    program.app.act(Action::OpenRecording(0));
+    program.wait();
+    click_button(&mut program, "Markers");
+    click_button(&mut program, "Add marker");
+    assert!(shows(&program, "to keep the recording with its markers"));
+
+    program.app.save(folder.0.join("crash.trace"));
+    // While it is being saved.
+    click_button(&mut program, "Add marker");
+    program.wait();
+    assert!(shows(&program, "Kept in crash.markers.csv"));
+    let before = markers(&program);
+    assert_eq!(before.len(), 2);
+    program.drop_file(folder.0.join("crash.trace"));
+    program.wait();
+    assert_eq!(markers(&program), before);
+}

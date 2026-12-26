@@ -7,6 +7,7 @@ mod details;
 mod flame;
 mod limit;
 pub(crate) mod look;
+mod markers;
 mod programs;
 mod recordings;
 mod search;

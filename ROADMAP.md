@@ -71,3 +71,8 @@ Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
 - [x] Crash memory: a program keeps its last 30 seconds and saves them after a crash or on demand, also without
       the viewer. Measure memory and time first (Rust)
 - [x] The same for C++, for Ungine
+
+## Phase 8 – Wishes
+Chosen by the owner on 2026-12-26.
+- [x] Markers: name places in a recording, see them on the timeline and in a list, keep the list as a file
+- [ ] Window buttons like in Musiton (not decided yet)

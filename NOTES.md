@@ -11,6 +11,7 @@
 | 2026-12-23 | Name: "Timesaver". The repository is public, so updates need no login. |
 | 2026-12-23 | Licence: MIT or Apache-2.0, as the user prefers. Crates keep `publish = false` for now. |
 | 2026-12-23 | The Windows setup is made with cargo-packager, not Inno Setup, because the Creative Hub knows it from Musiton. |
+| 2026-12-26 | Markers with name, colour and duration, saved as a list (idea from FilmCraft). |
 | 2026-12-23 | No paid certificate for now, so Windows warns at the first installation. |
 
 ## Technical decisions
@@ -90,6 +91,9 @@
   3 million events instead of 10 million.
 - 2026-12-26: Both clients connect to the viewer on a short thread of its own: on Windows an attempt takes 0.2 s when
   nobody listens, and the buffers would overflow meanwhile.
+- 2026-12-26: Markers are kept in a `.markers.csv` file next to the trace instead of in it: the format stays, recordings
+  are never rewritten, and the list opens in Excel. It has semicolons and whole nanoseconds, because a German
+  Excel does not split at commas and takes a decimal point for a thousands separator.
 - 2026-12-26: Old releases are deleted, but their tags stay, because programs name them in `Cargo.toml`.
 - 2026-12-26: A trace without a proper end opens at its last frames.
 
@@ -132,3 +136,4 @@
 - **Phase 6** (2026-12-24): search, comparison of two recordings, measuring with the mouse, and a limit for
   frames with a list. Each was reviewed and released on its own.
 - **Phase 7** (since 2026-12-24): several programs at once, and the crash memory for Rust and C++ with the page "Recordings".
+- **Phase 8** (since 2026-12-26): markers.

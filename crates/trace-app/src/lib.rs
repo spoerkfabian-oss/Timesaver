@@ -15,6 +15,7 @@ mod headless;
 mod limits;
 mod live;
 mod loading;
+mod markers;
 mod output;
 mod raster;
 mod recording;

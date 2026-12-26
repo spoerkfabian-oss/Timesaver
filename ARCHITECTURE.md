@@ -84,6 +84,7 @@ Windows).
 | `view` | maths of zooming and moving |
 | `document` | an opened trace with its rows and lanes |
 | `analysis` | what the analysis panel shows, calculated on another thread |
+| `markers` | named places in a recording, and their lists in `.markers.csv` files |
 | `limits` | the limits for frames and which frames are over them |
 | `ui/` | draws the state and returns actions; changes nothing |
 | `loading` | slow work on other threads: loading, file dialog, freeing memory |

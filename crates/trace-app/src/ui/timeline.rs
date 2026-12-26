@@ -13,6 +13,7 @@ use super::details;
 use super::look::{AREA, LINE, RAISED, SELECTED, TEXT, small_font};
 use crate::document::{CURVE_HEIGHT, Content, Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
 use crate::format::{duration, value};
+use crate::markers::Marker;
 use crate::state::{Action, State};
 use crate::view::{View, ruler_step};
 use crate::{color, state};
@@ -31,6 +32,9 @@ const MIN_FRAME_LINE: f64 = 4.0;
 
 /// Over everything in the marked time.
 const MARKED: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
+
+/// How strongly a marker colours the time that it covers.
+const MARKER_GROUND: f32 = 0.12;
 
 const FRAME_COLORS: [Color32; 2] = [Color32::from_gray(62), Color32::from_gray(50)];
 
@@ -83,7 +87,13 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
 
     mark(state, ui, &response, &on_ruler, &canvas, actions);
     draw_marked(state, &canvas, ui.painter(), ruler);
+    draw_markers(state.markers.list(), &canvas, ui.painter(), ruler);
     let pointer = response.hover_pos().or(on_ruler.hover_pos());
+    if !ui.ctx().egui_wants_keyboard_input()
+        && ui.input(|input| input.modifiers.is_none() && input.key_pressed(Key::M))
+    {
+        actions.push(Action::AddMarker(pointer.map(|pos| canvas.time(pos))));
+    }
     navigate(ui, &response, pointer, &canvas, actions);
     if let Some(bar) = hovered
         && !response.dragged()
@@ -115,6 +125,11 @@ impl Canvas {
     fn x(&self, time: Timestamp) -> f32 {
         let width = f64::from(self.area.width());
         self.area.left() + self.view.x_of(time).clamp(-10.0, width + 10.0) as f32
+    }
+
+    fn time(&self, pos: Pos2) -> Timestamp {
+        let x = f64::from(pos.x - self.area.left());
+        Timestamp(self.view.time_at(x).max(0.0) as u64)
     }
 
     /// Bars shorter than this are joined.
@@ -406,10 +421,7 @@ fn mark(
     canvas: &Canvas,
     actions: &mut Vec<Action>,
 ) {
-    let time = |pos: Pos2| {
-        let x = f64::from(pos.x - canvas.area.left());
-        Timestamp(canvas.view.time_at(x).max(0.0) as u64)
-    };
+    let time = |pos: Pos2| canvas.time(pos);
     // Remembered as a time and at once: a live view goes on moving until the mouse does.
     let pressed_id = Id::unique("pressed time");
     let pressed = ui.input(|input| {
@@ -489,6 +501,38 @@ fn draw_marked(state: &State, canvas: &Canvas, painter: &Painter, ruler: Rect) {
         painter.rect_filled(ground, 0.0, SELECTED);
     }
     painter.galley(label.min + vec2(4.0, 0.0), galley, Color32::WHITE);
+}
+
+/// Shows the markers as lines, with their names on the ruler.
+fn draw_markers(markers: &[Marker], canvas: &Canvas, painter: &Painter, ruler: Rect) {
+    let whole = ruler.union(canvas.area);
+    let painter = painter.with_clip_rect(whole);
+    let visible = |marker: &&Marker| {
+        marker.range.end >= canvas.range.start && marker.range.start <= canvas.range.end
+    };
+    let mut markers = markers.iter().filter(visible).peekable();
+    while let Some(marker) = markers.next() {
+        let (left, right) = (canvas.x(marker.range.start), canvas.x(marker.range.end));
+        let stroke = Stroke::new(1.0, marker.color);
+        painter.vline(left, whole.y_range(), stroke);
+        if marker.range.duration() > 0 {
+            let below = Rect::from_x_y_ranges(left..=right, canvas.area.y_range());
+            painter.rect_filled(below, 0.0, marker.color.gamma_multiply(MARKER_GROUND));
+            painter.vline(right, whole.y_range(), stroke);
+        }
+        // The name goes on until the next marker begins.
+        let start = left.max(ruler.left());
+        let next = markers.peek().map(|next| canvas.x(next.range.start));
+        let ink = color::text_on(marker.color);
+        let galley = painter.layout_no_wrap(marker.name.clone(), small_font(), ink);
+        let end = (start + galley.size().x + 8.0).min(next.unwrap_or(f32::INFINITY));
+        let flag = Rect::from_x_y_ranges(start..=end.max(start + 3.0), ruler.y_range());
+        painter.rect_filled(flag, 0.0, marker.color);
+        let pos = pos2(start + 4.0, flag.center().y - galley.size().y / 2.0);
+        painter
+            .with_clip_rect(flag.intersect(whole))
+            .galley(pos, galley, ink);
+    }
 }
 
 /// Moves and zooms with the mouse.

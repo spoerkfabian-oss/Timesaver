@@ -38,6 +38,8 @@ pub(crate) enum Tab {
     Changes,
     /// Frames that were too long.
     Limit,
+    /// Places that the user has given a name.
+    Markers,
     /// All programs of the live view.
     Programs,
 }

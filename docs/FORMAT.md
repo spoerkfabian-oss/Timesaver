@@ -97,6 +97,13 @@ same folder: `%LOCALAPPDATA%\TimesaverRecordings`, on Linux `$XDG_STATE_HOME/tim
 - Every program that starts deletes the recordings that were written longest ago, until at most 20 with 1 GiB
   together are left. Those with an End chunk in the last part are counted apart from those without.
 
+## Markers
+The places that a user has marked are not part of the trace, so opening a trace never changes it. They are in
+`NAME.markers.csv` next to `NAME.trace`: UTF-8 with a byte order mark, one title row, columns separated by
+semicolons (readers also take commas and tabs). Readers find columns by their titles: `Name` and `Start (ns)` are
+needed, `Duration (ns)` (0 without it) and `Colour` (`#RRGGBB`) are optional, others are ignored. At most 1000 markers
+and 1 MiB. A list that cannot be read is never overwritten.
+
 ## Damaged and cut-off traces
 A trace without an End chunk was cut off, for example by a crash. Readers keep every complete
 chunk and warn the user. They stop at the first chunk with a wrong checksum, an impossible size or

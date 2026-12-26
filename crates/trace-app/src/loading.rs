@@ -15,6 +15,7 @@ use trace_core::{load, load_file};
 use crate::analysis::Analysis;
 use crate::args::DEFAULT_PORT;
 use crate::document::Document;
+use crate::markers::{self, Markers};
 use crate::recording;
 use crate::recordings::{self, Entry};
 use crate::state::{Action, Effect};
@@ -51,6 +52,8 @@ pub(crate) type FileDialog = fn() -> Option<PathBuf>;
 pub(crate) struct Dialogs {
     pub(crate) open: FileDialog,
     pub(crate) save: FileDialog,
+    /// For a list of markers.
+    pub(crate) list: FileDialog,
 }
 
 /// Carries out effects on threads of their own and delivers the resulting actions.
@@ -124,16 +127,29 @@ impl Loader {
                     self.start(move || save().map(|path| Action::SaveTo(document, path)));
                 }
             }
-            Effect::Save(document, path) => {
-                self.join_saving();
-                self.saving = Some(self.spawn(move || {
-                    let saved = match recording::save(&document, &path) {
+            Effect::Save(document, path, list) => self.write(move || {
+                let saved = match recording::save(&document, &path) {
+                    Ok(()) => match markers::store(&markers::file_for(&path), &list) {
                         Ok(()) => Ok(Source::File(path).to_string()),
-                        Err(error) => Err(format!("Could not save: {error:#}")),
-                    };
-                    Some(Action::Saved(saved))
-                }));
+                        Err(error) => Err(format!(
+                            "The recording was saved, but not its markers: {error:#}"
+                        )),
+                    },
+                    Err(error) => Err(format!("Could not save: {error:#}")),
+                };
+                Action::Saved(saved)
+            }),
+            Effect::PickList => {
+                if let Some(Dialogs { list, .. }) = self.dialogs {
+                    self.start(move || list().map(Action::SaveList));
+                }
             }
+            Effect::StoreMarkers(path, list) => self.write(move || {
+                let stored = markers::store(&path, &list);
+                Action::MarkersStored(
+                    stored.map_err(|error| format!("The markers could not be saved: {error:#}")),
+                )
+            }),
             Effect::ListRecordings { number, delete } => {
                 let folder = self.recordings.clone();
                 self.start(move || {
@@ -237,6 +253,18 @@ impl Loader {
         self.results.recv().ok()
     }
 
+    /// Writes a file once the ones before are written, so that the latest version stays.
+    fn write(&mut self, work: impl FnOnce() -> Action + Send + 'static) {
+        let before = self.saving.take();
+        self.saving = Some(self.spawn(move || {
+            if let Some(before) = before {
+                // It fails only if that thread crashed; then there is nothing to wait for.
+                let _ = before.join();
+            }
+            Some(work())
+        }));
+    }
+
     fn join_saving(&mut self) {
         if let Some(saving) = self.saving.take() {
             // It fails only if that thread crashed; then there is nothing to wait for.
@@ -280,7 +308,11 @@ fn read(source: &Source) -> anyhow::Result<Document> {
         Source::File(path) => load_file(path)?,
         Source::Recording(entry) => return recordings::open(entry),
     };
-    Ok(Document::new(source.to_string(), trace))
+    let mut document = Document::new(source.to_string(), trace);
+    if let Source::File(path) = source {
+        document.markers = Markers::of_trace(path).map_err(|error| format!("{error:#}"));
+    }
+    Ok(document)
 }
 
 #[cfg(test)]
@@ -293,6 +325,7 @@ mod tests {
         let dialogs = Dialogs {
             open: || Some("picked.trace".into()),
             save: || Some("saved.trace".into()),
+            list: || Some("list.csv".into()),
         };
         Loader::new(|| {}, Some(dialogs))
     }
@@ -333,6 +366,7 @@ mod tests {
         let cancel = Dialogs {
             open: || None,
             save: || None,
+            list: || None,
         };
         let mut loader = Loader::new(|| {}, Some(cancel));
         loader.run(Effect::PickSave(Arc::clone(&document)));
@@ -349,12 +383,12 @@ mod tests {
         let mut loader = loader();
         let document = Arc::new(recorded(1));
         let path = folder.0.join("a.trace");
-        loader.run(Effect::Save(Arc::clone(&document), path));
+        loader.run(Effect::Save(Arc::clone(&document), path, Vec::new()));
         let Some(Action::Saved(Ok(name))) = loader.wait() else {
             panic!("not saved")
         };
         assert_eq!(name, "a.trace");
-        loader.run(Effect::Save(document, folder.0.clone()));
+        loader.run(Effect::Save(document, folder.0.clone(), Vec::new()));
         let Some(Action::Saved(Err(error))) = loader.wait() else {
             panic!("expected an error")
         };
@@ -368,7 +402,7 @@ mod tests {
         // Large enough that it is not written by chance before the check.
         let document = Arc::new(recorded(500_000));
         let mut loader = loader();
-        loader.run(Effect::Save(document, path.clone()));
+        loader.run(Effect::Save(document, path.clone(), Vec::new()));
         drop(loader);
         assert_eq!(folder.files(), 1);
         assert_eq!(load_file(&path).unwrap().threads[0].zones.len(), 500_000);

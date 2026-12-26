@@ -68,6 +68,7 @@ impl App {
             || self.state.searching()
             || self.state.comparison.work != Work::Nothing
             || self.state.saving.is_some()
+            || self.state.storing > 0
             || self.state.updates.busy()
         {
             let Some(action) = self.loader.wait() else {

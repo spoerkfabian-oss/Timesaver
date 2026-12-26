@@ -29,6 +29,7 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
             let dialogs = Dialogs {
                 open: pick_file,
                 save: pick_save,
+                list: pick_list,
             };
             let mut app = App::new(&creation.egui_ctx, Some(dialogs));
             app.start_updates();
@@ -79,21 +80,30 @@ fn pick_save() -> Option<PathBuf> {
         .add_filter("Traces", &["trace"])
         .set_file_name("recording.trace")
         .save_file()
-        .map(|path| trace_name(path, Path::exists))
+        .map(|path| with_ending(path, "trace", Path::exists))
 }
 
-/// Adds the ending `.trace` if it is missing, because the open dialog lists only such files. Not all
-/// systems do that. Never leads to a file that exists, because the dialog has not asked about it.
-fn trace_name(path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
+fn pick_list() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter("Tables", &["csv"])
+        .set_file_name("markers.csv")
+        .save_file()
+        .map(|path| with_ending(path, "csv", Path::exists))
+}
+
+/// Adds the ending if it is missing, because the open dialog lists only such files. Not all systems
+/// do that. Never leads to a file that exists, because the dialog has not asked about it.
+fn with_ending(path: PathBuf, ending: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
     if path
         .extension()
-        .is_some_and(|end| end.eq_ignore_ascii_case("trace"))
+        .is_some_and(|end| end.eq_ignore_ascii_case(ending))
         || exists(&path)
     {
         return path;
     }
     let mut name = path.clone().into_os_string();
-    name.push(".trace");
+    name.push(".");
+    name.push(ending);
     let name = PathBuf::from(name);
     if exists(&name) { path } else { name }
 }
@@ -105,7 +115,7 @@ mod tests {
     #[test]
     fn a_saved_file_gets_the_ending_unless_that_would_replace_another() {
         let name = |typed: &str, existing: &str| {
-            let name = trace_name(typed.into(), |path| path == Path::new(existing));
+            let name = with_ending(typed.into(), "trace", |path| path == Path::new(existing));
             name.to_str().unwrap().to_owned()
         };
         assert_eq!(name("test", ""), "test.trace");

@@ -13,6 +13,7 @@ use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::{Document, LANE_HEIGHT};
 use crate::limits;
 use crate::loading::Source;
+use crate::markers::{MAX_MARKERS, Marker, Markers, clean_name, file_for};
 use crate::recording::{Recording, RecordingId};
 use crate::recordings::Entry;
 use crate::stream::{Program, Status, Update};
@@ -79,6 +80,21 @@ pub(crate) enum Action {
     CompareWith(Option<FrameRef>),
     /// Set how long the frames of this series may take in nanoseconds, or remove the limit.
     SetLimit(usize, Option<u64>),
+    /// Mark a place: what is selected, or else this moment, or else the middle of the view. While
+    /// the view follows a program, the newest moment.
+    AddMarker(Option<Timestamp>),
+    /// These name a marker by its position in the list.
+    RenameMarker(usize, String),
+    /// Give a marker the next colour.
+    ColorMarker(usize),
+    DeleteMarker(usize),
+    /// Bring a marker into view.
+    ShowMarker(usize),
+    /// Ask the user where to save a copy of the list of markers.
+    PickList,
+    SaveList(PathBuf),
+    /// The markers have been written, or an error text.
+    MarkersStored(Result<(), String>),
     /// Ask the user for a recording to compare the shown one with.
     PickBefore,
     /// Compare what is shown with this file.
@@ -155,7 +171,11 @@ pub(crate) enum Effect {
     /// Ask the user where to save this document. It is the one they saw when they clicked, even
     /// if a newer one arrives while the dialog is open.
     PickSave(Arc<Document>),
-    Save(Arc<Document>, PathBuf),
+    /// Save a recording with its markers.
+    Save(Arc<Document>, PathBuf, Vec<Marker>),
+    PickList,
+    /// Write the markers to this file.
+    StoreMarkers(PathBuf, Vec<Marker>),
     /// Free the memory of a trace, which can take a while.
     Discard(Arc<Document>),
     Update(UpdateEffect),
@@ -353,6 +373,14 @@ pub(crate) struct State {
     recordings_number: u64,
     /// The recording that is being written to a file.
     pub(crate) saving: Option<RecordingId>,
+    /// To which file, and with which markers.
+    saving_to: (PathBuf, Vec<Marker>),
+    /// The markers of the shown trace.
+    pub(crate) markers: Markers,
+    /// The markers of recordings that were shown before and could be shown again.
+    other_markers: Vec<(RecordingId, Markers)>,
+    /// How many lists of markers are being written.
+    pub(crate) storing: usize,
     /// The name of the file that was saved last, until another trace is shown.
     pub(crate) saved: Option<String>,
     /// Number of the latest request to load something or to start the live view.
@@ -400,6 +428,10 @@ impl Default for State {
             recordings: None,
             recordings_number: 0,
             saving: None,
+            saving_to: Default::default(),
+            markers: Markers::default(),
+            other_markers: Vec::new(),
+            storing: 0,
             saved: None,
         }
     }
@@ -561,6 +593,59 @@ impl State {
                     self.limits.set(document, series, limit);
                 }
             }
+            Action::AddMarker(moment) => {
+                let range = self.place_to_mark(moment)?;
+                if !self.markers.add(range) {
+                    self.error = Some(format!("There can be only {MAX_MARKERS} markers."));
+                    return None;
+                }
+                // Whoever watches a running program wants to go on watching.
+                if self.live.as_ref().is_none_or(|live| live.follow.is_none()) {
+                    self.tab = Some(Tab::Markers);
+                    if self.question.range == Some(range) {
+                        // The marker takes its place. No analysis is shown, so nothing is asked.
+                        self.ask(Question::default());
+                    }
+                }
+                return self.store_markers();
+            }
+            Action::RenameMarker(position, name) => {
+                self.markers.get_mut(position)?.name = clean_name(&name);
+                return self.store_markers();
+            }
+            Action::ColorMarker(position) => {
+                self.markers.get_mut(position)?.next_color();
+                return self.store_markers();
+            }
+            Action::DeleteMarker(position) => {
+                self.markers.delete(position);
+                return self.store_markers();
+            }
+            Action::ShowMarker(position) => {
+                let range = self.markers.list().get(position)?.range;
+                self.stop_following();
+                if range.duration() > 0 {
+                    self.view = View::of(range, self.limits());
+                } else {
+                    let half = self.width / 2.0 * self.view.ns_per_px;
+                    self.view.start_ns = range.start.0 as f64 - half;
+                }
+            }
+            Action::PickList => return Some(Effect::PickList),
+            Action::SaveList(path) => {
+                if self.markers.list().is_empty() {
+                    return None;
+                }
+                self.storing += 1;
+                let list = self.markers.list().to_vec();
+                return Some(Effect::StoreMarkers(path, list));
+            }
+            Action::MarkersStored(result) => {
+                self.storing = self.storing.saturating_sub(1);
+                if let Err(error) = result {
+                    self.error = Some(error);
+                }
+            }
             Action::PickBefore => return Some(Effect::PickBefore),
             Action::OpenBefore(path) => {
                 self.error = None;
@@ -661,7 +746,10 @@ impl State {
                 let saved = self.saving.take();
                 match result {
                     // Another trace may be on the screen by now. The name is not about that one.
-                    Ok(name) => self.saved = (saved == self.shown_recording()).then_some(name),
+                    Ok(name) => {
+                        self.saved = (saved == self.shown_recording()).then_some(name);
+                        return self.keep_markers(&saved?);
+                    }
                     Err(error) => self.error = Some(error),
                 }
             }
@@ -912,10 +1000,98 @@ impl State {
             // Freed elsewhere: this may be the last use of it.
             return Some(Effect::Discard(document));
         }
-        self.saving = recording;
+
         self.saved = None;
         self.error = None;
-        Some(Effect::Save(document, path))
+        let list = recording.as_ref().and_then(|id| self.markers_of(id));
+        let list = list.map_or_else(Vec::new, |markers| markers.list().to_vec());
+        self.saving = recording;
+        self.saving_to = (path.clone(), list.clone());
+        Some(Effect::Save(document, path, list))
+    }
+
+    /// Whether the shown trace is a recording that is not in a file of the user's yet.
+    pub(crate) fn can_be_saved(&self) -> bool {
+        self.shown_recording().is_some()
+    }
+
+    /// What a new marker covers.
+    fn place_to_mark(&self, moment: Option<Timestamp>) -> Option<TimeRange> {
+        let document = self.document.as_ref()?;
+        let all = document.trace.range();
+        let at = |time: Timestamp| TimeRange {
+            start: time.clamp(all.start, all.end),
+            end: time.clamp(all.start, all.end),
+        };
+        if self.live.as_ref().is_some_and(|live| live.follow.is_some()) {
+            return Some(at(all.end));
+        }
+        let zone = self.pinned.and_then(|id| document.zone(id));
+        let zone = zone.map(|(_, zone)| TimeRange {
+            start: zone.start,
+            end: zone.end,
+        });
+        let frame = self.question.frame.and_then(|frame| document.frame(frame));
+        let selected = self
+            .question
+            .range
+            .or(zone)
+            .or(frame.map(|frame| frame.range));
+        // Pressing the key again somewhere else is about that place.
+        let mut markers = self.markers.list().iter();
+        let selected = selected.filter(|range| markers.all(|marker| marker.range != *range));
+        let middle = || Timestamp(self.view.time_at(self.width / 2.0).max(0.0) as u64);
+        Some(selected.unwrap_or_else(|| at(moment.unwrap_or_else(middle))))
+    }
+
+    /// Writes the markers next to the trace, if that is in a file.
+    fn store_markers(&mut self) -> Option<Effect> {
+        let file = self.markers.file.clone()?;
+        self.storing += 1;
+        Some(Effect::StoreMarkers(file, self.markers.list().to_vec()))
+    }
+
+    /// The markers of this recording, also if it is not shown.
+    fn markers_of(&mut self, id: &RecordingId) -> Option<&mut Markers> {
+        if self.shown_recording().as_ref() == Some(id) {
+            return Some(&mut self.markers);
+        }
+        let mut others = self.other_markers.iter_mut();
+        Some(&mut others.find(|(other, _)| other == id)?.1)
+    }
+
+    /// The recording has been saved. From now on its markers are kept next to that file.
+    fn keep_markers(&mut self, id: &RecordingId) -> Option<Effect> {
+        let (path, saved) = mem::take(&mut self.saving_to);
+        let file = file_for(&path);
+        let markers = self.markers_of(id)?;
+        markers.file = Some(file.clone());
+        let list = markers.list().to_vec();
+        if list == saved {
+            return None;
+        }
+        self.storing += 1;
+        Some(Effect::StoreMarkers(file, list))
+    }
+
+    /// Remembers the markers of the shown recording and takes those of another trace.
+    fn change_markers(&mut self, document: &Document) {
+        let old = mem::take(&mut self.markers);
+        if let Some(id) = self.shown_recording() {
+            self.other_markers.push((id, old));
+        }
+        let id = document.recording.as_ref().map(Recording::id);
+        let mut others = self.other_markers.iter();
+        self.markers = match others.position(|(other, _)| Some(other) == id.as_ref()) {
+            Some(position) => self.other_markers.swap_remove(position).1,
+            None => match &document.markers {
+                Ok(markers) => markers.clone(),
+                Err(error) => {
+                    self.error = Some(error.clone());
+                    Markers::default()
+                }
+            },
+        };
     }
 
     fn recording_entry(&self, position: usize) -> Option<Box<Entry>> {
@@ -955,6 +1131,7 @@ impl State {
 
     fn show(&mut self, document: Arc<Document>) {
         let range = document.first_view();
+        self.change_markers(&document);
         self.limits.update(&document);
         let kept = self.shows_before();
         let mut old = self.document.replace(document);
@@ -979,9 +1156,12 @@ impl State {
         self.marking = None;
         // Recording again and looking at the changes at once is what that page is for.
         // The same goes for the limit, which stays.
-        self.tab = self
-            .tab
-            .filter(|tab| matches!(tab, Tab::Changes | Tab::Limit | Tab::Programs));
+        self.tab = self.tab.filter(|tab| {
+            matches!(
+                tab,
+                Tab::Changes | Tab::Limit | Tab::Markers | Tab::Programs
+            )
+        });
         self.comparison.restart();
         self.saved = None;
         self.garbage.extend(old);
@@ -1517,6 +1697,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn markers_belong_to_their_program_and_begin_now_while_it_runs() {
+        use crate::recording::tests::recorded;
+        let names = |state: &State| -> Vec<String> {
+            let list = state.markers.list().iter();
+            list.map(|marker| marker.name.clone()).collect()
+        };
+        let mut state = with_live();
+        act(&mut state, Action::OpenTab(Some(Tab::Programs)));
+        let programs = vec![
+            program(1, "Game", recorded(10), true),
+            program(2, "Synth", recorded(20), true),
+        ];
+        let status = Status::Running;
+        act(
+            &mut state,
+            Action::LiveUpdate(1, Update { status, programs }),
+        );
+        // The view follows: the marker is at the newest moment and does not open its page.
+        act(&mut state, Action::AddMarker(Some(Timestamp(3))));
+        let end = state.document.as_ref().unwrap().trace.end;
+        assert_eq!(state.markers.list()[0].range.start, end);
+        assert_eq!(state.tab, Some(Tab::Programs));
+        act(&mut state, Action::RenameMarker(0, "Game\n!".to_owned()));
+
+        act_and_watch(&mut state, Action::ShowProgram(2), 2);
+        assert!(names(&state).is_empty());
+        state.stop_following();
+        act(&mut state, Action::AddMarker(Some(Timestamp(3))));
+        assert_eq!(state.markers.list()[0].range.start, Timestamp(3));
+        assert_eq!(state.tab, Some(Tab::Markers));
+
+        // The one that is saved gets its own markers, whatever is shown by then.
+        let synth = Arc::clone(state.document.as_ref().unwrap());
+        act_and_watch(&mut state, Action::ShowProgram(1), 1);
+        assert_eq!(names(&state), ["Game !"]);
+        let effect = state.apply(Action::SaveTo(synth, "synth.trace".into()));
+        let Some(Effect::Save(_, _, list)) = effect else {
+            panic!("not saving")
+        };
+        assert_eq!(list[0].name, "Marker 1");
+        act(&mut state, Action::Saved(Ok("synth.trace".into())));
+        assert_eq!(state.markers.file, None);
+        act_and_watch(&mut state, Action::ShowProgram(2), 2);
+        assert_eq!(state.markers.file, Some("synth.markers.csv".into()));
+        let effect = state.apply(Action::DeleteMarker(0));
+        let Some(Effect::StoreMarkers(file, list)) = effect else {
+            panic!("not kept")
+        };
+        assert_eq!((file, list.len()), ("synth.markers.csv".into(), 0));
+    }
+
+    #[test]
     fn a_file_to_compare_with_does_not_replace_what_is_shown() {
         let mut state = with_demo();
         act(&mut state, Action::OpenTab(Some(Tab::Changes)));
@@ -1903,7 +2135,7 @@ pub(crate) mod tests {
         // It arrives while the dialog is open, and the old one is still saved.
         act_and_watch(&mut state, Action::Follow, 2);
         let effect = state.apply(Action::SaveTo(picked, "a.trace".into()));
-        let Some(Effect::Save(saving, path)) = effect else {
+        let Some(Effect::Save(saving, path, _)) = effect else {
             panic!("not saving")
         };
         assert!(Arc::ptr_eq(&saving, &shown) && state.saving.is_some());

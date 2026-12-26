@@ -58,6 +58,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | "Flame graph", "Top 10", "Compare" | analyse the selected frame, or the whole trace |
 | "Before/After" | see what became faster or slower since an earlier recording, see below |
 | "Limit" | set how long a frame or audio block may take; all that took longer are listed, also live. Click one to see it |
+| Press M, or "Markers" and "Add marker" | mark a place and give it a name, see below |
 | Type a name into "Search" (Ctrl + F) | highlight all bars with that name; Enter and Shift + Enter jump from one to the next |
 | Home, arrow keys, + and - | show everything, move, zoom |
 | "Live" | watch one or more programs while they run, see below |
@@ -70,6 +71,15 @@ double-clicking). `trace-app` also has the commands below.
 
 On Linux the window needs `libxkbcommon-x11` (package `libxkbcommon-x11-0` on Debian and Ubuntu) and
 an OpenGL driver.
+
+### Mark places
+Move the mouse to a place and press M, then type a name and press Enter. If you have measured a stretch of time,
+clicked a bar or selected a frame, all of that is marked. While the view follows a running program, M marks "now".
+
+"Markers" lists them all. There you can rename them, click the coloured box for another colour, go to one with
+"Show" and delete it. The markers of `game.trace` are kept in `game.markers.csv` next to it, at once and without a
+click. Give both files to somebody who shall see them. For a live or crash recording, "Save…" writes both.
+"Save list…" makes a copy of the list; Excel and other spreadsheets can open it.
 
 ### Compare two recordings
 Did a change make your program faster? Click "Before/After", then either
