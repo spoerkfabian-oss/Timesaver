@@ -9,6 +9,9 @@
 //   tests reconnect PORT  keeps recording while the viewer hangs up and comes back
 //   tests adopt PATH      threads that the program does not start itself use a prepared buffer
 //   tests exit PATH       ends without finish(), writes PATH-ü.trace
+//   tests crash DIR       dies with crash memory in DIR, after saving a copy of it
+//   tests rotate DIR      dies after it has begun many parts
+//   tests memory DIR      keeps crash memory without allocating, and ends as it should
 //   tests restart PORT    finish() on one thread while another starts the next session
 #define TIMESAVER_IMPLEMENTATION
 #include "trace_client.hpp"
@@ -187,7 +190,7 @@ public:
 int Lost()
 {
     using namespace timesaver::detail;
-    Drainer drainer(std::make_unique<BrokenOut>(), 0, Program{});
+    Drainer drainer(std::make_unique<BrokenOut>(), 0, Program{}, [] {});
     Ring*   rings[] = {new Ring(16, 1, 0, "First"), new Ring(16, 1, 1, "Second"), new Ring(16, 1, 2, "Third")};
     for (Ring* ring : rings)
         drainer.Add(ring);
@@ -421,6 +424,88 @@ int ExitWithoutFinish(const char* path)
     return 0;
 }
 
+// ---- crash memory ------------------------------------------------------------------------------
+
+/// How many files with this ending there are, for example ".lock".
+std::size_t Files(const char* dir, const char* ending)
+{
+    std::size_t     count = 0;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::u8path(dir), error))
+        count += entry.path().extension() == ending ? 1u : 0u;
+    return count;
+}
+
+/// Without a viewer: nobody listens at port 1.
+bool StartKeeping(const char* dir)
+{
+    timesaver::set_program("Crashing", "1");
+    timesaver::enable_crash_memory(dir);
+    return timesaver::start_live(1) && timesaver::keeps_crash_memory() && timesaver::is_connected();
+}
+
+int Crash(const char* dir)
+{
+    if (!StartKeeping(dir))
+        return Fail("no crash memory");
+    timesaver::register_thread("Main");
+    {
+        TS_ZONE("Before");
+    }
+    TS_ZONE("Hanging");
+    timesaver::save_recent();
+    // The events are on disk as soon as the copy is there.
+    while (Files(dir, ".lock") < 2 || Files(dir, ".trace") < 3)
+        std::this_thread::yield();
+    std::_Exit(3);
+}
+
+int Rotate(const char* dir)
+{
+    timesaver::detail::g_memoryLimits.span = 1; // every write begins a new part
+    if (!StartKeeping(dir))
+        return Fail("no crash memory");
+    timesaver::register_thread("Main");
+    TS_ZONE("Outer");
+    const auto part = [&](const char* number) {
+        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::u8path(dir)))
+            if (entry.path().stem().extension() == number)
+                return true;
+        return false;
+    };
+    while (!part(".6")) {
+        TS_ZONE("Inner");
+        std::this_thread::yield();
+    }
+    std::_Exit(3);
+}
+
+int Memory(const char* dir)
+{
+    if (!StartKeeping(dir))
+        return Fail("no crash memory");
+    timesaver::register_thread("Main");
+    t_counting = true;
+    for (int i = 0; i < 1000; ++i) {
+        TS_ZONE("Work");
+        timesaver::save_recent();
+    }
+    t_counting = false;
+    if (g_allocations != 0 || g_frees != 0)
+        return Fail("the hot path allocates or frees");
+    // The test looks at the folder now.
+    std::puts("running");
+    std::fflush(stdout);
+    if (std::getchar() == EOF)
+        return Fail("no answer");
+    if (!timesaver::finish() || timesaver::keeps_crash_memory())
+        return Fail("finish");
+    timesaver::disable_crash_memory();
+    if (!timesaver::start_live(1) || timesaver::keeps_crash_memory() || timesaver::is_connected())
+        return Fail("still on");
+    return timesaver::finish() ? 0 : Fail("finish");
+}
+
 // ---- restart -----------------------------------------------------------------------------------
 
 int Restart(const char* viewer_port)
@@ -446,7 +531,7 @@ int Restart(const char* viewer_port)
 int main(int argc, char** argv)
 {
     if (argc < 3)
-        return Fail("usage: tests encode|record|second|lost|overflow|noalloc|live|reconnect|adopt|exit|restart ARG [ARG]");
+        return Fail("usage: tests encode|record|second|lost|overflow|noalloc|live|reconnect|adopt|exit|crash|rotate|memory|restart ARG [ARG]");
     const std::string mode = argv[1];
     if (mode == "encode")
         return Encode(argv[2]);
@@ -468,6 +553,12 @@ int main(int argc, char** argv)
         return Adopt(argv[2]);
     if (mode == "exit")
         return ExitWithoutFinish(argv[2]);
+    if (mode == "crash")
+        return Crash(argv[2]);
+    if (mode == "rotate")
+        return Rotate(argv[2]);
+    if (mode == "memory")
+        return Memory(argv[2]);
     if (mode == "restart")
         return Restart(argv[2]);
     return Fail("unknown mode");

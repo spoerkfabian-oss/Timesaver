@@ -21,6 +21,11 @@ int main()
         unsigned red : 8;
     } bits{5, 80};
     timesaver::set_program("Game", "7");
+    timesaver::enable_crash_memory();
+    timesaver::save_recent();
+    if (timesaver::keeps_crash_memory())
+        return 1;
+    timesaver::disable_crash_memory();
     if (timesaver::start_live() || timesaver::start_file("never.trace") || timesaver::is_connected())
         return 1;
     timesaver::register_thread("Main");

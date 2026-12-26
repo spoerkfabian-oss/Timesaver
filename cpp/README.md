@@ -56,6 +56,17 @@ Do not call `register_thread` inside a scope: zones that are open there would ne
 first scope on each thread may allocate once.
 The buffer is kept until the program ends; a new session needs a new token.
 
+## After a crash
+Call `timesaver::enable_crash_memory()` once before `start_live()`. The program then keeps its last 30 to 60 seconds
+on disk, also while no viewer is open. If it crashes, click "Recordings" in the window.
+
+- Call `finish()` before the program ends. Otherwise it looks like a crash.
+- `timesaver::save_recent()` keeps a copy after an error that is no crash. Any thread may call it.
+- Threads record all the time then. The files take at most about 50 MB (3 million events per part, not compressed).
+- For a switch in your settings: call `finish()`, then `disable_crash_memory()`, then `start_live()`.
+- It uses `<filesystem>`. GCC 8 needs `-lstdc++fs` for that; newer compilers need nothing.
+
+## Rules
 A zone lasts until the end of its block, so it needs one: write `if (x) { TS_ZONE("…"); … }`, and braces
 under a `case` label too.
 

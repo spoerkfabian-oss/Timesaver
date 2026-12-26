@@ -86,6 +86,10 @@
   after Rust. Finished and checked points go to `main` without asking.
 - 2026-12-26: The crash memory is written to disk all the time instead of in a crash handler, because nothing in a
   crashed program can be relied on. Measured: 1.6 bytes per event, and 82 ns per zone as before.
+- 2026-12-26: The C++ client writes the same crash files as the Rust client. It has no compression, so a part ends after
+  3 million events instead of 10 million.
+- 2026-12-26: Both clients connect to the viewer on a short thread of its own: on Windows an attempt takes 0.2 s when
+  nobody listens, and the buffers would overflow meanwhile.
 - 2026-12-26: Old releases are deleted, but their tags stay, because programs name them in `Cargo.toml`.
 - 2026-12-26: A trace without a proper end opens at its last frames.
 
@@ -127,4 +131,4 @@
 - **After phase 5** (2026-12-24): "Save…" for live recordings, and audio callbacks in the Rust client.
 - **Phase 6** (2026-12-24): search, comparison of two recordings, measuring with the mouse, and a limit for
   frames with a list. Each was reviewed and released on its own.
-- **Phase 7** (since 2026-12-24): several programs at once, and the crash memory for Rust with the page "Recordings".
+- **Phase 7** (since 2026-12-24): several programs at once, and the crash memory for Rust and C++ with the page "Recordings".

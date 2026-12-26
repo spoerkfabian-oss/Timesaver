@@ -7,10 +7,10 @@ use std::process::{Command, Output};
 use std::thread::JoinHandle;
 use std::{env, fs, thread};
 
-use trace_core::load;
+use trace_core::{Trace, TraceBuilder, load, read_parts};
 use trace_format::{
-    Color, Compression, Ending, Event, EventKind, Program, StringDef, StringId, ThreadDef,
-    ThreadId, Timestamp, TraceWriter,
+    Color, Compression, Ending, Event, EventKind, OwnRecording, Program, Recording, StringDef,
+    StringId, ThreadDef, ThreadId, Timestamp, TraceWriter, list_recordings,
 };
 
 fn run(program: &str, args: &[&str]) -> Output {
@@ -319,4 +319,152 @@ fn a_new_cpp_session_is_not_finished_by_the_old_one() {
     let port = listener.local_addr().unwrap().port().to_string();
     thread::spawn(move || listener.incoming().for_each(drop));
     tests(&["restart", &port]);
+}
+
+/// An empty folder that is removed at the end.
+struct TempFolder(PathBuf);
+
+impl TempFolder {
+    fn new(name: &str) -> Self {
+        let path = env::temp_dir().join(format!("trace-cpp-{}-{name}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn text(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+
+    fn recordings(&self) -> Vec<Recording> {
+        list_recordings(&self.0).unwrap()
+    }
+}
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs a program that has to die.
+fn crash(args: &[&str]) {
+    let output = Command::new(env!("TRACE_CPP_TESTS")).args(args).output();
+    let output = output.unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+}
+
+fn join(recording: &Recording) -> Trace {
+    let files = recording
+        .parts
+        .iter()
+        .map(|path| fs::File::open(path).unwrap());
+    let mut builder = TraceBuilder::default();
+    let files = files.map(std::io::BufReader::new);
+    let ending = read_parts(files, |chunk| builder.add(chunk)).unwrap();
+    builder.finish(ending)
+}
+
+/// The names of the zones of the only thread, and whether each has no end.
+fn zones(trace: &Trace) -> Vec<(&str, bool)> {
+    let zones = trace.threads[0].zones.iter();
+    zones
+        .map(|zone| (&*trace.name(zone.name).text, zone.unfinished))
+        .collect()
+}
+
+#[test]
+fn a_crash_of_a_cpp_program_leaves_its_recording() {
+    // A name that a wrong code page would damage.
+    let folder = TempFolder::new("crash-ü");
+    crash(&["crash", folder.text()]);
+    let list = folder.recordings();
+    assert_eq!(list.len(), 2);
+    let mut finished: Vec<_> = list.iter().map(|one| one.summary().finished).collect();
+    finished.sort();
+    assert_eq!(finished, [false, true]);
+    for recording in &list {
+        assert!(!recording.is_running());
+        let program = recording.summary().program.unwrap();
+        assert_eq!((&*program.name, &*program.build), ("Crashing", "1"));
+        let trace = join(recording);
+        assert_eq!(zones(&trace), [("Before", false), ("Hanging", true)]);
+    }
+}
+
+#[test]
+fn old_parts_of_a_cpp_recording_go_and_open_zones_stay() {
+    let folder = TempFolder::new("rotate");
+    crash(&["rotate", folder.text()]);
+    let list = folder.recordings();
+    assert_eq!(list.len(), 1);
+    let count = list[0].parts.len();
+    assert!((2..=3).contains(&count), "{count} parts");
+    let trace = join(&list[0]);
+    let zones = zones(&trace);
+    assert_eq!(zones[0], ("Outer", true));
+    assert!(zones.len() > 1);
+    // Only the last one can be cut off. Repeated zones would show up here.
+    let inner = &zones[1..zones.len() - 1];
+    assert!(inner.iter().all(|zone| *zone == ("Inner", false)));
+}
+
+#[test]
+fn a_cpp_program_tidies_up_and_respects_the_locks_of_others() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    use std::time::{Duration, SystemTime};
+
+    let folder = TempFolder::new("memory");
+    let running = OwnRecording::create(&folder.0).unwrap();
+    let end = TraceWriter::new(Vec::new(), Compression::Lz4).unwrap();
+    let end = end.finish(Timestamp(300)).unwrap();
+    let write = |name: String, age: u64, bytes: &[u8]| {
+        let path = folder.0.join(name);
+        fs::write(&path, bytes).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        let time = SystemTime::now() - Duration::from_secs(1_000 + age);
+        file.set_modified(time).unwrap();
+    };
+    // The oldest of all, but its program still runs.
+    let kept = running.part_path(1);
+    let kept = kept.file_name().unwrap().to_str().unwrap().to_owned();
+    write(kept, 9_000, b"");
+    write("7-1-0.4.trace".to_owned(), 8_000, &end);
+    // No recording, so nobody may delete it.
+    write("07-1-0.4.trace".to_owned(), 8_000, b"");
+    for age in 0..23 {
+        // The later the program began, the older the recording.
+        write(format!("{}-1-0.1.trace", 100 + age), age, b"");
+    }
+
+    let mut program = Command::new(env!("TRACE_CPP_TESTS"))
+        .args(["memory", folder.text()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut output = BufReader::new(program.stdout.take().unwrap());
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "running");
+    let list = folder.recordings();
+    let own: Vec<_> = list.iter().filter(|one| one.is_running()).collect();
+    assert_eq!(own.len(), 2);
+    let own = own.iter().find(|one| one.id != running.id()).unwrap();
+    assert!(!own.delete().unwrap(), "it is in use");
+    program.stdin.take().unwrap().write_all(b"\n").unwrap();
+    assert!(program.wait().unwrap().success());
+
+    let list = folder.recordings();
+    assert!(list.iter().all(|one| one.id != own.id));
+    let mut left: Vec<_> = list.iter().map(|one| one.id.to_string()).collect();
+    // What the program has asked for itself stays too. It is the last one written.
+    let copy = left.pop().unwrap();
+    assert!(list.last().unwrap().summary().finished, "{copy}");
+    left.sort_by_key(|id| id.split('-').next().unwrap().parse::<u64>().unwrap());
+    let mut expected = vec!["7-1-0".to_owned()];
+    expected.extend((100..120).map(|id| format!("{id}-1-0")));
+    expected.push(running.id().to_string());
+    assert_eq!(left, expected);
+    assert!(folder.0.join("07-1-0.4.trace").exists());
 }
