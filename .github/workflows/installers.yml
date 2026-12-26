@@ -149,7 +149,8 @@ jobs:
           gh release delete "build-$n" --yes --cleanup-tag 2>/dev/null || true
           gh release create "build-$n" all/* --title "Timesaver build $n" \
             --notes "${notes:-Build $n}" --target "$GITHUB_SHA" --latest="$latest"
-          # The five newest stay.
+          # The five newest stay. The tags of the others stay too, because programs that use
+          # trace-client name them in their Cargo.toml.
           builds | tail -n +6 | while read -r old; do
-            gh release delete "build-$old" --yes --cleanup-tag || echo "::warning::build-$old could not be deleted"
+            gh release delete "build-$old" --yes || echo "::warning::build-$old could not be deleted"
           done
