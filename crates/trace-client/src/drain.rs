@@ -121,6 +121,16 @@ impl Names {
     }
 }
 
+/// Ends the crash memory after an error. What stayed behind would look like a crash, so it goes,
+/// unless this really is one: then the seconds before the error are worth keeping.
+fn give_up(memory: &mut Option<Memory>, crashing: bool) {
+    if let Some(memory) = memory.take()
+        && !crashing
+    {
+        memory.discard();
+    }
+}
+
 /// Moves events from the ring buffers into the trace.
 pub(crate) struct Drainer<S: Sink> {
     new_threads: Receiver<NewThread>,
@@ -133,6 +143,8 @@ pub(crate) struct Drainer<S: Sink> {
     /// Shared with the recording threads: they record only while an output takes events.
     state: State,
     memory: Option<Memory>,
+    /// Whether the program is ending because of a panic.
+    crashing: bool,
     /// The crash memory gets the events again from then on.
     next_save: Option<Instant>,
     /// How long the background thread may sleep while only the crash memory takes events.
@@ -173,6 +185,7 @@ impl<S: Sink> Drainer<S> {
             writer,
             state,
             memory: None,
+            crashing: false,
             next_save: None,
             slow_poll: POLL_INTERVAL,
             next_attempt: None,
@@ -210,6 +223,7 @@ impl<S: Sink> Drainer<S> {
 
     /// The program is crashing: writes the last events and leaves the files of the crash memory.
     pub(crate) fn abandon_memory(&mut self, now: Instant) {
+        self.crashing = true;
         // No connection any more, as in `finish`.
         self.pump_and_maybe_connect(true, now, false);
         self.memory = None;
@@ -344,9 +358,8 @@ impl<S: Sink> Drainer<S> {
         for new in self.new_threads.try_iter() {
             if let Some(memory) = &mut self.memory
                 && memory.add_thread(new.id, &new.name).is_err()
-                && let Some(memory) = self.memory.take()
             {
-                memory.discard();
+                give_up(&mut self.memory, self.crashing);
             }
             self.sources.push(Source {
                 thread: new.id,
@@ -414,10 +427,8 @@ impl<S: Sink> Drainer<S> {
         if written
             .and_then(|()| memory.turn_page(names, threads))
             .is_err()
-            && let Some(memory) = self.memory.take()
         {
-            // What stayed behind would look like a crash.
-            memory.discard();
+            give_up(&mut self.memory, self.crashing);
         }
         self.stop_recording_for_nobody();
     }
@@ -1177,6 +1188,24 @@ mod tests {
         let list = keeping.recordings();
         assert!(!list[0].is_running());
         assert_eq!(parts(&list[0])[0].0.len(), 2);
+    }
+
+    #[test]
+    fn a_crash_keeps_the_recording_even_if_the_last_write_fails() {
+        let mut keeping = keeping("panic-full", false, limits(1_000, 1));
+        let producer = add_thread(&keeping.live.sender, 1);
+        let id = keeping.live.drainer.memory.as_ref().unwrap().id();
+        // The next part cannot be begun.
+        fs::write(keeping.folder.join(format!("{id}.2.trace")), "").unwrap();
+        assert!(producer.push(record(10, MARK)));
+        keeping.live.drainer.abandon_memory(keeping.start);
+        let list = keeping.recordings();
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].is_running());
+        let bytes = fs::read(&list[0].parts[0]).unwrap();
+        let mut reader = TraceReader::new(&bytes[..]).unwrap();
+        let chunks = std::iter::from_fn(|| reader.next_chunk().unwrap()).collect();
+        assert_eq!(blocks(&without_program(chunks))[0].events.len(), 1);
     }
 
     #[test]

@@ -169,6 +169,11 @@ impl Memory {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn id(&self) -> trace_format::RecordingId {
+        self.own.id()
+    }
+
     /// Announces a new thread.
     pub(crate) fn add_thread(&mut self, id: ThreadId, name: &str) -> Result<(), WriteError> {
         let name = name.to_owned();

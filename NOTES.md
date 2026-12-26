@@ -100,6 +100,8 @@
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
+- A session that ends within milliseconds of connecting can leave the viewer a connection without data. The window
+  ignores it; `trace-app live --once` then ends with an empty result.
 - A limit for frames counts for all programs whose frames have the same name.
 - The live view in the window stops after 10 million events (hours for a small program, much less for a busy one), to
   protect the memory. "Live" starts a new recording.
