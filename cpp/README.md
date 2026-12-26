@@ -75,12 +75,12 @@ names made at run time (setup only).
 
 ## Real-time rules
 
-`TS_ZONE`, `TS_ZONE_COLOR`, `TS_FRAME`, `TS_FRAME_NAMED`, `TS_COUNTER` and `ThreadScope` never allocate, lock,
+`TS_ZONE`, `TS_ZONE_COLOR`, `TS_FRAME`, `TS_FRAME_NAMED`, `TS_COUNTER`, `ThreadScope` and `save_recent` never allocate, lock,
 wait, do I/O or throw; a test replaces `operator new` and proves it. A zone costs about 80–90 ns
 (most of it reading the clock). On a thread that is not registered they do nothing. When a thread
 records faster than the background thread writes (it empties the buffers every 10 ms), events are
 dropped and counted; zones always stay balanced. `set_program`, `start_file`, `start_live`, `register_thread`,
-`prepare_thread`, `intern` and `finish` are setup calls: they allocate and may wait.
+`prepare_thread`, `intern`, `enable_crash_memory`, `disable_crash_memory` and `finish` are setup calls: they allocate and may wait.
 
 The arguments of the macros are not evaluated in a build without `ENABLE_TIMESAVER`.
 

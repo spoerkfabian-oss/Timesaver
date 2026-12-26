@@ -247,9 +247,10 @@ fn a_cpp_program_reconnects_with_a_whole_trace_and_balanced_zones() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
     let program = thread::spawn(move || tests(&["reconnect", &port]));
-    // The first viewer reads a little, then hangs up.
-    let mut first = accept(&listener, &program);
-    first.read_exact(&mut [0; 16]).unwrap();
+    // The first viewer hangs up after the first events. Before them the program may not have noticed
+    // the connection yet, and would wait for another one.
+    let mut first = TraceReader::new(accept(&listener, &program)).unwrap();
+    while !matches!(first.next_chunk().unwrap(), Some(Chunk::Events(_))) {}
     drop(first);
     let mut second = accept(&listener, &program);
     let mut bytes = Vec::new();
@@ -447,21 +448,18 @@ fn a_cpp_program_tidies_up_and_respects_the_locks_of_others() {
     let mut output = BufReader::new(program.stdout.take().unwrap());
     output.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "running");
-    // The copy that it has asked for, with the lock given back.
-    let copied = |list: &[Recording]| {
-        let of_program = format!("-{}-", program.id());
-        let mut own = list
-            .iter()
-            .filter(|one| one.id.to_string().contains(&of_program));
-        own.any(|one| !one.is_running() && one.summary().finished)
-    };
-    while !copied(&folder.recordings()) {
+    // Wait for the copy that it has asked for. While it is made, and while the program tidies up
+    // after it, more locks are taken than those of the two that are running.
+    let of_program = format!("-{}-", program.id());
+    let own = loop {
+        let mut list = folder.recordings();
+        list.retain(|one| one.id.to_string().contains(&of_program));
+        let copied = |one: &Recording| !one.is_running() && one.summary().finished;
+        if list.len() == 2 && list.iter().any(copied) {
+            break list.into_iter().find(|one| !copied(one)).unwrap();
+        }
         thread::yield_now();
-    }
-    let list = folder.recordings();
-    let own: Vec<_> = list.iter().filter(|one| one.is_running()).collect();
-    assert_eq!(own.len(), 2);
-    let own = own.iter().find(|one| one.id != running.id()).unwrap();
+    };
     assert!(!own.delete().unwrap(), "it is in use");
     program.stdin.take().unwrap().write_all(b"\n").unwrap();
     assert!(program.wait().unwrap().success());
