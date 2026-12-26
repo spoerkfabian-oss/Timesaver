@@ -16,10 +16,11 @@ use trace_format::{
     Timestamp, TraceWriter, WriteError, prune_recordings, recordings_folder,
 };
 
-/// So many finished recordings stay in the folder, from all programs together.
+/// So many recordings of crashes stay in the folder, and as many that programs asked for, from all
+/// programs together.
 const KEPT_RECORDINGS: usize = 20;
-/// They take at most this much space.
-const KEPT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Each of the two kinds takes at most this much space.
+const KEPT_BYTES: u64 = 1024 * 1024 * 1024;
 /// More calls of [`save_recent`] within this time are done together.
 const SAVE_PAUSE: Duration = Duration::from_secs(10);
 /// The begins at the start of a part are at most this much older than its first event.
@@ -233,7 +234,8 @@ impl Memory {
         if wanted && !self.finished.is_empty() {
             self.served = requests;
             self.saved_at = Some(self.newest);
-            self.save()?;
+            // Without a copy the memory itself still works.
+            let _ = self.save();
         }
         Ok(())
     }
@@ -293,11 +295,18 @@ impl Memory {
     /// Keeps the finished parts under another name.
     fn save(&self) -> Result<(), WriteError> {
         let copy = OwnRecording::create(&self.folder)?;
-        for part in &self.finished {
+        let copied = self.finished.iter().try_for_each(|part| {
             let from = self.own.part_path(part.number);
             let to = copy.part_path(part.number);
             // A link takes no space and no time, but not every drive has them.
-            fs::hard_link(&from, &to).or_else(|_| fs::copy(&from, &to).map(drop))?;
+            fs::hard_link(&from, &to).or_else(|_| fs::copy(&from, &to).map(drop))
+        });
+        if let Err(error) = copied {
+            for part in &self.finished {
+                let _ = fs::remove_file(copy.part_path(part.number));
+            }
+            copy.discard();
+            return Err(error.into());
         }
         drop(copy);
         let _ = prune_recordings(&self.folder, KEPT_RECORDINGS, KEPT_BYTES);
@@ -309,10 +318,13 @@ impl Memory {
         self.hurry = true;
     }
 
-    /// Deletes everything: the program has ended as it should.
+    /// Deletes everything: the program has ended as it should, or the files cannot be written.
     pub(crate) fn discard(self) {
         let paths = self.finished.iter().chain([&self.current]);
-        let paths: Vec<_> = paths.map(|part| self.own.part_path(part.number)).collect();
+        let numbers = paths.map(|part| part.number);
+        // After an error there may be the beginning of the next part.
+        let numbers = numbers.chain([self.current.number.wrapping_add(1)]);
+        let paths: Vec<_> = numbers.map(|number| self.own.part_path(number)).collect();
         // Windows deletes no open files.
         drop(self.writer);
         for path in paths {

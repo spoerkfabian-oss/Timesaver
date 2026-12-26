@@ -94,7 +94,8 @@ same folder: `%LOCALAPPDATA%\TimesaverRecordings`, on Linux `$XDG_STATE_HOME/tim
   Nobody else may change or delete such a recording.
 - After a proper end the program deletes its recording. So what is left without a lock belongs to a crash, or
   was kept on purpose; then the last part has an End chunk too.
-- Every program that starts deletes the oldest until at most 20 with 2 GiB together are left.
+- Every program that starts deletes the recordings that were written longest ago, until at most 20 with 1 GiB
+  together are left. Those with an End chunk in the last part are counted apart from those without.
 
 ## Damaged and cut-off traces
 A trace without an End chunk was cut off, for example by a crash. Readers keep every complete

@@ -26,7 +26,7 @@ pub(super) fn show(page: &Recordings, ui: &mut Ui, actions: &mut Vec<Action>) {
             Some(list) if list.is_empty() => {
                 ui.weak(
                     "There are none, so no program with crash memory has crashed. \
-                     The newest 20 are kept.",
+                     The newest 20 will be kept.",
                 );
             }
             Some(list) => table(list, page.asking, ui, actions),

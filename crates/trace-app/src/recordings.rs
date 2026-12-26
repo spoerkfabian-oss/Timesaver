@@ -38,7 +38,7 @@ pub(crate) struct Entry {
 impl Entry {
     fn new(recording: Recording, now: SystemTime) -> Self {
         let summary = recording.summary();
-        let age = summary.written.map(|time| {
+        let age = recording.written.map(|time| {
             // The clock may have been changed.
             now.duration_since(time).unwrap_or_default().as_secs()
         });

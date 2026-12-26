@@ -183,7 +183,8 @@ let session = trace_client::Session::live()?;
 ```
 
 If the program crashes or hangs, click "Recordings" and then its row. You see its last moments; "Save…" keeps
-them in a file. The newest 20 recordings stay. To try it, let the pretend game crash after 5 seconds:
+them in a file. The newest 20 crashes stay, and 20 that
+programs kept themselves. To try it, let the pretend game crash after 5 seconds:
 
 ```bash
 cargo run --release -p trace-client --example live_demo -- 5 "Pretend game" --crash

@@ -133,19 +133,28 @@ pub struct Recording {
     pub parts: Vec<PathBuf>,
     /// The size of all its files.
     pub bytes: u64,
+    /// When something was written the last time.
+    pub written: Option<SystemTime>,
     /// All its files except the lock.
     files: Vec<PathBuf>,
     lock: PathBuf,
 }
 
-/// All recordings in `folder`, oldest first, including those that are still being written.
+struct PartFile {
+    path: PathBuf,
+    bytes: u64,
+    written: Option<SystemTime>,
+}
+
+/// All recordings in `folder`, including those that are still being written.
+/// The one that was written last comes last: a program that ran for days may have crashed just now.
 /// Other files are ignored. A missing folder has none.
 pub fn list_recordings(folder: &Path) -> io::Result<Vec<Recording>> {
     let entries = match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
-    let mut found: BTreeMap<RecordingId, BTreeMap<u32, (PathBuf, u64)>> = BTreeMap::new();
+    let mut found: BTreeMap<RecordingId, BTreeMap<u32, PartFile>> = BTreeMap::new();
     for entry in entries {
         // Files may disappear while we look.
         let Ok(entry) = entry else { continue };
@@ -153,29 +162,41 @@ pub fn list_recordings(folder: &Path) -> io::Result<Vec<Recording>> {
         let Some((id, number)) = name.to_str().and_then(parse_part) else {
             continue;
         };
-        let bytes = entry.metadata().map_or(0, |metadata| metadata.len());
+        let path = entry.path();
+        // The entry of the folder may be outdated on Windows.
+        let metadata = fs::metadata(&path).ok();
+        let bytes = metadata.as_ref().map_or(0, |metadata| metadata.len());
+        let written = metadata.and_then(|metadata| metadata.modified().ok());
         let parts = found.entry(id).or_default();
-        parts.insert(number, (entry.path(), bytes));
+        let file = PartFile {
+            path,
+            bytes,
+            written,
+        };
+        parts.insert(number, file);
     }
     let recordings = found.into_iter().map(|(id, files)| {
         let mut parts = Vec::new();
         let mut expected = None;
-        for (&number, (path, _)) in &files {
+        for (&number, file) in &files {
             if expected != Some(number) {
                 parts.clear();
             }
             expected = number.checked_add(1);
-            parts.push(path.clone());
+            parts.push(file.path.clone());
         }
         Recording {
             id,
             parts,
-            bytes: files.values().map(|(_, bytes)| bytes).sum(),
-            files: files.into_values().map(|(path, _)| path).collect(),
+            bytes: files.values().map(|file| file.bytes).sum(),
+            written: files.values().filter_map(|file| file.written).max(),
+            files: files.into_values().map(|file| file.path).collect(),
             lock: id.lock_path(folder),
         }
     });
-    Ok(recordings.collect())
+    let mut recordings: Vec<_> = recordings.collect();
+    recordings.sort_by_key(|recording| (recording.written, recording.id));
+    Ok(recordings)
 }
 
 fn parse_part(name: &str) -> Option<(RecordingId, u32)> {
@@ -189,8 +210,6 @@ fn parse_part(name: &str) -> Option<(RecordingId, u32)> {
 pub struct Summary {
     /// The program that was recorded, if the files say so.
     pub program: Option<Program>,
-    /// When something was written the last time.
-    pub written: Option<SystemTime>,
     /// Whether the end is there. It is missing if the program ended suddenly or is still running.
     pub finished: bool,
 }
@@ -205,13 +224,15 @@ impl Recording {
                 _ => None,
             }
         };
-        let written = |path: &PathBuf| fs::metadata(path).ok()?.modified().ok();
-        let last = self.parts.last();
         Summary {
             program: self.parts.iter().find_map(program),
-            written: self.parts.iter().filter_map(written).max(),
-            finished: last.is_some_and(|path| is_finished(path).unwrap_or(false)),
+            finished: self.is_finished(),
         }
+    }
+
+    fn is_finished(&self) -> bool {
+        let last = self.parts.last();
+        last.is_some_and(|path| is_finished(path).unwrap_or(false))
     }
 
     /// Whether a running program still writes it.
@@ -256,21 +277,22 @@ fn is_finished(path: &Path) -> io::Result<bool> {
 }
 
 /// Deletes the oldest recordings until at most `count` with at most `bytes` together are left.
-/// Those that are still being written do not count and are never touched.
+/// Recordings with and without an end are counted apart, so that a program that keeps many of its
+/// own accord does not push out those of crashes. Those that are still being written do not count and are never touched.
 pub fn prune_recordings(folder: &Path, count: usize, bytes: u64) -> io::Result<()> {
-    let mut kept = 0;
-    let mut size = 0_u64;
+    let mut kinds = [(0, 0_u64); 2];
     for recording in list_recordings(folder)?.iter().rev() {
         if recording.is_running() {
             continue;
         }
-        size = size.saturating_add(recording.bytes);
-        if kept < count && size <= bytes {
-            kept += 1;
+        let (kept, size) = &mut kinds[usize::from(recording.is_finished())];
+        *size = size.saturating_add(recording.bytes);
+        if *kept < count && *size <= bytes {
+            *kept += 1;
         } else {
             // From here on everything is older. A file that cannot be deleted now is tried again
             // next time.
-            size = u64::MAX;
+            *size = u64::MAX;
             let _ = recording.delete();
         }
     }
@@ -333,6 +355,42 @@ mod tests {
     }
 
     #[test]
+    fn a_late_crash_of_a_program_that_ran_long_is_the_newest() {
+        let folder = folder("late");
+        fs::create_dir_all(&folder).unwrap();
+        let write = |id: &str, seconds: u64, finished: bool| {
+            let mut bytes = Vec::new();
+            if finished {
+                let writer = TraceWriter::new(bytes, Compression::Lz4).unwrap();
+                bytes = writer.finish(Timestamp(1)).unwrap();
+            }
+            fs::write(folder.join(format!("{id}.1.trace")), bytes).unwrap();
+            let file = File::options()
+                .write(true)
+                .open(folder.join(format!("{id}.1.trace")));
+            let time = UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            file.unwrap().set_modified(time).unwrap();
+        };
+        let ids = || -> Vec<_> {
+            let list = list_recordings(&folder).unwrap();
+            list.iter().map(|one| one.id.to_string()).collect()
+        };
+        write("1-1-0", 1_000, false);
+        write("2-1-0", 500, false);
+        write("3-1-0", 600, false);
+        assert_eq!(ids(), ["2-1-0", "3-1-0", "1-1-0"]);
+        prune_recordings(&folder, 2, 100).unwrap();
+        assert_eq!(ids(), ["3-1-0", "1-1-0"]);
+        // What programs keep of their own accord never replaces a crash.
+        for id in 4..8 {
+            write(&format!("{id}-1-0"), 2_000 + id, true);
+        }
+        prune_recordings(&folder, 2, 100).unwrap();
+        assert_eq!(ids(), ["3-1-0", "1-1-0", "6-1-0", "7-1-0"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_summary_tells_the_program_and_whether_the_end_is_there() {
         let folder = folder("summary");
         fs::create_dir_all(&folder).unwrap();
@@ -351,7 +409,6 @@ mod tests {
         for end in [0, 200, u64::MAX] {
             let whole = summary(end, 0);
             assert!(whole.finished, "{end}");
-            assert!(whole.written.is_some());
             assert_eq!(whole.program.as_ref(), Some(&program));
             assert!(!summary(end, 1).finished, "{end}");
         }

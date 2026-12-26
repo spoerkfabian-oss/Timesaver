@@ -32,10 +32,15 @@ pub(crate) trait Sink: Send + 'static {
     /// One connection, or the file.
     type Output: Write + Send;
     /// Opens the output. A sink that [`reconnects`](Self::reconnects) is asked again after a
-    /// failure; any other is asked once.
+    /// failure; any other is asked once. It never takes long: a sink that has to wait fails with
+    /// `WouldBlock` and [has the answer](Self::has_answer) later.
     fn open(&mut self) -> io::Result<Self::Output>;
     /// Whether a lost output is replaced by a new one (live), instead of ending the trace (file).
     fn reconnects(&self) -> bool;
+    /// Whether [`open`](Self::open) has the answer to an attempt that it began earlier.
+    fn has_answer(&self) -> bool {
+        false
+    }
 }
 
 /// A sink that hands out one given output, such as a file.
@@ -189,7 +194,8 @@ impl<S: Sink> Drainer<S> {
     /// `events_per_thread` is the size of the buffers.
     pub(crate) fn keep_in(&mut self, memory: Memory, events_per_thread: usize) {
         self.memory = Some(memory);
-        // At the default size this is enough for 650,000 events per second and thread.
+        // At the default size this is enough for 650,000 events per second and thread, unless a
+        // viewer stops taking data.
         let share = u32::try_from(events_per_thread)
             .unwrap_or(u32::MAX)
             .min(65_536);
@@ -202,8 +208,10 @@ impl<S: Sink> Drainer<S> {
         self.memory.is_some()
     }
 
-    /// Lets go of the crash memory, but leaves its files.
-    pub(crate) fn abandon_memory(&mut self) {
+    /// The program is crashing: writes the last events and leaves the files of the crash memory.
+    pub(crate) fn abandon_memory(&mut self, now: Instant) {
+        // No connection any more, as in `finish`.
+        self.pump_and_maybe_connect(true, now, false);
         self.memory = None;
     }
 
@@ -271,7 +279,7 @@ impl<S: Sink> Drainer<S> {
     }
 
     fn try_connect(&mut self, now: Instant) {
-        if self.next_attempt.is_some_and(|next| now < next) {
+        if self.next_attempt.is_some_and(|next| now < next) && !self.sink.has_answer() {
             return;
         }
         self.next_attempt = Some(now + RETRY_INTERVAL);
@@ -336,8 +344,9 @@ impl<S: Sink> Drainer<S> {
         for new in self.new_threads.try_iter() {
             if let Some(memory) = &mut self.memory
                 && memory.add_thread(new.id, &new.name).is_err()
+                && let Some(memory) = self.memory.take()
             {
-                self.memory = None;
+                memory.discard();
             }
             self.sources.push(Source {
                 thread: new.id,
@@ -405,8 +414,10 @@ impl<S: Sink> Drainer<S> {
         if written
             .and_then(|()| memory.turn_page(names, threads))
             .is_err()
+            && let Some(memory) = self.memory.take()
         {
-            self.memory = None;
+            // What stayed behind would look like a crash.
+            memory.discard();
         }
         self.stop_recording_for_nobody();
     }
@@ -1003,7 +1014,7 @@ mod tests {
 
     impl Drop for Keeping {
         fn drop(&mut self) {
-            self.live.drainer.abandon_memory();
+            self.live.drainer.memory = None;
             let _ = fs::remove_dir_all(&self.folder);
         }
     }
@@ -1154,6 +1165,37 @@ mod tests {
     }
 
     #[test]
+    fn a_crash_connects_to_nobody_and_keeps_the_last_events() {
+        let mut keeping = keeping("panic", false, limits(1_000, 100));
+        let producer = add_thread(&keeping.live.sender, 1);
+        keeping.step(&producer, 0, &[(10, MARK)]);
+        *keeping.live.listening.lock().unwrap() = true;
+        assert!(producer.push(record(20, MARK)));
+        let later = keeping.start + RETRY_INTERVAL;
+        keeping.live.drainer.abandon_memory(later);
+        assert!(keeping.live.streams.lock().unwrap().is_empty());
+        let list = keeping.recordings();
+        assert!(!list[0].is_running());
+        assert_eq!(parts(&list[0])[0].0.len(), 2);
+    }
+
+    #[test]
+    fn a_copy_that_fails_leaves_the_memory_as_it_was() {
+        let mut keeping = keeping("no-copy", false, limits(100, 1_000));
+        let producer = add_thread(&keeping.live.sender, 1);
+        keeping.step(&producer, 0, &[(10, MARK)]);
+        keeping.step(&producer, 100, &[(200, MARK)]);
+        // The first part is finished now. Without it nothing can be copied.
+        let first = &keeping.recordings()[0].parts[0];
+        fs::remove_file(first).unwrap();
+        keeping.requests.fetch_add(1, Ordering::Relaxed);
+        keeping.step(&producer, 200, &[(210, MARK)]);
+        assert!(keeping.live.drainer.keeps_memory());
+        assert_eq!(keeping.recordings().len(), 1);
+        assert!(keeping.recordings()[0].is_running());
+    }
+
+    #[test]
     fn without_a_usable_folder_the_session_goes_on() {
         let file = std::env::temp_dir().join(format!("timesaver-no-folder-{}", std::process::id()));
         fs::write(&file, "").unwrap();
@@ -1183,6 +1225,9 @@ mod tests {
         keeping.step(&producer, 0, &[(10, BEGIN), (20, END)]);
         assert!(!keeping.live.drainer.keeps_memory());
         assert_eq!(keeping.phase(), WAITING);
+        // Nothing of it may look like a crash.
+        let left = keeping.recordings();
+        assert!(left.iter().all(|one| one.bytes == 0), "{left:?}");
         // It goes on as an ordinary live session.
         *keeping.live.listening.lock().unwrap() = true;
         keeping.step(&producer, 2_000, &[]);

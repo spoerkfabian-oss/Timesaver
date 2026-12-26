@@ -41,12 +41,13 @@ program thread ─► ring buffer (one per thread) ─► background thread ─�
 - **Background thread:** looks into the buffers every 10 ms; recording threads never wake it.
   While nobody watches it only wakes once a second. It writes full blocks at once and the rest every 250 ms.
 - **Finish** never waits for the measured threads. Zones still open have no end in the file.
-- **Live** (`Session::live`): the background thread tries to connect to the viewer once a second.
+- **Live** (`Session::live`): the background thread tries to connect to the viewer once a second, with a short
+  helper thread, because an attempt can take 0.2 s on Windows.
   Threads record only while a viewer is connected. Each connection is a whole trace. A lost or slow
   viewer ends only that connection.
 - **Crash memory** (`memory`): the background thread also writes the events into part files, every 100 ms,
   and deletes the oldest part. No crash handler is needed: the files are simply still there. If writing fails,
-  the crash memory ends and the program goes on. The folder and its files are described in `docs/FORMAT.md`.
+  it deletes its files and the program goes on. The folder and its files are described in `docs/FORMAT.md`.
 - **Program**: `set_program` holds name and build for the whole process, so that `Session` keeps its interface.
   They are the first chunk of every trace.
 

@@ -29,22 +29,81 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Connects to a viewer; asked again every second while there is none.
+///
+/// On Windows an attempt takes the whole [`CONNECT_TIMEOUT`] if nobody listens. The buffers would
+/// overflow meanwhile, so it happens on a thread of its own.
 struct Viewer {
     address: SocketAddr,
+    attempt: Option<Attempt>,
+}
+
+/// A connection attempt that is under way.
+struct Attempt {
+    done: Arc<AtomicBool>,
+    thread: JoinHandle<io::Result<TcpStream>>,
+}
+
+impl Attempt {
+    /// Wakes the current thread as soon as there is an answer.
+    fn begin(address: SocketAddr) -> io::Result<Self> {
+        let done = Arc::new(AtomicBool::new(false));
+        let is_done = Arc::clone(&done);
+        let waiting = thread::current();
+        let thread = thread::Builder::new()
+            .name("trace-connect".to_owned())
+            .spawn(move || {
+                let stream = connect(address);
+                is_done.store(true, Ordering::Release);
+                waiting.unpark();
+                stream
+            })?;
+        Ok(Self { done, thread })
+    }
+
+    fn answer(self) -> io::Result<TcpStream> {
+        let answer = self.thread.join();
+        answer.unwrap_or_else(|_| Err(io::Error::other("the attempt failed")))
+    }
+}
+
+fn connect(address: SocketAddr) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)?;
+    stream.set_write_timeout(Some(SEND_TIMEOUT))?;
+    stream.set_nodelay(true)?;
+    Ok(stream)
+}
+
+/// No thread stays behind when a session ends.
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        if let Some(attempt) = self.attempt.take() {
+            let _ = attempt.answer();
+        }
+    }
 }
 
 impl Sink for Viewer {
     type Output = TcpStream;
 
     fn open(&mut self) -> io::Result<TcpStream> {
-        let stream = TcpStream::connect_timeout(&self.address, CONNECT_TIMEOUT)?;
-        stream.set_write_timeout(Some(SEND_TIMEOUT))?;
-        stream.set_nodelay(true)?;
-        Ok(stream)
+        if self.has_answer()
+            && let Some(attempt) = self.attempt.take()
+        {
+            return attempt.answer();
+        }
+        if self.attempt.is_none() {
+            self.attempt = Some(Attempt::begin(self.address)?);
+        }
+        Err(io::ErrorKind::WouldBlock.into())
     }
 
     fn reconnects(&self) -> bool {
         true
+    }
+
+    fn has_answer(&self) -> bool {
+        let attempt = self.attempt.as_ref();
+        attempt.is_some_and(|attempt| attempt.done.load(Ordering::Acquire))
     }
 }
 
@@ -124,7 +183,11 @@ impl Session {
     /// `finish` may wait up to 0.2 s for a connection attempt that is under way, and up to 1 s
     /// for a viewer that stopped taking data.
     pub fn connect(address: SocketAddr, config: Config) -> Result<Self, WriteError> {
-        Self::spawn(Viewer { address }, config)
+        let viewer = Viewer {
+            address,
+            attempt: None,
+        };
+        Self::spawn(viewer, config)
     }
 
     fn spawn(sink: impl Sink, config: Config) -> Result<Self, WriteError> {
@@ -161,9 +224,7 @@ impl Session {
                     thread::park_timeout(drainer.pause(Instant::now()));
                 }
                 if has_crashed.load(Ordering::Acquire) {
-                    // The last events are in there too.
-                    drainer.pump(true, Instant::now());
-                    drainer.abandon_memory();
+                    drainer.abandon_memory(Instant::now());
                 }
                 drainer.finish(clock.now(), Instant::now()).map(drop)
             })?;
@@ -267,5 +328,29 @@ impl Handle {
         // Fails only if the session has just finished.
         self.new_threads.send(new).ok()?;
         Some(Recorder::new(producer, self.clock, Arc::clone(&self.state)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connecting_never_keeps_the_background_thread_waiting() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut viewer = Viewer {
+            address,
+            attempt: None,
+        };
+        let begun = viewer.open().unwrap_err();
+        assert_eq!(begun.kind(), io::ErrorKind::WouldBlock);
+        while !viewer.has_answer() {
+            // Comes back as soon as the attempt is over.
+            thread::park();
+        }
+        let stream = viewer.open().unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), address);
+        assert!(!viewer.has_answer());
     }
 }
