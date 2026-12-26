@@ -1015,6 +1015,14 @@ impl State {
             .as_ref()
             .is_some_and(|one| one.file.as_ref() == Some(&file));
         let list = markers.map_or_else(Vec::new, |markers| markers.list().to_vec());
+        if !owned {
+            // This file is about to be replaced, so the list of another recording must not come
+            // back, also not while saving.
+            let others = self.other_markers.iter_mut().map(|(_, markers)| markers);
+            for markers in others.chain([&mut self.markers]) {
+                markers.file.take_if(|other| *other == file);
+            }
+        }
         self.saving = recording;
         self.saving_to = (path.clone(), list.clone());
         Some(Effect::Save(document, path, Kept { list, owned }))
@@ -1074,11 +1082,6 @@ impl State {
     fn keep_markers(&mut self, id: &RecordingId) -> Option<Effect> {
         let (path, saved) = mem::take(&mut self.saving_to);
         let file = file_for(&path);
-        // The file of another recording has been replaced, so its list must not come back.
-        let others = self.other_markers.iter_mut().map(|(_, markers)| markers);
-        for markers in others.chain([&mut self.markers]) {
-            markers.file.take_if(|other| *other == file);
-        }
         let markers = self.markers_of(id)?;
         markers.file = Some(file.clone());
         let list = markers.list().to_vec();
@@ -1769,6 +1772,10 @@ pub(crate) mod tests {
         let Some(Effect::Save(..)) = state.apply(Action::Save("synth.trace".into())) else {
             panic!("not saving")
         };
+        // Not even while that is going on.
+        act_and_watch(&mut state, Action::ShowProgram(2), 2);
+        act(&mut state, Action::AddMarker(None));
+        act_and_watch(&mut state, Action::ShowProgram(1), 1);
         act(&mut state, Action::Saved(Ok("synth.trace".into())));
         assert_eq!(state.markers.file, Some("synth.markers.csv".into()));
         let again = state.apply(Action::Save("synth.trace".into()));

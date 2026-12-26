@@ -100,11 +100,17 @@ fn row(position: usize, marker: &Marker, fresh: bool, ui: &mut Ui, actions: &mut
             ui.add_sized(vec2(TIME_WIDTH, 22.0), label)
                 .on_hover_text(help);
         }
-        if ui.button("Show").clicked() {
-            actions.push(Action::ShowMarker(position));
-        }
-        if ui.button("Delete").clicked() {
-            actions.push(Action::DeleteMarker(position));
+        for (text, action) in [
+            ("Show", Action::ShowMarker(position)),
+            ("Delete", Action::DeleteMarker(position)),
+        ] {
+            let button = ui.button(text);
+            // For screen readers, which do not see the row.
+            let label = format!("{text} {}", marker.name);
+            button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+            if button.clicked() {
+                actions.push(action);
+            }
         }
     });
 }

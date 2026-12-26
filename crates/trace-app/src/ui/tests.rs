@@ -1024,12 +1024,12 @@ fn markers_are_named_kept_with_the_file_and_found_again() {
     assert!(shows(&again, "Kept in game.markers.csv"));
     // The first one is in the middle afterwards, also from far away.
     again.key(Modifiers::NONE, Key::Home);
-    click_button(&mut again, "Show");
+    click_button(&mut again, &format!("Show {}", before[0].0));
     let start = state(&again).view.x_of(Timestamp(before[0].1));
     assert!((0.0..500.0).contains(&start), "{start}");
 
-    for _ in 0..4 {
-        click_button(&mut again, "Delete");
+    for (name, ..) in &before {
+        click_button(&mut again, &format!("Delete {name}"));
     }
     again.wait();
     assert_eq!(folder.files(), 1);
