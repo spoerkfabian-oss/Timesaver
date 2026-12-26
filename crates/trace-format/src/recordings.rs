@@ -326,11 +326,12 @@ mod tests {
         assert_eq!(list_recordings(&folder).unwrap(), []);
         fs::create_dir_all(&folder).unwrap();
         for name in [
+            // Written first, so it is the oldest.
+            "9-7-0.1.trace",
             "50-7-0.9.trace",
             "50-7-0.10.trace",
             // Before a gap.
             "50-7-0.7.trace",
-            "9-7-0.1.trace",
             "50-7-0.lock",
             "notes.txt",
             "50-7.1.trace",
