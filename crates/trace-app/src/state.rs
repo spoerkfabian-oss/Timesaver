@@ -92,7 +92,8 @@ pub(crate) enum Action {
     ShowMarker(usize),
     /// Ask the user where to save a copy of the list of markers.
     PickList,
-    SaveList(PathBuf),
+    /// Save the list that they saw when they clicked.
+    SaveList(Vec<Marker>, PathBuf),
     /// The markers have been written, or an error text.
     MarkersStored(Result<(), String>),
     /// Ask the user for a recording to compare the shown one with.
@@ -142,6 +143,15 @@ pub(crate) enum Direction {
     Previous,
 }
 
+/// The markers that are saved with a recording.
+#[derive(Debug, Default)]
+pub(crate) struct Kept {
+    pub(crate) list: Vec<Marker>,
+    /// Whether the list next to the file already belongs to this recording. Any other list there is
+    /// not lost, but renamed.
+    pub(crate) owned: bool,
+}
+
 /// Work that [`State::apply`] asks for but does not do itself.
 #[derive(Debug)]
 pub(crate) enum Effect {
@@ -172,8 +182,8 @@ pub(crate) enum Effect {
     /// if a newer one arrives while the dialog is open.
     PickSave(Arc<Document>),
     /// Save a recording with its markers.
-    Save(Arc<Document>, PathBuf, Vec<Marker>),
-    PickList,
+    Save(Arc<Document>, PathBuf, Kept),
+    PickList(Vec<Marker>),
     /// Write the markers to this file.
     StoreMarkers(PathBuf, Vec<Marker>),
     /// Free the memory of a trace, which can take a while.
@@ -631,13 +641,9 @@ impl State {
                     self.view.start_ns = range.start.0 as f64 - half;
                 }
             }
-            Action::PickList => return Some(Effect::PickList),
-            Action::SaveList(path) => {
-                if self.markers.list().is_empty() {
-                    return None;
-                }
+            Action::PickList => return Some(Effect::PickList(self.markers.list().to_vec())),
+            Action::SaveList(list, path) => {
                 self.storing += 1;
-                let list = self.markers.list().to_vec();
                 return Some(Effect::StoreMarkers(path, list));
             }
             Action::MarkersStored(result) => {
@@ -1003,11 +1009,15 @@ impl State {
 
         self.saved = None;
         self.error = None;
-        let list = recording.as_ref().and_then(|id| self.markers_of(id));
-        let list = list.map_or_else(Vec::new, |markers| markers.list().to_vec());
+        let file = file_for(&path);
+        let markers = recording.as_ref().and_then(|id| self.markers_of(id));
+        let owned = markers
+            .as_ref()
+            .is_some_and(|one| one.file.as_ref() == Some(&file));
+        let list = markers.map_or_else(Vec::new, |markers| markers.list().to_vec());
         self.saving = recording;
         self.saving_to = (path.clone(), list.clone());
-        Some(Effect::Save(document, path, list))
+        Some(Effect::Save(document, path, Kept { list, owned }))
     }
 
     /// Whether the shown trace is a recording that is not in a file of the user's yet.
@@ -1064,6 +1074,11 @@ impl State {
     fn keep_markers(&mut self, id: &RecordingId) -> Option<Effect> {
         let (path, saved) = mem::take(&mut self.saving_to);
         let file = file_for(&path);
+        // The file of another recording has been replaced, so its list must not come back.
+        let others = self.other_markers.iter_mut().map(|(_, markers)| markers);
+        for markers in others.chain([&mut self.markers]) {
+            markers.file.take_if(|other| *other == file);
+        }
         let markers = self.markers_of(id)?;
         markers.file = Some(file.clone());
         let list = markers.list().to_vec();
@@ -1076,7 +1091,9 @@ impl State {
 
     /// Remembers the markers of the shown recording and takes those of another trace.
     fn change_markers(&mut self, document: &Document) {
-        let old = mem::take(&mut self.markers);
+        let mut old = mem::take(&mut self.markers);
+        // Coming back must not begin to change a name.
+        old.fresh = None;
         if let Some(id) = self.shown_recording() {
             self.other_markers.push((id, old));
         }
@@ -1733,10 +1750,10 @@ pub(crate) mod tests {
         act_and_watch(&mut state, Action::ShowProgram(1), 1);
         assert_eq!(names(&state), ["Game !"]);
         let effect = state.apply(Action::SaveTo(synth, "synth.trace".into()));
-        let Some(Effect::Save(_, _, list)) = effect else {
+        let Some(Effect::Save(_, _, kept)) = effect else {
             panic!("not saving")
         };
-        assert_eq!(list[0].name, "Marker 1");
+        assert!(kept.list[0].name == "Marker 1" && !kept.owned);
         act(&mut state, Action::Saved(Ok("synth.trace".into())));
         assert_eq!(state.markers.file, None);
         act_and_watch(&mut state, Action::ShowProgram(2), 2);
@@ -1746,6 +1763,25 @@ pub(crate) mod tests {
             panic!("not kept")
         };
         assert_eq!((file, list.len()), ("synth.markers.csv".into(), 0));
+
+        // Another recording replaces that file. From then on it is not the file of this one.
+        act_and_watch(&mut state, Action::ShowProgram(1), 1);
+        let Some(Effect::Save(..)) = state.apply(Action::Save("synth.trace".into())) else {
+            panic!("not saving")
+        };
+        act(&mut state, Action::Saved(Ok("synth.trace".into())));
+        assert_eq!(state.markers.file, Some("synth.markers.csv".into()));
+        let again = state.apply(Action::Save("synth.trace".into()));
+        assert!(matches!(
+            again,
+            Some(Effect::Save(_, _, Kept { owned: true, .. }))
+        ));
+        act(&mut state, Action::Saved(Ok("synth.trace".into())));
+        act_and_watch(&mut state, Action::ShowProgram(2), 2);
+        assert_eq!(
+            (state.markers.file.as_ref(), state.markers.fresh),
+            (None, None)
+        );
     }
 
     #[test]

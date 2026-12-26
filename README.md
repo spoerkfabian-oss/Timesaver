@@ -74,12 +74,13 @@ an OpenGL driver.
 
 ### Mark places
 Move the mouse to a place and press M, then type a name and press Enter. If you have measured a stretch of time,
-clicked a bar or selected a frame, all of that is marked. While the view follows a running program, M marks "now".
+clicked a bar or selected a frame, all of that is marked. While the view follows a running program, M marks "now"; name it later in the list.
 
 "Markers" lists them all. There you can rename them, click the coloured box for another colour, go to one with
 "Show" and delete it. The markers of `game.trace` are kept in `game.markers.csv` next to it, at once and without a
 click. Give both files to somebody who shall see them. For a live or crash recording, "Save…" writes both.
 "Save list…" makes a copy of the list; Excel and other spreadsheets can open it.
+If you change a list in Excel, save it as "CSV UTF-8"; columns of your own do not stay.
 
 ### Compare two recordings
 Did a change make your program faster? Click "Before/After", then either

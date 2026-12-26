@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{Context, Result, bail, ensure};
 use egui::Color32;
@@ -36,7 +37,7 @@ pub(crate) struct Marker {
     /// Both ends are the same for a single moment.
     pub(crate) range: TimeRange,
     pub(crate) color: Color32,
-    /// Tells the markers of one recording apart, also after others were added or deleted.
+    /// Tells all markers of the program apart, also those of other recordings.
     pub(crate) id: u32,
 }
 
@@ -47,8 +48,8 @@ pub(crate) struct Markers {
     list: Vec<Marker>,
     /// Every change goes to this file. `None` if the recording itself is not in a file either.
     pub(crate) file: Option<PathBuf>,
-    /// The next id.
-    next: u32,
+    /// How many there have been, for the next colour.
+    count: u32,
     /// The marker that was added last, whose name the user can type at once.
     pub(crate) fresh: Option<u32>,
 }
@@ -68,31 +69,31 @@ impl Markers {
         let number = |marker: &Marker| marker.name.strip_prefix("Marker ")?.parse().ok();
         let highest = self.list.iter().filter_map(number).max().unwrap_or(0_u32);
         let number = highest.saturating_add(1);
-        let color = PALETTE[self.next as usize % PALETTE.len()];
-        let id = self.next;
-        let added = self.insert(format!("Marker {number}"), range, color);
-        if added {
-            self.fresh = Some(id);
-        }
-        added
+        let color = PALETTE[self.count as usize % PALETTE.len()];
+        let id = self.insert(format!("Marker {number}"), range, color);
+        self.fresh = id.or(self.fresh);
+        id.is_some()
     }
 
-    fn insert(&mut self, name: String, range: TimeRange, color: Color32) -> bool {
+    /// Returns the id of the new marker.
+    fn insert(&mut self, name: String, range: TimeRange, color: Color32) -> Option<u32> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
         if self.list.len() >= MAX_MARKERS {
-            return false;
+            return None;
         }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let marker = Marker {
             name,
             range,
             color,
-            id: self.next,
+            id,
         };
-        self.next = self.next.wrapping_add(1);
+        self.count = self.count.wrapping_add(1);
         let position = self
             .list
             .partition_point(|other| other.range.start <= range.start);
         self.list.insert(position, marker);
-        true
+        Some(id)
     }
 
     pub(crate) fn delete(&mut self, position: usize) {
@@ -147,8 +148,8 @@ pub(crate) fn file_for(path: &Path) -> PathBuf {
 }
 
 const NAME: &str = "Name";
-const START: &str = "Start (ns)";
-const LENGTH: &str = "Duration (ns)";
+const START: &str = "Exact start";
+const LENGTH: &str = "Exact duration";
 const COLOR: &str = "Colour";
 
 /// Writes a list that spreadsheets can open, replacing an existing one. An empty list has no file.
@@ -166,9 +167,20 @@ pub(crate) fn store(path: &Path, list: &[Marker]) -> Result<()> {
     })
 }
 
+/// Renames a list that belongs to something else, so that a new one can take its place.
+pub(crate) fn set_aside(path: &Path) -> Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let free = (1_u32..).map(|number| path.with_extension(format!("old{number}.csv")));
+    let mut free = free.filter(|name| !name.exists());
+    let name = free.next().context("there is no free name")?;
+    fs::rename(path, name).with_context(|| format!("\"{}\"", path.display()))
+}
+
 fn text_of(list: &[Marker]) -> String {
-    // Spreadsheets need the first sign to recognise UTF-8. German ones do not split at a comma, and
-    // take a point for a thousands separator, so all numbers are whole.
+    // Spreadsheets need the first sign to recognise UTF-8. German ones do not split at a comma. The
+    // unit makes the numbers text: otherwise Excel would round them as soon as it saves the list.
     let mut text = format!("\u{feff}{NAME};Start;Duration;{START};{LENGTH};{COLOR}\r\n");
     for marker in list {
         let name = if marker.name.contains([';', ',', '"', '\t']) {
@@ -179,7 +191,7 @@ fn text_of(list: &[Marker]) -> String {
         let (start, length) = (marker.range.start.0, marker.range.duration());
         let [red, green, blue, _] = marker.color.to_array();
         text.push_str(&format!(
-            "{name};{};{};{start};{length};#{red:02X}{green:02X}{blue:02X}\r\n",
+            "{name};{};{};{start} ns;{length} ns;#{red:02X}{green:02X}{blue:02X}\r\n",
             duration(start),
             duration(length),
         ));
@@ -192,7 +204,7 @@ fn read(file: File) -> Result<Markers> {
     file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_FILE, "the file is too large");
     let text = String::from_utf8(bytes);
-    parse(&text.context("the text is not UTF-8")?)
+    parse(&text.context("the text is not UTF-8; in Excel save it as \"CSV UTF-8\"")?)
 }
 
 fn parse(text: &str) -> Result<Markers> {
@@ -217,7 +229,7 @@ fn parse(text: &str) -> Result<Markers> {
         let cell = |column: usize| row.get(column).map_or("", |cell| cell.trim());
         let number = |column: usize| {
             let text = cell(column);
-            let number = text.parse::<u64>();
+            let number = text.trim_end_matches("ns").trim_end().parse::<u64>();
             number.with_context(|| format!("row {}: \"{text}\" is not a whole number", index + 2))
         };
         let start = number(start)?;
@@ -228,7 +240,8 @@ fn parse(text: &str) -> Result<Markers> {
         };
         let color = color.and_then(|column| parse_color(cell(column)));
         let color = color.unwrap_or(PALETTE[0]);
-        if !markers.insert(clean_name(cell(name)), range, color) {
+        let added = markers.insert(clean_name(cell(name)), range, color);
+        if added.is_none() {
             bail!("there are more than {MAX_MARKERS} markers");
         }
     }
@@ -348,14 +361,14 @@ mod tests {
     fn the_file_is_easy_to_read_in_a_spreadsheet() {
         let mut markers = Markers::default();
         markers.add(range(1_500_000, 4_000_000));
-        let expected = "\u{feff}Name;Start;Duration;Start (ns);Duration (ns);Colour\r\n\
-                        Marker 1;1.50 ms;2.50 ms;1500000;2500000;#FFD250\r\n";
+        let expected = "\u{feff}Name;Start;Duration;Exact start;Exact duration;Colour\r\n\
+                        Marker 1;1.50 ms;2.50 ms;1500000 ns;2500000 ns;#FFD250\r\n";
         assert_eq!(text_of(markers.list()), expected);
     }
 
     #[test]
     fn lists_of_other_programs_are_read() {
-        let markers = parse("\"Start (ns)\",Name\n7,\"a, \"\"b\"\"\"\n\n3,\"x\ny\"").unwrap();
+        let markers = parse("\"Exact start\",Name\n7,\"a, \"\"b\"\"\"\n\n3,\"x\ny\"").unwrap();
         assert_eq!(names(&markers), ["x y", "a, \"b\""]);
         assert_eq!(markers.list()[1].range, range(7, 7));
     }
@@ -365,19 +378,34 @@ mod tests {
         let folder = Folder::new("markers-damaged");
         let trace = folder.0.join("a.trace");
         let file = file_for(&trace);
-        let mut long = "Name;Start (ns)\n".to_owned();
+        let mut long = "Name;Exact start\n".to_owned();
         long.push_str(&"a;1\n".repeat(MAX_MARKERS + 1));
         for bytes in [
             &b""[..],
-            b"Name;Start (ns)\na;1,5E+11",
-            b"Name;Start (ns)\na;-1",
-            b"Name;Start (ns)\nGr\xF6\xDFe;1",
+            b"Name;Exact start\na;1,5E+11",
+            b"Name;Exact start\na;-1",
+            b"Name;Exact start\nGr\xF6\xDFe;1",
             long.as_bytes(),
         ] {
             fs::write(&file, bytes).unwrap();
             let error = Markers::of_trace(&trace).unwrap_err();
             assert!(format!("{error:#}").contains("a.markers.csv"));
         }
+    }
+
+    #[test]
+    fn a_list_is_set_aside_without_replacing_another() {
+        let folder = Folder::new("markers-aside");
+        let path = folder.0.join("a.markers.csv");
+        set_aside(&path).unwrap();
+        for text in ["one", "two"] {
+            fs::write(&path, text).unwrap();
+            set_aside(&path).unwrap();
+        }
+        assert!(!path.exists());
+        let read = |name| fs::read_to_string(folder.0.join(name)).unwrap();
+        assert_eq!(read("a.markers.old1.csv"), "one");
+        assert_eq!(read("a.markers.old2.csv"), "two");
     }
 
     #[test]

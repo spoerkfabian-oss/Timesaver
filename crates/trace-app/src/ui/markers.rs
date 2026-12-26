@@ -14,8 +14,8 @@ pub(super) fn show(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     let markers = &state.markers;
     ui.horizontal(|ui| {
         let button = ui.button("Add marker");
-        let help = "M key. Marks the measured time, the clicked zone or the selected frame, or \
-                    else the place under the mouse";
+        let help = "Marks the measured time, the clicked zone or the selected frame, or else the \
+                    middle of the view. The M key marks the place under the mouse";
         if button.on_hover_text(help).clicked() {
             actions.push(Action::AddMarker(None));
         }

@@ -92,8 +92,8 @@
 - 2026-12-26: Both clients connect to the viewer on a short thread of its own: on Windows an attempt takes 0.2 s when
   nobody listens, and the buffers would overflow meanwhile.
 - 2026-12-26: Markers are kept in a `.markers.csv` file next to the trace instead of in it: the format stays, recordings
-  are never rewritten, and the list opens in Excel. It has semicolons and whole nanoseconds, because a German
-  Excel does not split at commas and takes a decimal point for a thousands separator.
+  are never rewritten, and the list opens in Excel. It has semicolons, because a German Excel does not split at commas, and
+  times like `1500000 ns`, because Excel rounds long numbers when it saves a list. Not tried with a real Excel yet.
 - 2026-12-26: Old releases are deleted, but their tags stay, because programs name them in `Cargo.toml`.
 - 2026-12-26: A trace without a proper end opens at its last frames.
 

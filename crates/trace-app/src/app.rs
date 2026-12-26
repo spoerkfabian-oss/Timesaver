@@ -87,3 +87,19 @@ impl App {
         }
     }
 }
+
+/// What was marked while a recording was being saved is written when that is done, also if the
+/// window closes meanwhile.
+impl Drop for App {
+    fn drop(&mut self) {
+        loop {
+            let actions = self.loader.finish_saving();
+            if actions.is_empty() {
+                return;
+            }
+            for action in actions {
+                self.act(action);
+            }
+        }
+    }
+}

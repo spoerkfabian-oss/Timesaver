@@ -1091,6 +1091,7 @@ fn a_recording_is_saved_with_its_markers() {
     click_button(&mut program, "Add marker");
     assert!(shows(&program, "to keep the recording with its markers"));
 
+    std::fs::write(folder.0.join("crash.markers.csv"), "of somebody else").unwrap();
     program.app.save(folder.0.join("crash.trace"));
     // While it is being saved.
     click_button(&mut program, "Add marker");
@@ -1098,7 +1099,34 @@ fn a_recording_is_saved_with_its_markers() {
     assert!(shows(&program, "Kept in crash.markers.csv"));
     let before = markers(&program);
     assert_eq!(before.len(), 2);
+    let old = std::fs::read_to_string(folder.0.join("crash.markers.old1.csv"));
+    assert_eq!(old.unwrap(), "of somebody else");
     program.drop_file(folder.0.join("crash.trace"));
     program.wait();
     assert_eq!(markers(&program), before);
+
+    // Each trace lets the user type a name, also for its first marker.
+    program.key(Modifiers::NONE, Key::M);
+    program.write("mmm");
+    assert_eq!(markers(&program).len(), 3);
+    click_button(&mut program, "Load demo");
+    program.wait();
+    program.key(Modifiers::NONE, Key::M);
+    program.write("mmm");
+    let list = markers(&program);
+    assert_eq!((list.len(), &*list[0].0), (1, "mmm"));
+}
+
+#[test]
+fn closing_the_window_while_saving_loses_no_marker() {
+    let folder = Folder::new("ui-markers-closed");
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    let recording = crate::recording::tests::recorded(100_000);
+    let loaded = Action::Loaded(0, Ok(std::sync::Arc::new(recording)));
+    program.app.act(loaded);
+    program.app.act(Action::Save(folder.0.join("a.trace")));
+    program.app.act(Action::AddMarker(None));
+    drop(program);
+    let list = std::fs::read_to_string(folder.0.join("a.markers.csv"));
+    assert!(list.unwrap().contains("Marker 1"));
 }

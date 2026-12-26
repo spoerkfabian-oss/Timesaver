@@ -1,7 +1,7 @@
 //! Slow work outside of the window's thread, so that the window never freezes.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
@@ -18,7 +18,7 @@ use crate::document::Document;
 use crate::markers::{self, Markers};
 use crate::recording;
 use crate::recordings::{self, Entry};
-use crate::state::{Action, Effect};
+use crate::state::{Action, Effect, Kept};
 use crate::stream::{Status, Stream, Update};
 use crate::update::{Installation, UpdateAction, UpdateEffect};
 
@@ -127,9 +127,9 @@ impl Loader {
                     self.start(move || save().map(|path| Action::SaveTo(document, path)));
                 }
             }
-            Effect::Save(document, path, list) => self.write(move || {
+            Effect::Save(document, path, kept) => self.write(move || {
                 let saved = match recording::save(&document, &path) {
-                    Ok(()) => match markers::store(&markers::file_for(&path), &list) {
+                    Ok(()) => match store_with(&path, &kept) {
                         Ok(()) => Ok(Source::File(path).to_string()),
                         Err(error) => Err(format!(
                             "The recording was saved, but not its markers: {error:#}"
@@ -139,9 +139,9 @@ impl Loader {
                 };
                 Action::Saved(saved)
             }),
-            Effect::PickList => {
+            Effect::PickList(markers) => {
                 if let Some(Dialogs { list, .. }) = self.dialogs {
-                    self.start(move || list().map(Action::SaveList));
+                    self.start(move || list().map(|path| Action::SaveList(markers, path)));
                 }
             }
             Effect::StoreMarkers(path, list) => self.write(move || {
@@ -265,6 +265,14 @@ impl Loader {
         }));
     }
 
+    /// Waits until no file is being written any more and returns what came of it. Everything else
+    /// that is ready is thrown away, so this is only for the end.
+    pub(crate) fn finish_saving(&mut self) -> Vec<Action> {
+        self.join_saving();
+        let saved = |action: &Action| matches!(action, Action::Saved(_) | Action::MarkersStored(_));
+        self.results.try_iter().filter(saved).collect()
+    }
+
     fn join_saving(&mut self) {
         if let Some(saving) = self.saving.take() {
             // It fails only if that thread crashed; then there is nothing to wait for.
@@ -294,6 +302,16 @@ impl Drop for Loader {
     fn drop(&mut self) {
         self.join_saving();
     }
+}
+
+/// Writes the markers next to a trace that was just saved.
+fn store_with(trace: &Path, kept: &Kept) -> anyhow::Result<()> {
+    let file = markers::file_for(trace);
+    if !kept.owned {
+        // The list there belongs to a recording that is gone now, or to somebody else.
+        markers::set_aside(&file)?;
+    }
+    markers::store(&file, &kept.list)
 }
 
 fn open(source: &Source) -> Result<Arc<Document>, String> {
@@ -383,12 +401,12 @@ mod tests {
         let mut loader = loader();
         let document = Arc::new(recorded(1));
         let path = folder.0.join("a.trace");
-        loader.run(Effect::Save(Arc::clone(&document), path, Vec::new()));
+        loader.run(Effect::Save(Arc::clone(&document), path, Kept::default()));
         let Some(Action::Saved(Ok(name))) = loader.wait() else {
             panic!("not saved")
         };
         assert_eq!(name, "a.trace");
-        loader.run(Effect::Save(document, folder.0.clone(), Vec::new()));
+        loader.run(Effect::Save(document, folder.0.clone(), Kept::default()));
         let Some(Action::Saved(Err(error))) = loader.wait() else {
             panic!("expected an error")
         };
@@ -402,7 +420,7 @@ mod tests {
         // Large enough that it is not written by chance before the check.
         let document = Arc::new(recorded(500_000));
         let mut loader = loader();
-        loader.run(Effect::Save(document, path.clone(), Vec::new()));
+        loader.run(Effect::Save(document, path.clone(), Kept::default()));
         drop(loader);
         assert_eq!(folder.files(), 1);
         assert_eq!(load_file(&path).unwrap().threads[0].zones.len(), 500_000);

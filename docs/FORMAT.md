@@ -100,9 +100,12 @@ same folder: `%LOCALAPPDATA%\TimesaverRecordings`, on Linux `$XDG_STATE_HOME/tim
 ## Markers
 The places that a user has marked are not part of the trace, so opening a trace never changes it. They are in
 `NAME.markers.csv` next to `NAME.trace`: UTF-8 with a byte order mark, one title row, columns separated by
-semicolons (readers also take commas and tabs). Readers find columns by their titles: `Name` and `Start (ns)` are
-needed, `Duration (ns)` (0 without it) and `Colour` (`#RRGGBB`) are optional, others are ignored. At most 1000 markers
-and 1 MiB. A list that cannot be read is never overwritten.
+semicolons (readers also take commas and tabs). Readers find columns by their titles: `Name` and
+`Exact start` are needed, `Exact duration` (0 without it) and `Colour` (`#RRGGBB`) are optional. Times are whole
+nanoseconds like `1500000 ns`; the unit may be missing. Other columns are ignored, and are lost as soon as
+somebody changes the markers in the window. At most 1000 markers
+and 1 MiB. A list that cannot be read is never overwritten: if another recording is saved under
+that name, the old list becomes `NAME.markers.old1.csv`.
 
 ## Damaged and cut-off traces
 A trace without an End chunk was cut off, for example by a crash. Readers keep every complete
