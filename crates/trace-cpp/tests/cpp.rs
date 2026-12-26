@@ -375,9 +375,9 @@ fn zones(trace: &Trace) -> Vec<(&str, bool)> {
 
 #[test]
 fn a_crash_of_a_cpp_program_leaves_its_recording() {
-    // A name that a wrong code page would damage.
+    // A name that a wrong code page would damage. The program adds the "-ü" itself.
     let folder = TempFolder::new("crash-ü");
-    crash(&["crash", folder.text()]);
+    crash(&["crash", folder.text().strip_suffix("-ü").unwrap()]);
     let list = folder.recordings();
     assert_eq!(list.len(), 2);
     let mut finished: Vec<_> = list.iter().map(|one| one.summary().finished).collect();

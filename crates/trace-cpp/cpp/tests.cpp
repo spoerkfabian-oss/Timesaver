@@ -9,7 +9,7 @@
 //   tests reconnect PORT  keeps recording while the viewer hangs up and comes back
 //   tests adopt PATH      threads that the program does not start itself use a prepared buffer
 //   tests exit PATH       ends without finish(), writes PATH-ü.trace
-//   tests crash DIR       dies with crash memory in DIR, after saving a copy of it
+//   tests crash DIR       dies with crash memory in DIR-ü, after saving a copy of it
 //   tests rotate DIR      dies after it has begun many parts
 //   tests memory DIR      keeps crash memory without allocating, and ends as it should
 //   tests restart PORT    finish() on one thread while another starts the next session
@@ -444,8 +444,11 @@ bool StartKeeping(const char* dir)
     return timesaver::start_live(1) && timesaver::keeps_crash_memory() && timesaver::is_connected();
 }
 
-int Crash(const char* dir)
+int Crash(const char* start)
 {
+    // ü as UTF-8: the arguments of a program are not UTF-8 on Windows.
+    const std::string folder = std::string(start) + "-\xC3\xBC";
+    const char* const dir    = folder.c_str();
     if (!StartKeeping(dir))
         return Fail("no crash memory");
     timesaver::register_thread("Main");
