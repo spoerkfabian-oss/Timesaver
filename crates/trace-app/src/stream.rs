@@ -127,17 +127,7 @@ impl Stream {
         // Only this computer may connect: traces show what a program does.
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         let (sender, messages) = channel();
-        let shared = Arc::new(Shared {
-            address: listener.local_addr()?,
-            stopped: AtomicBool::new(false),
-            woken: AtomicBool::new(false),
-            abandoned: AtomicBool::new(false),
-            connections: Mutex::default(),
-            programs: AtomicU32::new(0),
-            watch: Mutex::new(Some(sender.clone())),
-            update: Mutex::new(None),
-            wake,
-        });
+        let shared = Arc::new(Shared::new(listener.local_addr()?, sender.clone(), wake));
         let drawing = Arc::clone(&shared);
         thread::Builder::new()
             .name("live pictures".to_owned())
@@ -192,6 +182,20 @@ impl Drop for Stream {
 }
 
 impl Shared {
+    fn new(address: SocketAddr, watch: Sender<Message>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            address,
+            stopped: AtomicBool::new(false),
+            woken: AtomicBool::new(false),
+            abandoned: AtomicBool::new(false),
+            connections: Mutex::default(),
+            programs: AtomicU32::new(0),
+            watch: Mutex::new(Some(watch)),
+            update: Mutex::new(None),
+            wake,
+        }
+    }
+
     /// Closes the port and the connections; then all threads end by themselves.
     fn stop(&self) {
         if self.stopped.swap(true, Ordering::SeqCst) {
@@ -804,12 +808,15 @@ mod tests {
             (true, None, Ending::Clean),
             (false, Some(lost()), Ending::CutOff),
         ] {
-            let stream = start();
-            if stopped {
-                stream.finish();
-                update(&stream, |update| update.status == Status::Stopped);
-            }
+            // Without the threads of a stream: when it fails, they would put their own last update
+            // in the place of the one that is looked at here.
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
             let (sender, messages) = channel();
+            let address = listener.local_addr().unwrap();
+            let shared = Shared::new(address, channel().0, Arc::new(|| {}));
+            if stopped {
+                shared.stop();
+            }
             let messages_sent = [
                 news(1, News::Connected),
                 news(1, zone_at(1)),
@@ -819,8 +826,9 @@ mod tests {
                 sender.send(message).unwrap();
             }
             drop(sender);
-            make_pictures(&messages, &stream.shared, MAX_EVENTS);
-            let (_, document) = shown(&stream.take_update().unwrap()).unwrap();
+            make_pictures(&messages, &shared, MAX_EVENTS);
+            let last = lock(&shared.update).take().unwrap();
+            let (_, document) = shown(&last).unwrap();
             assert_eq!(saved(&folder, &document).ending, ending, "{stopped}");
         }
     }
