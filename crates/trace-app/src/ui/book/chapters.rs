@@ -74,7 +74,7 @@ pub(super) const CHAPTERS: &[Chapter] = &[
                 "Click \"Search\", or press Ctrl + F.",
                 "Type a part of the name. Everything else fades.",
                 "Press Enter for the next hit, Shift + Enter for the one before.",
-                "\"Clear\" or Esc ends the search.",
+                "\"Clear\" ends the search, or Esc while you type.",
             ]),
         ],
     },
@@ -111,7 +111,7 @@ pub(super) const CHAPTERS: &[Chapter] = &[
             Title("Flame graph"),
             Show(&pictures::FLAME),
             Text(
-                "\"Flame graph\" adds up all work with the same name. The widest bars are worth \
+                "\"Flame graph\" adds up all work with the same name in the same place. The widest bars are worth \
                  a look first. Click one to enlarge it; \"Show everything\" goes back.",
             ),
             Title("Top 10"),
@@ -135,7 +135,7 @@ pub(super) const CHAPTERS: &[Chapter] = &[
             Steps(&[
                 "Move the mouse to the place and press M.",
                 "Type a name and press Enter.",
-                "Click \"Markers\" to see all of them. \"Show\" goes to one.",
+                "The page \"Markers\" lists all of them. \"Show\" goes to one.",
             ]),
             Text(
                 "If you have measured a time or clicked a bar before, M marks all of it. A click \
@@ -243,6 +243,7 @@ pub(super) const CHAPTERS: &[Chapter] = &[
             ),
             Points(&[
                 "Always finish at the end. Otherwise it looks like a crash.",
+                "C++ records only if ENABLE_TIMESAVER is defined, see cpp/README.md.",
                 "Register each thread once, before its loop.",
                 "Give your users a switch for the crash memory.",
             ]),

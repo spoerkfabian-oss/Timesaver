@@ -735,6 +735,8 @@ impl State {
             Action::Follow => {
                 let live = self.live.as_mut()?;
                 live.follow = Some(LIVE_SPAN_NS);
+                self.book = None;
+                self.recordings = None;
                 if let Some(newer) = self.programs.newer() {
                     return self.show_program(newer);
                 }
@@ -1577,7 +1579,7 @@ pub(crate) mod tests {
     }
 
     /// A live view that shows the first recording.
-    fn with_live() -> State {
+    pub(crate) fn with_live() -> State {
         let mut state = State::default();
         assert!(matches!(
             state.apply(Action::StartLive),

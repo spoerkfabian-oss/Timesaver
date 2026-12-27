@@ -69,7 +69,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
     }
     CentralPanel::no_frame().show(ui, |ui| {
         if let Some(chapter) = state.book {
-            return book::show(chapter, ui, &mut actions);
+            return book::show(chapter, state, ui, &mut actions);
         }
         match (&state.recordings, &state.document) {
             (Some(page), _) => recordings::show(page, ui, &mut actions),

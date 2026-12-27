@@ -7,13 +7,13 @@ use egui::{Align, Grid, Key, Label, Layout, Modifiers, RichText, ScrollArea, Ui}
 
 use self::chapters::{Block, CHAPTERS, Try};
 use super::look;
-use crate::state::Action;
+use crate::state::{Action, State};
 
 const LIST_WIDTH: f32 = 170.0;
 /// Longer lines are tiring to read.
 const TEXT_WIDTH: f32 = 600.0;
 
-pub(super) fn show(chapter: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
+pub(super) fn show(chapter: usize, state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     let Some(open) = CHAPTERS.get(chapter) else {
         return;
     };
@@ -56,7 +56,7 @@ pub(super) fn show(chapter: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
                         ui.heading(open.title);
                         for block in open.blocks {
                             ui.add_space(4.0);
-                            draw(block, ui, actions);
+                            draw(block, state, ui, actions);
                         }
                         ui.add_space(12.0);
                         turn(chapter, ui, actions);
@@ -67,7 +67,7 @@ pub(super) fn show(chapter: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
     });
 }
 
-fn draw(block: &Block, ui: &mut Ui, actions: &mut Vec<Action>) {
+fn draw(block: &Block, state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     match block {
         Block::Text(text) => _ = ui.label(*text),
         Block::Title(text) => {
@@ -105,6 +105,8 @@ fn draw(block: &Block, ui: &mut Ui, actions: &mut Vec<Action>) {
         Block::Try(what) => {
             let (text, action) = match what {
                 Try::Demo => ("Show me the demo", Action::LoadDemo),
+                // Starting again would throw away what is being recorded.
+                Try::Live if state.live.is_some() => ("Back to the program", Action::Read(None)),
                 Try::Live => ("Watch a program now", Action::StartLive),
                 Try::Recordings => ("Look for recordings", Action::OpenRecordings),
             };
@@ -189,6 +191,8 @@ mod tests {
         for text in CHAPTERS.iter().flat_map(|chapter| texts(chapter.blocks)) {
             for name in text.split('"').skip(1).step_by(2) {
                 let found = SOURCES.iter().any(|source| {
+                    // The tests at the end of a file prove nothing.
+                    let source = source.split("#[cfg(test)]").next().unwrap_or("");
                     source.contains(&format!("\"{name}\""))
                         // With a number behind it.
                         || source.contains(&format!("\"{name} ("))
@@ -233,6 +237,27 @@ mod tests {
         program.click(program.button("Recordings").unwrap(), 1);
         assert!(program.app.state.book.is_none());
         assert!(program.app.state.recordings.is_some());
+    }
+
+    #[test]
+    fn a_running_recording_survives_the_book() {
+        let mut program = Headless::new(vec2(1280.0, 720.0), 1.0);
+        program.app.state = crate::state::tests::with_live();
+        let live = CHAPTERS
+            .iter()
+            .position(|chapter| chapter.title == "Watch a program live");
+        assert!(program.app.state.apply(Action::Read(live)).is_none());
+        program.wait();
+        assert!(program.button("Watch a program now").is_none());
+        program.click(program.button("Back to the program").unwrap(), 1);
+        assert!(program.app.state.book.is_none());
+        assert!(program.app.state.live.is_some());
+        assert!(program.app.state.document.is_some());
+
+        // Looking at the newest moment again closes the book too.
+        assert!(program.app.state.apply(Action::Read(live)).is_none());
+        assert!(program.app.state.apply(Action::Follow).is_none());
+        assert!(program.app.state.book.is_none());
     }
 
     #[test]
