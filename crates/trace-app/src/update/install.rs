@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::signals::Signals;
+
 use super::{Installation, Kind, Package};
 
 /// The script leaves this file behind if installing failed, on Windows with the reason inside.
@@ -77,7 +79,10 @@ impl Installation {
             package.file.exists(),
             "the downloaded file is gone; download it again"
         );
-        let mut command = self.command(package, std::process::id())?;
+        // It would keep the old program in use.
+        let signals = Signals::of_user();
+        let collecting = signals.is_some_and(|signals| signals.stop_collector().unwrap_or(true));
+        let mut command = self.command(package, std::process::id(), collecting)?;
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -96,14 +101,21 @@ impl Installation {
         Ok(())
     }
 
-    /// Writes the script. The command runs it.
-    pub(super) fn command(&self, package: &Package, process: u32) -> Result<Command> {
+    /// Writes the script. The command runs it. Afterwards the program starts, and also the
+    /// measuring in the background if it was `collecting`.
+    pub(super) fn command(
+        &self,
+        package: &Package,
+        process: u32,
+        collecting: bool,
+    ) -> Result<Command> {
         let work = self.private_work_folder()?;
         let paths = Paths {
             file: text(&package.file)?,
             work: text(work)?,
             failed: text(&work.join(FAILED))?,
             program: text(&self.program)?,
+            collecting,
             folder: text(self.program.parent().unwrap_or(Path::new("")))?,
         };
         let script = script(package.kind, &paths, process);
@@ -123,6 +135,7 @@ struct Paths {
     work: String,
     failed: String,
     program: String,
+    collecting: bool,
     /// Where the program is installed.
     folder: String,
 }
@@ -182,17 +195,27 @@ fn script(kind: Kind, paths: &Paths, process: u32) -> String {
 fn linux(install: &str, paths: &Paths, process: u32) -> String {
     let [file, failed, program] =
         [&paths.file, &paths.failed, &paths.program].map(|path| quote_shell(path));
+    let collect = if paths.collecting {
+        format!("{program} --collect &\n")
+    } else {
+        String::new()
+    };
     // pkexec shows the password window of the system.
     format!(
         "#!/bin/sh\n\
          while kill -0 {process} 2>/dev/null; do sleep 0.2; done\n\
          pkexec {install} {file} || : > {failed}\n\
-         {program} &\n"
+         {collect}{program} &\n"
     )
 }
 
 fn windows(install: &str, paths: &Paths, process: u32) -> String {
     let [failed, program] = [&paths.failed, &paths.program].map(|path| quote_powershell(path));
+    let collect = if paths.collecting {
+        format!("Start-Process -FilePath {program} -ArgumentList '--collect'\r\n")
+    } else {
+        String::new()
+    };
     // Windows PowerShell takes a file without the mark at the beginning for an old encoding, and
     // would not find folders like "Jürgen".
     // The setup would end other windows without asking, and files in use cannot be replaced. So
@@ -207,7 +230,7 @@ fn windows(install: &str, paths: &Paths, process: u32) -> String {
          {install}}} catch {{\r\n  \
            [IO.File]::WriteAllText({failed}, \"$_\")\r\n\
          }}\r\n\
-         Start-Process -FilePath {program}\r\n"
+         {collect}Start-Process -FilePath {program}\r\n"
     )
 }
 

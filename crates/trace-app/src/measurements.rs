@@ -1,0 +1,531 @@
+//! The files of the measuring in the background: a line of JSON about every run, and a short text
+//! to paste into a chat.
+//!
+//! `measurements.jsonl` is described in `docs/MEASUREMENTS.md`. Fields are only ever added.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::Result;
+use serde_json::{Value, json};
+use trace_core::measure::{Durations, RunSummary};
+
+use crate::output;
+
+/// The file keeps at most this many runs …
+const MAX_RUNS: usize = 500;
+/// … and has at most this many bytes. The oldest runs go first.
+const MAX_BYTES: usize = 1_000_000;
+/// The longest name in characters.
+const MAX_NAME: usize = 80;
+/// Series of a program with fewer frames than its busiest ones are left out.
+const MAX_SERIES: usize = 12;
+/// How many programs, series and worst frames the short text shows.
+const SHOWN_PROGRAMS: usize = 10;
+const SHOWN_SERIES: usize = 6;
+const SHOWN_FRAMES: usize = 5;
+
+/// How the measuring of a run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    /// It goes on.
+    Running,
+    /// The program ended the recording itself.
+    Clean,
+    /// The connection broke: a crash, or the program was killed.
+    Sudden,
+    /// What arrived could not be read.
+    Damaged,
+    /// A live view took over.
+    LiveView,
+    /// The measuring was switched off.
+    Stopped,
+    /// The measuring itself ended suddenly, for example when the computer was switched off.
+    Unknown,
+}
+
+impl End {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Clean => "clean",
+            Self::Sudden => "sudden",
+            Self::Damaged => "damaged",
+            Self::LiveView => "live_view",
+            Self::Stopped => "measuring_stopped",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Everything about one run as a line of the file.
+pub(crate) fn line(run: &RunSummary, started: SystemTime, end: End) -> Value {
+    let program = run.program.as_ref();
+    let frames = run.series.iter().take(MAX_SERIES).map(|series| {
+        let worst = series.worst.iter().map(|frame| {
+            let zones = frame.zones.iter();
+            let zones = zones.map(|(name, own)| json!({"name": clean(name), "own_ms": ms(*own)}));
+            json!({
+                "at_seconds": seconds(frame.at),
+                "time_ms": ms(frame.time),
+                "work_ms": ms(frame.work),
+                "zones": zones.collect::<Vec<_>>(),
+            })
+        });
+        json!({
+            "thread": clean(&series.thread),
+            "series": clean(&series.series),
+            "count": series.count,
+            "time_ms": durations(&series.time),
+            "work_ms": series.work.as_ref().map(durations),
+            "worst": worst.collect::<Vec<_>>(),
+        })
+    });
+    let zones = run.zones.iter().map(|zone| {
+        json!({
+            "name": clean(&zone.name),
+            "own_ms": ms(zone.own),
+            "total_ms": ms(zone.total),
+            "count": zone.count,
+            "longest_ms": ms(zone.longest),
+        })
+    });
+    json!({
+        "program": program.map_or_else(String::new, |program| clean(&program.name)),
+        "build": program.map_or_else(String::new, |program| clean(&program.build)),
+        "started": utc(started),
+        "seconds": seconds(run.length),
+        "end": end.name(),
+        "lost_events": run.dropped,
+        "frames": frames.collect::<Vec<_>>(),
+        "zones": zones.collect::<Vec<_>>(),
+    })
+}
+
+fn durations(durations: &Durations) -> Value {
+    json!({
+        "average": ms(durations.average),
+        "p95": ms(durations.p95),
+        "p99": ms(durations.p99),
+        "longest": ms(durations.longest),
+    })
+}
+
+/// Milliseconds with three decimals.
+fn ms(nanoseconds: u64) -> f64 {
+    (nanoseconds as f64 / 1e3).round() / 1e3
+}
+
+/// Seconds with one decimal.
+fn seconds(nanoseconds: u64) -> f64 {
+    (nanoseconds as f64 / 1e8).round() / 10.0
+}
+
+/// A name that cannot break a line or a table.
+fn clean(name: &str) -> String {
+    let letters = name.chars().take(MAX_NAME);
+    letters
+        .map(|letter| match letter {
+            '|' | '`' => '/',
+            letter if letter.is_control() => ' ',
+            letter => letter,
+        })
+        .collect()
+}
+
+/// Such as `2026-12-27T21:40:05Z`.
+fn utc(time: SystemTime) -> String {
+    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let (mut days, rest) = (since.as_secs() / 86_400, since.as_secs() % 86_400);
+    let is_leap = |year: u64| {
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+    };
+    let mut year = 1970;
+    while days >= 365 + u64::from(is_leap(year)) {
+        days -= 365 + u64::from(is_leap(year));
+        year += 1;
+    }
+    let mut month = 1;
+    for length in [
+        31,
+        28 + u64::from(is_leap(year)),
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+    ] {
+        if days < length {
+            break;
+        }
+        days -= length;
+        month += 1;
+    }
+    let (hour, minute, second) = (rest / 3_600, rest / 60 % 60, rest % 60);
+    let day = days + 1;
+    format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// The runs that have ended, oldest first, and where they are kept.
+pub(crate) struct Measurements {
+    folder: PathBuf,
+    ended: Vec<Value>,
+}
+
+impl Measurements {
+    /// Reads what is there. Lines that make no sense are left out.
+    pub(crate) fn open(folder: &Path) -> Self {
+        let text = match fs::read(folder.join("measurements.jsonl")) {
+            // Something much larger was not written by us.
+            Ok(bytes) if bytes.len() <= 2 * MAX_BYTES => String::from_utf8_lossy(&bytes).into(),
+            _ => String::new(),
+        };
+        let lines = text.lines().filter_map(|line| {
+            let mut run: Value = serde_json::from_str(line).ok()?;
+            run["program"].as_str()?;
+            // Nobody has written the end.
+            if run["end"] == End::Running.name() {
+                run["end"] = End::Unknown.name().into();
+            }
+            Some(run)
+        });
+        Self {
+            folder: folder.to_owned(),
+            ended: lines.collect(),
+        }
+    }
+
+    /// Adds a run that has ended.
+    pub(crate) fn add(&mut self, run: Value) {
+        self.ended.push(run);
+    }
+
+    /// Writes both files with the runs that have ended and those that go on.
+    pub(crate) fn write(&mut self, running: &[Value], now: SystemTime) -> Result<()> {
+        let mut lines: Vec<String> = self
+            .ended
+            .iter()
+            .chain(running)
+            .map(|run| format!("{run}\n"))
+            .collect();
+        let mut bytes: usize = lines.iter().map(String::len).sum();
+        let mut old = 0;
+        while old < self.ended.len() && (lines.len() - old > MAX_RUNS || bytes > MAX_BYTES) {
+            bytes -= lines[old].len();
+            old += 1;
+        }
+        self.ended.drain(..old);
+        lines.drain(..old);
+
+        let all: Vec<&Value> = self.ended.iter().chain(running).collect();
+        self.replace("measurements.jsonl", &lines.concat())?;
+        self.replace("summary.md", &summary(&all, now))
+    }
+
+    fn replace(&self, name: &str, text: &str) -> Result<()> {
+        let path = self.folder.join(name);
+        output::create_file(&path, path.exists(), |mut file| {
+            Ok(file.write_all(text.as_bytes())?)
+        })
+    }
+}
+
+fn number(value: &Value) -> f64 {
+    value.as_f64().unwrap_or_default()
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The newest build of every program, short enough for a chat.
+fn summary(runs: &[&Value], now: SystemTime) -> String {
+    let mut out = format!(
+        "# Timesaver: measured in the background\n\n\
+         Written {}. All times in milliseconds. \"Work\" is the part of a frame spent in measured \
+         zones of its thread; \"time\" goes from one frame to the next and includes waiting. \
+         Averages count all runs, p99 is that of the worst run.\n",
+        utc(now)
+    );
+    // The program that was started last comes first.
+    let mut programs: Vec<&str> = Vec::new();
+    for run in runs.iter().rev() {
+        let name = text(&run["program"]);
+        if !programs.contains(&name) {
+            programs.push(name);
+        }
+    }
+    if programs.is_empty() {
+        out.push_str("\nNothing was measured yet.\n");
+    }
+    for name in programs.iter().take(SHOWN_PROGRAMS) {
+        let of_program = |run: &&&Value| text(&run["program"]) == *name;
+        let newest = runs.iter().rev().find(of_program);
+        let build = newest.map_or("", |run| text(&run["build"]));
+        let of_build: Vec<&Value> = runs
+            .iter()
+            .filter(of_program)
+            .filter(|run| text(&run["build"]) == build)
+            .copied()
+            .collect();
+        program(&mut out, name, build, &of_build);
+    }
+    out
+}
+
+#[derive(Default)]
+struct SeriesSum {
+    count: f64,
+    /// Average, p99 and longest of the work and of the time. Averages are sums until shown.
+    work: [f64; 3],
+    time: [f64; 3],
+}
+
+fn program(out: &mut String, name: &str, build: &str, runs: &[&Value]) {
+    let name = if name.is_empty() {
+        "Unknown program"
+    } else {
+        name
+    };
+    let build = match build {
+        "" => String::new(),
+        build if build.starts_with("build") => format!(", {build}"),
+        build => format!(", build {build}"),
+    };
+    let minutes = runs.iter().map(|run| number(&run["seconds"])).sum::<f64>() / 60.0;
+    let sudden = runs.iter().filter(|run| run["end"] == End::Sudden.name());
+    let lost: f64 = runs.iter().map(|run| number(&run["lost_events"])).sum();
+    let last = runs.last().map_or("", |run| text(&run["started"]));
+    let _ = write!(
+        out,
+        "\n## {name}{build}\n\n{} run(s), {minutes:.1} minutes, {} ended suddenly (crash or killed), \
+         {lost} events lost. Last start {last}.\n",
+        runs.len(),
+        sudden.count()
+    );
+
+    let mut series: Vec<((&str, &str), SeriesSum)> = Vec::new();
+    let mut zones: Vec<(&str, [f64; 3])> = Vec::new();
+    let mut worst: Vec<(f64, String)> = Vec::new();
+    for run in runs {
+        for one in list(&run["frames"]) {
+            let key = (text(&one["thread"]), text(&one["series"]));
+            let position = series.iter().position(|(other, _)| *other == key);
+            let position = position.unwrap_or_else(|| {
+                series.push((key, SeriesSum::default()));
+                series.len() - 1
+            });
+            let sum = &mut series[position].1;
+            let count = number(&one["count"]);
+            sum.count += count;
+            for (sum, new) in [
+                (&mut sum.work, &one["work_ms"]),
+                (&mut sum.time, &one["time_ms"]),
+            ] {
+                sum[0] += number(&new["average"]) * count;
+                sum[1] = sum[1].max(number(&new["p99"]));
+                sum[2] = sum[2].max(number(&new["longest"]));
+            }
+            for frame in list(&one["worst"]) {
+                let (work, time) = (number(&frame["work_ms"]), number(&frame["time_ms"]));
+                let zones = list(&frame["zones"]).iter();
+                let zones = zones
+                    .map(|zone| format!("{} {:.2}", text(&zone["name"]), number(&zone["own_ms"])));
+                let line = format!(
+                    "- {} / {}: work {work:.2}, time {time:.2}, {:.1} s after {}: {}\n",
+                    key.0,
+                    key.1,
+                    number(&frame["at_seconds"]),
+                    text(&run["started"]),
+                    zones.collect::<Vec<_>>().join(", ")
+                );
+                // Without zones there is no work, only time.
+                worst.push((if work > 0.0 { work } else { time }, line));
+            }
+        }
+        for zone in list(&run["zones"]) {
+            let name = text(&zone["name"]);
+            let position = zones.iter().position(|(other, _)| *other == name);
+            let position = position.unwrap_or_else(|| {
+                zones.push((name, [0.0; 3]));
+                zones.len() - 1
+            });
+            let sum = &mut zones[position].1;
+            sum[0] += number(&zone["own_ms"]);
+            sum[1] += number(&zone["count"]);
+            sum[2] = sum[2].max(number(&zone["longest_ms"]));
+        }
+    }
+
+    if !series.is_empty() {
+        out.push_str(
+            "\n| Thread / frames | Count | Work average | p99 | Longest | Time average | p99 | Longest |\n\
+             |---|---|---|---|---|---|---|---|\n",
+        );
+    }
+    series.sort_by(|a, b| b.1.count.total_cmp(&a.1.count));
+    for ((thread, name), sum) in series.iter().take(SHOWN_SERIES) {
+        let _ = write!(out, "| {thread} / {name} | {} |", sum.count);
+        for [average, p99, longest] in [sum.work, sum.time] {
+            let average = average / sum.count.max(1.0);
+            let _ = write!(out, " {average:.2} | {p99:.2} | {longest:.2} |");
+        }
+        out.push('\n');
+    }
+    if !zones.is_empty() {
+        out.push_str("\n| Zone | Own time | Count | Longest |\n|---|---|---|---|\n");
+    }
+    zones.sort_by(|a, b| b.1[0].total_cmp(&a.1[0]));
+    for (name, [own, count, longest]) in zones.iter().take(trace_core::measure::TOP_ZONES) {
+        let _ = writeln!(out, "| {name} | {own:.0} | {count} | {longest:.2} |");
+    }
+    if !worst.is_empty() {
+        out.push_str("\nWorst frames, with the zones that needed the most own time:\n");
+    }
+    worst.sort_by(|a, b| b.0.total_cmp(&a.0));
+    out.extend(worst.into_iter().take(SHOWN_FRAMES).map(|(_, line)| line));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use trace_core::measure::{SeriesSummary, WorstFrame, ZoneSummary};
+    use trace_format::Program;
+
+    use super::*;
+    use crate::output::tests::Folder;
+
+    const MS: u64 = 1_000_000;
+
+    fn run(program: &str, build: &str, work: u64) -> RunSummary {
+        let durations = |ms: u64| Durations {
+            average: ms * MS,
+            p95: 2 * ms * MS,
+            p99: 3 * ms * MS,
+            longest: 4 * ms * MS,
+        };
+        RunSummary {
+            program: Some(Program {
+                name: program.to_owned(),
+                build: build.to_owned(),
+            }),
+            length: 1_800_000 * MS,
+            series: vec![SeriesSummary {
+                thread: "Audio".to_owned(),
+                series: "Block".to_owned(),
+                count: 100,
+                time: durations(10),
+                work: Some(durations(work)),
+                worst: vec![WorstFrame {
+                    at: 1_500 * MS,
+                    time: 10 * MS,
+                    work: 4 * work * MS,
+                    zones: vec![("Reverb".to_owned(), 3 * MS)],
+                }],
+            }],
+            zones: vec![ZoneSummary {
+                name: "Reverb|\n".to_owned(),
+                own: 500 * MS,
+                total: 600 * MS,
+                count: 100,
+                longest: 5 * MS,
+            }],
+            dropped: 7,
+        }
+    }
+
+    fn at(seconds: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn times_are_written_as_everybody_writes_them() {
+        for (seconds, text) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (951_782_399, "2000-02-28T23:59:59Z"),
+            (951_782_400, "2000-02-29T00:00:00Z"),
+            (951_868_800, "2000-03-01T00:00:00Z"),
+            (1_798_761_599, "2026-12-31T23:59:59Z"),
+            (4_107_542_400, "2100-03-01T00:00:00Z"),
+        ] {
+            assert_eq!(utc(at(seconds)), text);
+        }
+    }
+
+    #[test]
+    fn runs_are_found_again_and_a_lost_end_is_said() {
+        let folder = Folder::new("measured");
+        let mut file = Measurements::open(&folder.0);
+        file.write(&[], at(0)).unwrap();
+        let text = |name: &str| fs::read_to_string(folder.0.join(name)).unwrap();
+        assert!(text("summary.md").contains("Nothing was measured yet"));
+
+        file.add(line(&run("Game", "7", 2), at(0), End::Sudden));
+        let running = line(&run("Game", "7", 4), at(60), End::Running);
+        file.write(&[running], at(120)).unwrap();
+        assert_eq!(text("measurements.jsonl").lines().count(), 2);
+
+        // The collector was killed.
+        let mut again = Measurements::open(&folder.0);
+        let ends: Vec<_> = again.ended.iter().map(|run| run["end"].clone()).collect();
+        assert_eq!(ends, ["sudden", "unknown"]);
+        assert_eq!(again.ended[0]["frames"][0]["work_ms"]["p99"], 6.0);
+        assert_eq!(again.ended[0]["zones"][0]["name"], "Reverb/ ");
+
+        // An older build is left out of the short text.
+        again.add(line(&run("Synth", "1", 1), at(200), End::Clean));
+        again.add(line(&run("Synth", "2", 3), at(300), End::Clean));
+        again.write(&[], at(400)).unwrap();
+        let summary = text("summary.md");
+        let game = summary.find("## Game, build 7\n\n2 run(s), 60.0 minutes, 1 ended suddenly");
+        let synth = summary.find("## Synth, build 2\n\n1 run(s)");
+        assert!(synth.unwrap() < game.unwrap(), "{summary}");
+        assert!(!summary.contains("build 1"), "{summary}");
+        let row = "| Audio / Block | 200 | 3.00 | 12.00 | 16.00 | 10.00 | 30.00 | 40.00 |";
+        assert!(summary.contains(row), "{summary}");
+        assert!(
+            summary.contains("| Reverb/  | 1000 | 200 | 5.00 |"),
+            "{summary}"
+        );
+        let worst = "- Audio / Block: work 16.00, time 10.00, 1.5 s after 1970-01-01T00:01:00Z: \
+                     Reverb 3.00";
+        assert!(summary.contains(worst), "{summary}");
+    }
+
+    #[test]
+    fn the_file_stays_small_and_damage_does_no_harm() {
+        let folder = Folder::new("limits");
+        let path = folder.0.join("measurements.jsonl");
+        fs::write(&path, b"{\"program\": 3}\nnonsense \xff\n\n[1]\n").unwrap();
+        let mut file = Measurements::open(&folder.0);
+        assert!(file.ended.is_empty());
+        for number in 0..MAX_RUNS + 10 {
+            file.add(line(&run("Game", "7", 2), at(number as u64), End::Clean));
+        }
+        file.write(&[], at(0)).unwrap();
+        let kept = Measurements::open(&folder.0).ended;
+        assert_eq!(kept.len(), MAX_RUNS);
+        assert_eq!(kept[0]["started"], "1970-01-01T00:00:10Z");
+
+        let mut large = run("Game", "7", 2);
+        large.zones = vec![large.zones[0].clone(); 200];
+        for _ in 0..MAX_RUNS {
+            file.add(line(&large, at(0), End::Clean));
+        }
+        file.write(&[], at(0)).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() <= MAX_BYTES as u64);
+        assert!(!file.ended.is_empty());
+    }
+}

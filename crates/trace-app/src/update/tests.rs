@@ -275,20 +275,29 @@ fn linux_packages_are_installed_and_the_program_starts_again() {
         let mode = fs::metadata(&work).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
 
-        write(installation.program.clone(), "echo started");
-        for (result, failed) in [(0, false), (126, true)] {
+        write(installation.program.clone(), "echo started $1");
+        for (result, failed, collecting) in [(0, false, true), (126, true, false)] {
             write(
                 folder.0.join("pkexec"),
                 &format!("echo \"$@\"; exit {result}"),
             );
-            let mut command = installation.command(package, ended_process()).unwrap();
+            let mut command = installation
+                .command(package, ended_process(), collecting)
+                .unwrap();
             let system = env::var("PATH").unwrap();
             command.env("PATH", format!("{}:{system}", folder.0.display()));
             // Waits for the program too, because it has the same output.
             let output = command.output().unwrap();
             let output = String::from_utf8(output.stdout).unwrap();
-            let expected = format!("{expected}{}\nstarted\n", package.file.display());
-            assert_eq!(output, expected);
+            let mut lines: Vec<_> = output.lines().map(str::trim_end).collect();
+            assert_eq!(
+                lines.remove(0),
+                format!("{expected}{}", package.file.display())
+            );
+            // Both start at the same time.
+            lines.sort_unstable();
+            let started = ["started", "started --collect"];
+            assert_eq!(lines, started[..1 + usize::from(collecting)]);
             assert_eq!(work.join("failed").exists(), failed);
         }
     }
@@ -332,7 +341,9 @@ fn a_portable_folder_gets_the_new_files() {
     fs::write(target.join("mine"), "stays").unwrap();
     let program = download(installation.clone());
     let package = package(&program);
-    let mut install = installation.command(package, ended_process()).unwrap();
+    let mut install = installation
+        .command(package, ended_process(), false)
+        .unwrap();
     let result = install.status().unwrap();
     let failed = folder.0.join("work").join("failed");
     assert_eq!(fs::read_to_string(&failed).ok(), None);
@@ -345,7 +356,9 @@ fn a_portable_folder_gets_the_new_files() {
     );
 
     fs::write(&package.file, "no archive").unwrap();
-    let mut install = installation.command(package, ended_process()).unwrap();
+    let mut install = installation
+        .command(package, ended_process(), false)
+        .unwrap();
     assert!(install.status().unwrap().success());
     assert!(failed.exists());
     assert_eq!(read("build.txt"), "12\n");
@@ -363,7 +376,7 @@ fn a_setup_that_fails_is_noticed() {
     fs::copy(&harmless, &installation.program).unwrap();
     let program = download(installation.clone());
     let mut install = installation
-        .command(package(&program), ended_process())
+        .command(package(&program), ended_process(), false)
         .unwrap();
     assert!(install.status().unwrap().success());
     assert!(folder.0.join("work").join("failed").exists());
@@ -387,7 +400,7 @@ fn nothing_is_installed_while_another_window_is_open() {
         .spawn()
         .unwrap();
     let mut install = installation
-        .command(package(&program), ended_process())
+        .command(package(&program), ended_process(), false)
         .unwrap();
     let result = install.status();
     let still_open = other.try_wait().unwrap().is_none();

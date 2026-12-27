@@ -7,9 +7,10 @@
 //! second. The others get their first and their last one, and a short summary every second.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::{self, BufReader};
 use std::mem;
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,6 +23,7 @@ use trace_format::{Chunk, Ending, Event, EventBlock, EventKind, ReadError, Trace
 
 use crate::document::{Document, program_title};
 use crate::recording::Spool;
+use crate::signals::{Signals, listen};
 
 /// The shortest time between two pictures.
 const INTERVAL: Duration = Duration::from_millis(250);
@@ -105,7 +107,7 @@ struct Shared {
 }
 
 #[derive(Debug)]
-enum Message {
+pub(crate) enum Message {
     /// The user wants to see this program.
     Watch(u32),
     /// News of the program with this id.
@@ -115,7 +117,7 @@ enum Message {
 }
 
 #[derive(Debug)]
-enum News {
+pub(crate) enum News {
     Connected,
     Chunk(Chunk),
     Ended(Ending),
@@ -123,23 +125,42 @@ enum News {
 
 impl Stream {
     /// Waits for programs on this computer. Port 0 lets the system choose one.
-    pub(crate) fn start(port: u16, wake: Arc<dyn Fn() + Send + Sync>) -> io::Result<Self> {
-        // Only this computer may connect: traces show what a program does.
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-        let (sender, messages) = channel();
-        let shared = Arc::new(Shared::new(listener.local_addr()?, sender.clone(), wake));
-        let drawing = Arc::clone(&shared);
+    pub(crate) fn start(
+        port: u16,
+        signals: Option<&Signals>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
+        let (listener, lock) = listen(port, signals)?;
+        let (stream, messages) = Self::receive(listener, lock, wake)?;
+        let drawing = Arc::clone(&stream.shared);
         thread::Builder::new()
             .name("live pictures".to_owned())
             .spawn(move || make_pictures(&messages, &drawing, MAX_EVENTS))?;
+        Ok(stream)
+    }
+
+    /// Only takes in what programs send. The messages end after [`finish`](Self::finish). The
+    /// lock is given back once the port is free.
+    pub(crate) fn receive(
+        listener: TcpListener,
+        lock: Option<File>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<(Self, Receiver<Message>)> {
+        let (sender, messages) = channel();
+        let shared = Arc::new(Shared::new(listener.local_addr()?, sender.clone(), wake));
         let listening = Arc::clone(&shared);
         let accepting = thread::Builder::new()
             .name("live accept".to_owned())
-            .spawn(move || accept(&listener, &listening, &sender))?;
-        Ok(Self {
+            .spawn(move || {
+                accept(&listener, &listening, &sender);
+                drop(listener);
+                drop(lock);
+            })?;
+        let stream = Self {
             shared,
             accepting: Some(accepting),
-        })
+        };
+        Ok((stream, messages))
     }
 
     /// The newest update, if there is one that was not taken yet.
@@ -615,6 +636,7 @@ fn fail(mut recordings: Recordings, shared: &Shared, reason: String) {
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
+    use std::net::Ipv4Addr;
 
     use trace_client::{Config, Session, counter, frame_mark, zone};
     use trace_core::{Trace, load_file};
@@ -627,7 +649,7 @@ mod tests {
     use crate::recording;
 
     fn start() -> Stream {
-        Stream::start(0, Arc::new(|| {})).unwrap()
+        Stream::start(0, None, Arc::new(|| {})).unwrap()
     }
 
     /// Waits for an update that fits.
@@ -692,7 +714,7 @@ mod tests {
         let session = connect(&stream);
         work();
         drop(stream);
-        let again = Stream::start(address.port(), Arc::new(|| {})).unwrap();
+        let again = Stream::start(address.port(), None, Arc::new(|| {})).unwrap();
         assert_eq!(again.address(), address);
         // The measured program does not mind.
         session.finish().unwrap();

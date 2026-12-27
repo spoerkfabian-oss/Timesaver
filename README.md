@@ -87,6 +87,12 @@ Drag the row at the top to move the window. A double click on it fills the scree
 buttons on the right hide, enlarge and close the window. Pull at an edge to change its size. If that does not work
 well on your computer, switch on "Use the one of the system" in the settings.
 
+### Measure in the background
+`timesaver --collect` measures all programs with Timesaver built in, without a window, and writes a short text about
+them: `summary.md` in the folder of the recordings, ready to paste into a chat. It keeps sums, no whole recordings, so
+it stays small. "Live" still works; the measuring pauses meanwhile. `timesaver --collect-stop` ends it. Creative Hub is
+to get a switch for it. See `docs/MEASUREMENTS.md`.
+
 ### Mark places
 Move the mouse to a place and press M, then type a name and press Enter. If you have measured a stretch of time,
 clicked a bar or selected a frame, all of that is marked. While the view follows a running program, M marks "now"; name it later in the list.

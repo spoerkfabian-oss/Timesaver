@@ -91,6 +91,9 @@ Windows).
 | `app` | connects these, without knowing about a real window |
 | `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
 | `stream` | the live view of the window: receives several programs at once and makes new `Document`s |
+| `collect` | measuring in the background: takes in programs without a window |
+| `measurements` | the two files that `collect` writes |
+| `signals` | how windows and `collect` share the port, with locks on files |
 | `settings` | what the user has chosen, and the file that keeps it |
 | `ui/book` | the book that explains the program: texts in `chapters`, drawings in `pictures` |
 | `ui/window_bar` | title bar, window buttons and edges, because the system draws none; talks to the window directly |

@@ -1,4 +1,5 @@
 //! The profiler window without a console, for double-clicking. An argument is a file to open.
+//! `--collect` measures in the background instead, and `--collect-stop` ends that.
 
 #![windows_subsystem = "windows"]
 
@@ -6,7 +7,23 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let file = std::env::args_os().nth(1).map(PathBuf::from);
+    let argument = std::env::args_os().nth(1);
+    let background = match argument.as_ref().and_then(|argument| argument.to_str()) {
+        Some("--collect") => Some(trace_app::collect::run()),
+        Some("--collect-stop") => Some(trace_app::collect::stop()),
+        _ => None,
+    };
+    if let Some(result) = background {
+        // Nobody sits in front of it, so there is no window with the error.
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Error: {error:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let file = argument.map(PathBuf::from);
     match trace_app::window::run(file) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

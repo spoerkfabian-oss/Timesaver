@@ -143,3 +143,6 @@
   "Like the system" is only offered on Windows, because winit does not know the look of a Linux desktop.
   The title bar is our own, taken from Musiton, with a setting for the one of the system. Tried with a real mouse on X11
   with Openbox; not yet on Windows, GNOME or Wayland, where snapping to the edges of the screen should be tried.
+  Measuring in the background (`--collect`) keeps sums in `trace_core::measure`. Windows and collector find each other by
+  locks on files, so a crash of either leaves nothing behind. Measured with three small programs: 7 MB of memory and
+  under 10 ms of work in 6 s. An update ends the collector first and starts it again, because Windows cannot replace a running program.

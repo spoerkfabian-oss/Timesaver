@@ -19,6 +19,7 @@ use crate::markers::{self, Markers};
 use crate::recording;
 use crate::recordings::{self, Entry};
 use crate::settings;
+use crate::signals::Signals;
 use crate::state::{Action, Effect, Kept};
 use crate::stream::{Status, Stream, Update};
 use crate::update::{Installation, UpdateAction, UpdateEffect};
@@ -70,6 +71,8 @@ pub(crate) struct Loader {
     live: Option<(u64, Stream)>,
     /// Where the live view waits for programs.
     port: u16,
+    /// Where to ask the collector in the background for that port.
+    signals: Option<Signals>,
     /// The running copy of the program, for updates.
     pub(crate) installation: Arc<Installation>,
     /// The file with the settings, if they are kept.
@@ -89,6 +92,7 @@ impl Loader {
             saving: None,
             live: None,
             port: DEFAULT_PORT,
+            signals: Signals::of_user(),
             installation: Arc::new(Installation::detect()),
             settings: None,
             recordings: trace_format::recordings_folder(),
@@ -240,7 +244,7 @@ impl Loader {
     fn start_live(&mut self, number: u64) {
         // Frees the port first.
         self.live = None;
-        match Stream::start(self.port, Arc::clone(&self.wake)) {
+        match Stream::start(self.port, self.signals.as_ref(), Arc::clone(&self.wake)) {
             Ok(stream) => self.live = Some((number, stream)),
             Err(error) => {
                 let text = format!(
@@ -263,6 +267,7 @@ impl Loader {
     #[cfg(test)]
     pub(crate) fn set_port(&mut self, port: u16) {
         self.port = port;
+        self.signals = None;
     }
 
     /// Where the live view waits for programs.

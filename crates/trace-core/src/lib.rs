@@ -2,6 +2,7 @@
 //!
 //! [`load`] turns bytes into a [`Trace`]; the functions in [`stats`] answer questions about it;
 //! [`timeline`] and [`frames`] prepare it for drawing; [`live`] sums up a trace while it arrives;
+//! [`measure`] sums up a whole run without keeping it;
 //! [`changes`] compares two recordings;
 //! [`read_parts`] joins the files of the crash memory; [`search`] finds zones by name; [`demo`] makes a trace to try things with.
 
@@ -12,6 +13,7 @@ pub mod flame;
 pub mod frames;
 pub mod live;
 mod load;
+pub mod measure;
 mod model;
 mod parts;
 pub mod search;

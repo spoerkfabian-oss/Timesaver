@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,8 +14,10 @@ use anyhow::{Context, Result, bail};
 use trace_core::live::{LiveStats, SecondReport};
 use trace_format::{Chunk, Ending, ReadError, TraceReader};
 
+use crate::args::DEFAULT_PORT;
 use crate::document::program_title;
 use crate::format::duration;
+use crate::signals::{Signals, listen};
 use crate::stream::HEADER_TIMEOUT;
 
 /// Settings of `trace-app live`.
@@ -44,13 +45,15 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
             path.display()
         );
     }
-    // Only this computer may connect: traces show what a program does.
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).with_context(|| {
-        format!(
-            "port {} is in use; is another trace-app live running? Choose another with --port",
-            options.port
-        )
-    })?;
+    // The collector in the background only has the usual port.
+    let signals = (options.port == DEFAULT_PORT).then(Signals::of_user);
+    let (listener, _lock) =
+        listen(options.port, signals.flatten().as_ref()).with_context(|| {
+            format!(
+                "port {} is in use; is another trace-app live running? Choose another with --port",
+                options.port
+            )
+        })?;
     let port = listener.local_addr()?.port();
     writeln!(
         out,
