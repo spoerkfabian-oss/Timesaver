@@ -1261,3 +1261,41 @@ fn the_settings_are_a_window_beside_the_timeline() {
     program.key(Modifiers::NONE, Key::Escape);
     assert_eq!(state(&program).pinned, None);
 }
+
+#[test]
+fn the_size_can_be_changed_back_from_the_largest() {
+    let mut program = Headless::new(vec2(1280.0, 720.0), 1.0);
+    click_button(&mut program, "Settings");
+    let visible = |program: &Headless, label: &str| {
+        let place = program.button(label).unwrap();
+        let size = vec2(1280.0, 720.0) / program.ctx.zoom_factor();
+        assert!(place.x > 0.0 && place.x < size.x - 20.0, "{label} {place}");
+        assert!(place.y > 0.0 && place.y < size.y - 20.0, "{label} {place}");
+    };
+    for _ in 0..20 {
+        visible(&program, "Larger");
+        click_button(&mut program, "Larger");
+    }
+    assert_eq!(program.ctx.zoom_factor(), 3.0);
+    for _ in 0..20 {
+        visible(&program, "Smaller");
+        click_button(&mut program, "Smaller");
+    }
+    assert_eq!(program.ctx.zoom_factor(), 1.0);
+}
+
+#[test]
+fn escape_in_the_limit_leaves_the_settings_open() {
+    let mut program = with_demo();
+    click_button(&mut program, "Limit");
+    program.wait();
+    click_button(&mut program, "Set limit");
+    click_button(&mut program, "Settings");
+    let button = program.button("Remove limit").unwrap();
+    program.click(button - vec2(85.0, 0.0), 1);
+    assert!(program.ctx.egui_wants_keyboard_input());
+    program.key(Modifiers::NONE, Key::Escape);
+    assert!(state(&program).settings_open);
+    program.key(Modifiers::NONE, Key::Escape);
+    assert!(!state(&program).settings_open);
+}

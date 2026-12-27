@@ -34,7 +34,7 @@ pub(super) fn show(state: &State, ctx: &Context, actions: &mut Vec<Action>) {
             let width = WIDTH.min(screen.width() - 40.0);
             ui.set_width(width);
             // At a large size not everything fits.
-            let height = (screen.height() - 110.0).max(100.0);
+            let height = (screen.height() - 110.0).max(60.0);
             ScrollArea::both()
                 .max_width(width)
                 .max_height(height)
@@ -81,10 +81,19 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 fn choices(new: &mut Settings, ui: &mut Ui) {
-    let grid = Grid::new("settings").num_columns(2).spacing([28.0, 14.0]);
+    // In a narrow window the choices stand below the names.
+    let columns = if ui.available_width() < WIDTH - 40.0 {
+        1
+    } else {
+        2
+    };
+    let grid = Grid::new(("settings", columns))
+        .num_columns(columns)
+        .spacing([28.0, if columns == 1 { 6.0 } else { 14.0 }]);
     grid.show(ui, |ui| {
         title(
             ui,
+            columns,
             "Size of everything",
             "Also with Ctrl and + or −, Ctrl + 0 is normal",
         );
@@ -103,6 +112,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
 
         title(
             ui,
+            columns,
             "Time in the live view",
             "How much you see while Timesaver follows a program",
         );
@@ -123,6 +133,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
 
         title(
             ui,
+            columns,
             "Height of the pages at the bottom",
             "Top 10, Flame graph, Markers and the others",
         );
@@ -142,6 +153,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
 
         title(
             ui,
+            columns,
             "Height of the bars",
             "Flat bars show more at once. Below 14 they have no names",
         );
@@ -161,6 +173,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
 
         title(
             ui,
+            columns,
             "At the start",
             "\"Help\", \"Check for updates\" always works",
         );
@@ -169,6 +182,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
 
         title(
             ui,
+            columns,
             "At the top",
             "The time that Timesaver itself needs for a picture",
         );
@@ -178,12 +192,15 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
 }
 
 /// The name of a setting with an explanation below.
-fn title(ui: &mut Ui, name: &str, help: &str) {
+fn title(ui: &mut Ui, columns: usize, name: &str, help: &str) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.add(Label::new(RichText::new(name).strong()).extend());
         ui.add(Label::new(RichText::new(help).weak().size(HELP)).extend());
     });
+    if columns == 1 {
+        ui.end_row();
+    }
 }
 
 fn number(ui: &mut Ui, field: DragValue) {
