@@ -93,6 +93,7 @@ Windows).
 | `stream` | the live view of the window: receives several programs at once and makes new `Document`s |
 | `settings` | what the user has chosen, and the file that keeps it |
 | `ui/book` | the book that explains the program: texts in `chapters`, drawings in `pictures` |
+| `ui/window_bar` | title bar, window buttons and edges, because the system draws none; talks to the window directly |
 | `ui/look` | fonts, colours and spacing of the window |
 | `recording` | keeps a live recording as the bytes of a trace file, and saves it |
 | `recordings` | lists, opens and deletes what the crash memory of programs has left behind |

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use egui::{Context, ThemePreference, Ui};
+use egui::{Context, ThemePreference, Ui, ViewportCommand};
 
 use crate::loading::{Dialogs, Loader};
 use crate::settings::{self, Look, Settings};
@@ -16,6 +16,8 @@ pub(crate) struct App {
     pub(crate) loader: Loader,
     /// The size of everything that the window was last told.
     size: f32,
+    /// Whether the window was last told that the system draws its title bar.
+    system_frame: bool,
 }
 
 impl App {
@@ -25,6 +27,7 @@ impl App {
         Self {
             state: State::default(),
             size: ctx.zoom_factor(),
+            system_frame: false,
             loader: Loader::new(move || repaint.request_repaint(), dialogs),
         }
     }
@@ -36,6 +39,12 @@ impl App {
         }
         self.agree_on_size(ui.ctx());
         self.agree_on_look(ui.ctx());
+        let system = self.state.settings.system_frame;
+        if self.system_frame != system {
+            self.system_frame = system;
+            let command = ViewportCommand::Decorations(system);
+            ui.ctx().send_viewport_cmd(command);
+        }
         let dropped = ui.input(|input| input.raw.dropped_files.first().cloned());
         if let Some(file) = dropped {
             self.open(file.path().to_owned());

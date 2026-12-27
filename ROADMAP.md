@@ -75,7 +75,7 @@ Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
 ## Phase 8 – Wishes
 Chosen by the owner on 2026-12-26.
 - [x] Markers: name places in a recording, see them on the timeline and in a list, keep the list as a file
-- [ ] Window buttons like in Musiton (not decided yet)
+- [x] Window buttons like in Musiton
 - [x] A page to learn from, built like a small book, with everything important
 - [x] A window with settings that are kept: size of everything, time in the live view, height of the pages, updates at
       the start, limits for frames

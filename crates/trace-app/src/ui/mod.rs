@@ -19,6 +19,7 @@ mod tests;
 mod timeline;
 mod toolbar;
 mod update;
+mod window_bar;
 
 use egui::{CentralPanel, Key, Modifiers, Panel, Response, RichText, Ui};
 
@@ -34,6 +35,10 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
         .rect_filled(ui.max_rect(), 0.0, look::colors(ui).back);
     if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)) {
         actions.push(Action::Read(state.book.is_none().then_some(0)));
+    }
+    let own_frame = !state.settings.system_frame;
+    if own_frame {
+        window_bar::show(crate::window::TITLE, ui);
     }
     let toolbar = Panel::top("toolbar")
         .frame(look::top_area(ui))
@@ -82,6 +87,9 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
     });
     settings::show(state, ui.ctx(), &mut actions);
     keys(state, ui, &mut actions);
+    if own_frame {
+        window_bar::frame(ui);
+    }
     actions
 }
 

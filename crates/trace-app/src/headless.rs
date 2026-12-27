@@ -25,6 +25,9 @@ pub(crate) struct Headless {
     time: f64,
     textures: Textures,
     picture: Vec<ClippedPrimitive>,
+    /// What the window was told to do, for tests.
+    #[cfg(test)]
+    pub(crate) commands: Vec<egui::ViewportCommand>,
     /// What a screen reader would see.
     nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
 }
@@ -41,6 +44,8 @@ impl Headless {
             time: 0.0,
             textures: Textures::default(),
             picture: Vec::new(),
+            #[cfg(test)]
+            commands: Vec::new(),
             nodes: Vec::new(),
         };
         headless.settle();
@@ -82,6 +87,10 @@ impl Headless {
             self.nodes = update.nodes;
         }
         let root = output.viewport_output.get(&ViewportId::ROOT);
+        #[cfg(test)]
+        if let Some(root) = root {
+            self.commands.extend(root.commands.iter().cloned());
+        }
         root.is_some_and(|viewport| viewport.repaint_delay.is_zero())
     }
 

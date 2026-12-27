@@ -141,3 +141,5 @@
   Settings are kept in one JSON file; only what a window has changed goes into it, so two windows do not undo each other. It is written one time after the other, so dragging a number writes few files.
   All colours are in `ui/look`, once for a dark and once for a light ground; a test checks that texts can be read.
   "Like the system" is only offered on Windows, because winit does not know the look of a Linux desktop.
+  The title bar is our own, taken from Musiton, with a setting for the one of the system. Tried with a real mouse on X11
+  with Openbox; not yet on Windows, GNOME or Wayland, where snapping to the edges of the screen should be tried.

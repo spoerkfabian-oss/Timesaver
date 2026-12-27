@@ -60,6 +60,8 @@ pub(crate) struct Settings {
     pub(crate) bar_height: f64,
     /// Look for a newer version when the program starts.
     pub(crate) updates: bool,
+    /// The system draws the title bar and its buttons, not this program.
+    pub(crate) system_frame: bool,
     /// Show at the top how long drawing takes.
     pub(crate) drawing_time: bool,
 }
@@ -73,6 +75,7 @@ impl Default for Settings {
             page_height: 240.0,
             bar_height: 20.0,
             updates: true,
+            system_frame: false,
             drawing_time: true,
         }
     }
@@ -142,6 +145,7 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
         page_height: number("page_height").map_or(normal.page_height, |height| height as f32),
         bar_height: number("bar_height").unwrap_or(normal.bar_height),
         updates: switch("look_for_updates").unwrap_or(normal.updates),
+        system_frame: switch("system_title_bar").unwrap_or(normal.system_frame),
         drawing_time: switch("show_drawing_time").unwrap_or(normal.drawing_time),
     };
     let limits = values.get("limits_ns").and_then(Value::as_object);
@@ -178,6 +182,9 @@ impl Kept {
         if new.updates != old.updates {
             into.updates = new.updates;
         }
+        if new.system_frame != old.system_frame {
+            into.system_frame = new.system_frame;
+        }
         if new.drawing_time != old.drawing_time {
             into.drawing_time = new.drawing_time;
         }
@@ -211,6 +218,7 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
         "page_height": settings.page_height,
         "bar_height": settings.bar_height,
         "look_for_updates": settings.updates,
+        "system_title_bar": settings.system_frame,
         "show_drawing_time": settings.drawing_time,
         "limits_ns": kept.limits,
     });
@@ -246,6 +254,7 @@ mod tests {
                 page_height: 300.0,
                 bar_height: 27.5,
                 updates: false,
+                system_frame: true,
                 drawing_time: false,
             },
             limits: BTreeMap::from([("Audio \"Block\" ü".to_owned(), 5_333_333)]),

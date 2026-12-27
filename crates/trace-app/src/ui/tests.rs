@@ -192,11 +192,11 @@ fn a_double_click_on_joined_zones_zooms_in_once() {
 fn a_double_click_works_at_the_bottom_of_the_window() {
     let mut program = with_demo();
     // The lane with the shadows is the last visible one.
-    program.resize(vec2(WIDTH, 300.0), 1.0);
+    program.resize(vec2(WIDTH, 328.0), 1.0);
     let shadows = render_zone(&program, "Shadows");
     let before = state(&program).view.ns_per_px;
     let pos = middle(&program, shadows);
-    assert!(pos.y > 300.0 - super::details::HEIGHT - 30.0, "{pos}");
+    assert!(pos.y > 328.0 - super::details::HEIGHT - 30.0, "{pos}");
     program.click(pos, 2);
     assert!(state(&program).view.ns_per_px < before / 10.0);
     assert_eq!(state(&program).pinned, Some(shadows));
@@ -514,7 +514,7 @@ fn speed_of_moving_and_zooming() {
 #[test]
 fn the_smallest_window_still_shows_every_part() {
     let mut program = with_demo();
-    program.resize(vec2(640.0, 400.0), 1.0);
+    program.resize(vec2(640.0, 428.0), 1.0);
     program.click(program.button("Compare").unwrap(), 1);
     program.wait();
     let choose = "Compare the longest with a typical frame";
@@ -665,7 +665,7 @@ fn a_long_file_name_leaves_room_for_the_comparison() {
     let bytes = trace_core::demo::write_demo(Vec::new(), config).unwrap();
     std::fs::write(&path, bytes).unwrap();
     let mut program = with_demo();
-    program.resize(vec2(640.0, 400.0), 1.0);
+    program.resize(vec2(640.0, 428.0), 1.0);
     click_button(&mut program, "Before/After");
     program.app.open_before(path);
     program.wait();
@@ -1327,4 +1327,40 @@ fn the_window_can_be_light() {
     let image = program.screenshot();
     let ground = image.pixels()[image.width() * (image.height() - 3) + 3];
     assert_eq!(ground, super::look::DARK.area);
+}
+
+#[test]
+fn the_window_has_its_own_title_bar() {
+    use egui::ViewportCommand as Command;
+    let mut program = with_demo();
+    program.commands.clear();
+    let title = program.place("Load demo").unwrap().top() - 15.0;
+    for (name, command) in [
+        ("Minimize", Command::Minimized(true)),
+        ("Maximize", Command::Maximized(true)),
+        ("Close", Command::Close),
+    ] {
+        click_button(&mut program, name);
+        assert_eq!(std::mem::take(&mut program.commands), [command]);
+    }
+    program.click(pos2(200.0, title), 2);
+    let commands = std::mem::take(&mut program.commands);
+    assert_eq!(commands, [Command::Maximized(true)]);
+    program.drag(pos2(200.0, title), pos2(300.0, title + 50.0));
+    let commands = std::mem::take(&mut program.commands);
+    assert_eq!(commands, [Command::StartDrag]);
+    // The edges lie on top of everything else, and the timeline does not move.
+    let view = state(&program).view;
+    program.drag(pos2(WIDTH - 2.0, 300.0), pos2(WIDTH - 60.0, 300.0));
+    let commands = std::mem::take(&mut program.commands);
+    let east = egui::ResizeDirection::East;
+    assert_eq!(commands, [Command::BeginResize(east)]);
+    assert_eq!(state(&program).view, view);
+
+    click_button(&mut program, "Settings");
+    let place = program.place("Use the one of the system").unwrap();
+    program.click(place.center(), 1);
+    let commands = std::mem::take(&mut program.commands);
+    assert_eq!(commands, [Command::Decorations(true)]);
+    assert!(program.button("Minimize").is_none());
 }

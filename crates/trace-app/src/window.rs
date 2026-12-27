@@ -14,11 +14,15 @@ pub const TITLE: &str = "Timesaver";
 
 /// Opens the window and returns when it is closed.
 pub fn run(file: Option<PathBuf>) -> Result<()> {
+    // Right from the start, so that no other title bar is seen for a moment.
+    let kept = settings::file().and_then(|file| settings::read(&file).ok());
+    let system_frame = kept.is_some_and(|kept| kept.settings.system_frame);
     let viewport = egui::ViewportBuilder::default()
         .with_title(TITLE)
         .with_icon(icon()?)
-        .with_inner_size(vec2(1280.0, 720.0))
-        .with_min_inner_size(vec2(640.0, 400.0));
+        .with_decorations(system_frame)
+        .with_inner_size(vec2(1280.0, 748.0))
+        .with_min_inner_size(vec2(640.0, 428.0));
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()

@@ -27,14 +27,14 @@ pub(super) fn show(state: &State, ctx: &Context, actions: &mut Vec<Action>) {
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
-        .default_pos(pos2(screen.right() - WIDTH - 60.0, screen.top() + 60.0))
+        .default_pos(pos2(screen.right() - WIDTH - 60.0, screen.top() + 80.0))
         .constrain(true)
         .show(ctx, |ui| {
             larger(ui);
             let width = WIDTH.min(screen.width() - 40.0);
             ui.set_width(width);
             // At a large size not everything fits.
-            let height = (screen.height() - 110.0).max(60.0);
+            let height = (screen.height() - 130.0).max(60.0);
             ScrollArea::both()
                 .max_width(width)
                 .max_height(height)
@@ -208,6 +208,15 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
             "The time that Timesaver itself needs for a picture",
         );
         ui.checkbox(&mut new.drawing_time, "Show how long drawing takes");
+        ui.end_row();
+
+        title(
+            ui,
+            columns,
+            "Title bar",
+            "Try this if the window cannot be moved or resized well",
+        );
+        ui.checkbox(&mut new.system_frame, "Use the one of the system");
         ui.end_row();
     });
 }
