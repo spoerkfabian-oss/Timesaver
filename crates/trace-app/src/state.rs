@@ -34,7 +34,7 @@ pub(crate) enum Action {
     /// Look for what crashed programs have left behind, and show the list.
     OpenRecordings,
     CloseRecordings,
-    /// Open or close the page with the settings.
+    /// Open or close the window with the settings.
     OpenSettings(bool),
     /// Change the settings.
     Set(Settings),
@@ -393,7 +393,7 @@ pub(crate) struct State {
     garbage: Vec<Arc<Document>>,
     pub(crate) updates: Updates,
     pub(crate) settings: Settings,
-    /// Whether the page with the settings is open. It covers everything but the toolbar.
+    /// Whether the window with the settings is open. The rest can be used meanwhile.
     pub(crate) settings_open: bool,
     /// The settings have changed since they were last written.
     settings_changed: bool,
@@ -507,10 +507,7 @@ impl State {
                 return Some(self.list_recordings(None));
             }
             Action::CloseRecordings => self.recordings = None,
-            Action::Read(chapter) => {
-                self.settings_open = false;
-                self.book = chapter;
-            }
+            Action::Read(chapter) => self.book = chapter,
             Action::OpenSettings(open) => self.settings_open = open,
             Action::Set(settings) => {
                 let settings = settings.within_limits();
@@ -1236,14 +1233,13 @@ impl State {
 
     /// Closes the pages that cover the timeline.
     fn uncover(&mut self) {
-        self.settings_open = false;
         self.book = None;
         self.recordings = None;
     }
 
     /// The trace, unless another page covers it.
     pub(crate) fn timeline(&self) -> Option<&Arc<Document>> {
-        let covered = self.settings_open || self.book.is_some() || self.recordings.is_some();
+        let covered = self.book.is_some() || self.recordings.is_some();
         self.document.as_ref().filter(|_| !covered)
     }
 

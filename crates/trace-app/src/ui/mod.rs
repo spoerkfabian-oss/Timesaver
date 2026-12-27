@@ -32,13 +32,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
     let mut actions = Vec::new();
     ui.painter().rect_filled(ui.max_rect(), 0.0, look::BACK);
     if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)) {
-        actions.push(Action::Read(
-            if state.settings_open || state.book.is_none() {
-                Some(0)
-            } else {
-                None
-            },
-        ));
+        actions.push(Action::Read(state.book.is_none().then_some(0)));
     }
     let toolbar = Panel::top("toolbar")
         .frame(look::top_area())
@@ -76,9 +70,6 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
         }
     }
     CentralPanel::no_frame().show(ui, |ui| {
-        if state.settings_open {
-            return settings::show(state, ui, &mut actions);
-        }
         if let Some(chapter) = state.book {
             return book::show(chapter, state, ui, &mut actions);
         }
@@ -88,6 +79,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
             (None, None) => welcome(state, ui),
         }
     });
+    settings::show(state, ui.ctx(), &mut actions);
     keys(state, ui, &mut actions);
     actions
 }
@@ -110,10 +102,10 @@ fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {
     if ui.ctx().egui_wants_keyboard_input() {
         return;
     }
-    if state.settings_open {
-        if ui.input(|input| input.key_pressed(Key::Escape)) {
-            actions.push(Action::OpenSettings(false));
-        }
+    // The window with the settings is on top, so it closes first. All other keys go on as usual.
+    if state.settings_open && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        actions.push(Action::OpenSettings(false));
         return;
     }
     if let Some(chapter) = state.book {
