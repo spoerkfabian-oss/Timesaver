@@ -17,7 +17,7 @@ pub(super) fn show(chapter: usize, state: &State, ui: &mut Ui, actions: &mut Vec
     let Some(open) = CHAPTERS.get(chapter) else {
         return;
     };
-    let area = look::top_area().outer_margin(0.0);
+    let area = look::top_area(ui).outer_margin(0.0);
     area.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         ui.horizontal(|ui| {
@@ -95,7 +95,9 @@ fn draw(block: &Block, state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
             });
         }
         Block::Code(text) => {
-            let frame = egui::Frame::new().fill(look::SUNKEN).inner_margin(8.0);
+            let frame = egui::Frame::new()
+                .fill(look::colors(ui).sunken)
+                .inner_margin(8.0);
             frame.show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.add(Label::new(RichText::new(*text).monospace()).wrap());

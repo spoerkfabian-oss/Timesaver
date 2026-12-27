@@ -101,14 +101,15 @@ fn row_of(
     let (row, response) = ui.push_id(id, |ui| add_row(ui, Sense::click())).inner;
     let shown = state.programs.shown == Some(program.id);
     if shown {
-        ui.painter().rect_filled(row, 0.0, look::SELECTED);
+        ui.painter()
+            .rect_filled(row, 0.0, look::colors(ui).selected);
     } else if response.hovered() || response.has_focus() {
         let color = ui.visuals().widgets.hovered.weak_bg_fill;
         ui.painter().rect_filled(row, 0.0, color);
     }
     let (status, color) = match (&program.document, program.connected) {
-        (None, _) => ("Nothing yet", look::HIGHLIGHT),
-        (_, true) if state.live.is_some() => ("• Live", look::GOOD),
+        (None, _) => ("Nothing yet", look::colors(ui).highlight),
+        (_, true) if state.live.is_some() => ("• Live", look::colors(ui).good),
         _ => ("Ended", ui.visuals().weak_text_color()),
     };
     let time = |of: fn(&FrameLine) -> u64| frames.map_or_else(dash, |line| duration(of(line)));
@@ -130,7 +131,13 @@ fn row_of(
         }
     };
     let normal = ui.visuals().text_color();
-    let alarm = |count: u64| if count > 0 { look::BAD } else { normal };
+    let alarm = |count: u64| {
+        if count > 0 {
+            look::colors(ui).bad
+        } else {
+            normal
+        }
+    };
     let (left, right) = (Align::Min, Align::Max);
     let columns = Columns::new(row);
     for (rect, align, text, color) in [

@@ -879,7 +879,7 @@ fn the_marked_time_is_highlighted_and_the_wheel_works_on_the_ruler() {
         pixel(&program, 310, y as usize),
     ];
     assert_ne!(before[0], after[0]);
-    assert_eq!(after[1], super::look::SELECTED);
+    assert_eq!(after[1], super::look::DARK.selected);
 
     let zoom = state(&program).view.ns_per_px;
     program.scroll(pos2(400.0, y), vec2(0.0, 1.0));
@@ -1298,4 +1298,29 @@ fn escape_in_the_limit_leaves_the_settings_open() {
     assert!(state(&program).settings_open);
     program.key(Modifiers::NONE, Key::Escape);
     assert!(!state(&program).settings_open);
+}
+
+#[test]
+fn the_window_can_be_light() {
+    let mut program = with_demo();
+    click_button(&mut program, "Settings");
+    click_button(&mut program, "Light");
+    program.key(Modifiers::NONE, Key::Escape);
+    let image = program.screenshot();
+    // Free space at the bottom of the details, and a bar, which keeps its colour.
+    let ground = image.pixels()[image.width() * (image.height() - 3) + 3];
+    assert_eq!(ground, super::look::LIGHT.area);
+    let zone = render_zone(&program, "Shadows");
+    let name = document(&program).zone(zone).unwrap().1.name;
+    let color = document(&program).label(name).color;
+    let place = middle(&program, zone);
+    let row = image.width() * place.y as usize;
+    let mut bar = image.pixels()[row..row + image.width()].iter();
+    assert!(bar.any(|pixel| *pixel == color));
+
+    click_button(&mut program, "Settings");
+    click_button(&mut program, "Dark");
+    let image = program.screenshot();
+    let ground = image.pixels()[image.width() * (image.height() - 3) + 3];
+    assert_eq!(ground, super::look::DARK.area);
 }

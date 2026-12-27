@@ -80,4 +80,4 @@ Chosen by the owner on 2026-12-26.
 - [x] A window with settings that are kept: size of everything, time in the live view, height of the pages, updates at
       the start, limits for frames
 - [x] The height of the bars in the timeline is a setting
-- [ ] A light look (needs a second set of colours)
+- [x] A light look, or the same as the rest of the computer

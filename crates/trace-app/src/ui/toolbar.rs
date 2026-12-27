@@ -1,15 +1,12 @@
 //! The line at the top: buttons, what is open, warnings.
 
-use egui::{Button, Color32, Label, RichText, Ui};
+use egui::{Button, Label, RichText, Ui};
 use trace_format::Ending;
 
 use super::{analysis, look, search, update};
 use crate::document::Document;
 use crate::format::duration;
 use crate::state::{Action, State};
-
-const LIVE: Color32 = look::BAD;
-const WARNING: Color32 = look::HIGHLIGHT;
 
 pub(super) fn show(
     state: &State,
@@ -116,13 +113,13 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
                 actions.push(Action::Follow);
             }
         }
-        ui.colored_label(LIVE, "• Live");
+        ui.colored_label(look::colors(ui).bad, "• Live");
     } else if live.waiting {
-        ui.colored_label(WARNING, "Waiting for a program…");
+        ui.colored_label(look::colors(ui).highlight, "Waiting for a program…");
     } else if state.programs.shown.is_none() {
-        ui.colored_label(WARNING, "Connected, waiting for data…");
+        ui.colored_label(look::colors(ui).highlight, "Connected, waiting for data…");
     } else if !newer {
-        ui.colored_label(WARNING, "This program has ended");
+        ui.colored_label(look::colors(ui).highlight, "This program has ended");
     }
 }
 
@@ -145,7 +142,7 @@ fn save(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
 
 fn warnings(document: &Document, ui: &mut Ui) {
     let mut warn = |text: String, explanation: &str| {
-        ui.label(RichText::new(text).color(WARNING))
+        ui.label(RichText::new(text).color(look::colors(ui).highlight))
             .on_hover_text(explanation);
     };
     match document.trace.ending {

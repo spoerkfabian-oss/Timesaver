@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use egui::{Context, Ui};
+use egui::{Context, ThemePreference, Ui};
 
 use crate::loading::{Dialogs, Loader};
-use crate::settings::{self, Settings};
+use crate::settings::{self, Look, Settings};
 use crate::state::{Action, State, Work};
 use crate::ui;
 use crate::update::UpdateAction;
@@ -35,6 +35,16 @@ impl App {
             self.act(action);
         }
         self.agree_on_size(ui.ctx());
+        let look = match self.state.settings.look {
+            Look::Dark => ThemePreference::Dark,
+            Look::Light => ThemePreference::Light,
+            Look::System => ThemePreference::System,
+        };
+        if ui.ctx().options(|options| options.theme_preference) != look {
+            ui.ctx().set_theme(look);
+            // This picture still has the old look.
+            ui.ctx().request_repaint();
+        }
         let dropped = ui.input(|input| input.raw.dropped_files.first().cloned());
         if let Some(file) = dropped {
             self.open(file.path().to_owned());

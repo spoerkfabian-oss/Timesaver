@@ -1,8 +1,8 @@
 //! The flame graph in the analysis panel.
 
 use egui::{
-    Align2, Color32, CursorIcon, Id, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    Align2, CursorIcon, Id, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2,
+    vec2,
 };
 use trace_core::flame::{Flame, FlameBar};
 
@@ -177,7 +177,7 @@ fn draw(
             );
     }
     let (position, rect) = hovered?;
-    let stroke = Stroke::new(2.0, Color32::from_white_alpha(140));
+    let stroke = Stroke::new(2.0, super::look::colors(ui).outline);
     painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Inside);
     Some(position)
 }

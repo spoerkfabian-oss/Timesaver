@@ -6,9 +6,7 @@
 use std::ops::Range;
 
 use egui::scroll_area::{ScrollArea, ScrollBarVisibility};
-use egui::{
-    Color32, CursorIcon, Id, Mesh, Rect, Response, RichText, Sense, Shape, Stroke, Ui, pos2,
-};
+use egui::{CursorIcon, Id, Mesh, Rect, Response, RichText, Sense, Shape, Stroke, Ui, pos2};
 use trace_core::frames::FrameIndex;
 use trace_core::{Frame, FrameSeries};
 use trace_format::FrameId;
@@ -27,15 +25,6 @@ const TITLE_HEIGHT: f32 = 20.0;
 const MARKS_HEIGHT: f32 = 4.0;
 const MIN_BAR: f32 = 2.0;
 const MAX_BAR: f32 = 16.0;
-
-/// The stretch that the timeline shows.
-const VISIBLE: Color32 = Color32::from_gray(48);
-const BAR: Color32 = look::ACCENT_QUIET;
-const SPIKE: Color32 = look::BAD;
-const LIMIT_LINE: Color32 = look::BAD;
-const TYPICAL_LINE: Color32 = look::TEXT;
-const SELECTED: Color32 = Color32::WHITE;
-const COMPARED: Color32 = look::HIGHLIGHT;
 
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
     let position = state.shown_series();
@@ -136,7 +125,7 @@ fn draw_title(
                     (count > 0).then(|| format!("{count} over {}", duration(limit)))
                 };
                 if let Some(text) = warning(shown) {
-                    let button = ui.small_button(RichText::new(text).color(look::BAD));
+                    let button = ui.small_button(RichText::new(text).color(look::colors(ui).bad));
                     if button.on_hover_text("Show the list").clicked() {
                         actions.push(Action::OpenTab(Some(Tab::Limit)));
                     }
@@ -150,7 +139,7 @@ fn draw_title(
                     let text = match warning(position) {
                         Some(warning) => {
                             let text = format!("{}: {warning}", name(position));
-                            RichText::new(text).color(look::BAD)
+                            RichText::new(text).color(look::colors(ui).bad)
                         }
                         None => RichText::new(name(position)),
                     };
@@ -271,17 +260,18 @@ impl Chart<'_> {
     }
 
     fn draw(&self, state: &State, position: usize, hovered: Option<usize>, ui: &Ui) {
+        let colors = look::colors(ui);
         let painter = ui
             .painter()
             .with_clip_rect(self.area.intersect(ui.clip_rect()));
-        painter.rect_filled(self.area, 0.0, look::SUNKEN);
+        painter.rect_filled(self.area, 0.0, colors.sunken);
 
         let visible = state.view.range(state.width);
         let x = |time| self.area.left() + self.columns.x(self.series.position_at(time));
         let left = x(visible.start);
         let right = x(visible.end).max(left + MIN_BAR);
         let shown = Rect::from_x_y_ranges(left..=right, self.area.y_range());
-        painter.rect_filled(shown, 0.0, VISIBLE);
+        painter.rect_filled(shown, 0.0, colors.visible);
 
         let mut mesh = Mesh::default();
         for column in 0..self.columns.count {
@@ -293,16 +283,20 @@ impl Chart<'_> {
                 Some(limit) => time > limit,
                 None => self.index.is_spike(time),
             };
-            let mut color = if too_long { SPIKE } else { BAR };
+            let mut color = if too_long {
+                colors.bad
+            } else {
+                colors.accent_quiet
+            };
             if hovered == Some(column) {
-                color = color.lerp_to_gamma(Color32::WHITE, 0.3);
+                color = color.lerp_to_gamma(colors.strong, 0.3);
             }
             mesh.add_colored_rect(self.bar(column, time), color);
         }
         // The selected frame last, because it is the more important one.
         for (chosen, color) in [
-            (state.question.other, COMPARED),
-            (state.question.frame, SELECTED),
+            (state.question.other, colors.highlight),
+            (state.question.frame, colors.strong),
         ] {
             let chosen = chosen.filter(|chosen| chosen.series == position);
             let frame = chosen.and_then(|chosen| self.series.frame(FrameId(chosen.index as u32)));
@@ -321,10 +315,10 @@ impl Chart<'_> {
         painter.hline(
             self.area.x_range(),
             self.y(self.index.typical),
-            Stroke::new(1.0, TYPICAL_LINE),
+            Stroke::new(1.0, colors.text),
         );
         if let Some(limit) = self.limit.filter(|limit| *limit <= self.top) {
-            let stroke = Stroke::new(1.0, LIMIT_LINE);
+            let stroke = Stroke::new(1.0, colors.bad);
             painter.hline(self.area.x_range(), self.y(limit), stroke);
         }
     }
@@ -434,7 +428,7 @@ mod tests {
         pos2(area.left() + x, area.bottom() - MARKS_HEIGHT - 2.0)
     }
 
-    fn pixel(image: &ColorImage, pos: Pos2) -> Color32 {
+    fn pixel(image: &ColorImage, pos: Pos2) -> egui::Color32 {
         image.pixels()[pos.y as usize * image.width() + pos.x as usize]
     }
 
@@ -461,8 +455,11 @@ mod tests {
         assert!(view.x_of(Timestamp(3_100)) < state(&program).width);
         program.move_to(pos2(0.0, 0.0));
         let image = program.screenshot();
-        assert_eq!(pixel(&image, pos), SELECTED);
-        assert_eq!(pixel(&image, foot(&program, 0, 31)), BAR);
+        assert_eq!(pixel(&image, pos), look::DARK.strong);
+        assert_eq!(
+            pixel(&image, foot(&program, 0, 31)),
+            look::DARK.accent_quiet
+        );
     }
 
     #[test]
@@ -481,8 +478,8 @@ mod tests {
         assert_eq!(state(&program).view, view);
         program.move_to(pos2(0.0, 0.0));
         let image = program.screenshot();
-        assert_eq!(pixel(&image, foot(&program, 0, 7)), COMPARED);
-        assert_eq!(pixel(&image, foot(&program, 0, 30)), SELECTED);
+        assert_eq!(pixel(&image, foot(&program, 0, 7)), look::DARK.highlight);
+        assert_eq!(pixel(&image, foot(&program, 0, 30)), look::DARK.strong);
     }
 
     #[test]
@@ -492,12 +489,18 @@ mod tests {
         assert!(shows(&program, "typical 1.0 µs, longest 3.0 µs"));
         let image = program.screenshot();
         let spike = foot(&program, 0, 20);
-        assert_eq!(pixel(&image, spike), SPIKE);
-        assert_eq!(pixel(&image, foot(&program, 0, 21)), BAR);
+        assert_eq!(pixel(&image, spike), look::DARK.bad);
+        assert_eq!(
+            pixel(&image, foot(&program, 0, 21)),
+            look::DARK.accent_quiet
+        );
         // Three times as high as the others.
         let above = vec2(0.0, 30.0);
-        assert_eq!(pixel(&image, spike - above), SPIKE);
-        assert_ne!(pixel(&image, foot(&program, 0, 21) - above), BAR);
+        assert_eq!(pixel(&image, spike - above), look::DARK.bad);
+        assert_ne!(
+            pixel(&image, foot(&program, 0, 21) - above),
+            look::DARK.accent_quiet
+        );
 
         program.move_to(spike);
         assert!(shows(&program, "Series 0 20"), "{:?}", program.texts());
@@ -513,10 +516,10 @@ mod tests {
         let mut program = with_marks(&[marks(durations)]);
         let spike = foot(&program, 0, 123_456);
         let image = program.screenshot();
-        assert_eq!(pixel(&image, spike), SPIKE);
+        assert_eq!(pixel(&image, spike), look::DARK.bad);
         let red = (0..image.width()).filter(|x| {
             let pos = pos2(*x as f32, spike.y);
-            pixel(&image, pos) == SPIKE
+            pixel(&image, pos) == look::DARK.bad
         });
         assert!(red.count() <= 3);
         program.move_to(spike);
@@ -533,7 +536,10 @@ mod tests {
             let pos = foot(&program, 0, frame);
             pixel(&image, pos2(pos.x, area(&program).top() + 3.0))
         };
-        assert_eq!((above(2), above(20)), (VISIBLE, look::SUNKEN));
+        assert_eq!(
+            (above(2), above(20)),
+            (look::DARK.visible, look::DARK.sunken)
+        );
     }
 
     #[test]

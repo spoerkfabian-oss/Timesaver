@@ -9,7 +9,7 @@ use crate::recordings::{Entry, Reason};
 use crate::state::{Action, Recordings};
 
 pub(super) fn show(page: &Recordings, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let area = look::top_area().outer_margin(0.0);
+    let area = look::top_area(ui).outer_margin(0.0);
     area.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         ui.horizontal(|ui| {
@@ -87,9 +87,9 @@ fn row_of(position: usize, entry: &Entry, ui: &mut Ui, actions: &mut Vec<Action>
     }
     let normal = ui.visuals().text_color();
     let (reason, color) = match entry.reason {
-        Reason::Running => ("Still running", look::GOOD),
+        Reason::Running => ("Still running", look::colors(ui).good),
         Reason::Saved => ("Kept by the program", normal),
-        Reason::Crash => ("Crashed or was killed", look::BAD),
+        Reason::Crash => ("Crashed or was killed", look::colors(ui).bad),
     };
     let size = size(entry.bytes());
     response.widget_info(|| {

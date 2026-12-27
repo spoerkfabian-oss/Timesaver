@@ -9,28 +9,118 @@ use egui::{
     Margin, RichText, Shadow, Stroke, Style, TextStyle, Theme, Ui, vec2,
 };
 
-/// Behind the areas. It shows in the thin gaps between them.
-pub(super) const BACK: Color32 = Color32::from_gray(12);
-/// An area of the window.
-pub(super) const AREA: Color32 = Color32::from_gray(27);
-/// A box on an area, such as the title of a thread.
-pub(super) const RAISED: Color32 = Color32::from_gray(35);
-/// A hole in an area, such as the ground of the chart.
-pub(super) const SUNKEN: Color32 = Color32::from_gray(14);
-/// Lines between things.
-pub(super) const LINE: Color32 = Color32::from_gray(44);
-pub(super) const TEXT: Color32 = Color32::from_gray(222);
-/// Text that is less important.
-const QUIET: Color32 = Color32::from_gray(200);
-/// Many values next to each other, so that a few in other colours stand out.
-pub(super) const ACCENT_QUIET: Color32 = Color32::from_rgb(35, 108, 136);
-/// What is selected, and the text on it.
-pub(super) const SELECTED: Color32 = Color32::from_rgb(0, 92, 128);
-const ON_SELECTED: Color32 = Color32::from_rgb(213, 241, 255);
-/// What needs attention.
-pub(super) const HIGHLIGHT: Color32 = Color32::from_rgb(255, 210, 80);
-pub(super) const GOOD: Color32 = Color32::from_rgb(110, 210, 130);
-pub(super) const BAD: Color32 = Color32::from_rgb(240, 90, 80);
+/// All colours of the window. There is one set for a dark and one for a light ground.
+#[derive(Debug)]
+pub(super) struct Colors {
+    /// Behind the areas. It shows in the thin gaps between them.
+    pub(super) back: Color32,
+    /// An area of the window.
+    pub(super) area: Color32,
+    /// A box on an area, such as the title of a thread.
+    pub(super) raised: Color32,
+    /// A hole in an area, such as the ground of the chart.
+    pub(super) sunken: Color32,
+    /// Lines between things.
+    pub(super) line: Color32,
+    pub(super) text: Color32,
+    /// Text that is less important.
+    quiet: Color32,
+    /// Explanations and titles of columns.
+    weak: Color32,
+    /// What stands out most against the ground: white or black.
+    pub(super) strong: Color32,
+    /// Around the bar under the mouse.
+    pub(super) outline: Color32,
+    /// Many values next to each other, so that a few in other colours stand out.
+    pub(super) accent_quiet: Color32,
+    /// What is selected, and the text on it.
+    pub(super) selected: Color32,
+    on_selected: Color32,
+    /// What needs attention.
+    pub(super) highlight: Color32,
+    pub(super) good: Color32,
+    pub(super) bad: Color32,
+    /// The part of the chart that the timeline shows.
+    pub(super) visible: Color32,
+    /// Over everything in the marked time.
+    pub(super) marked: Color32,
+    /// Every other frame has the second one.
+    pub(super) frames: [Color32; 2],
+    /// Buttons: as they are, under the mouse, pressed, and with an open menu.
+    buttons: [Color32; 4],
+    /// A window over the others: its ground and its border.
+    window: [Color32; 2],
+    shadow: Color32,
+}
+
+pub(super) static DARK: Colors = Colors {
+    back: Color32::from_gray(12),
+    area: Color32::from_gray(27),
+    raised: Color32::from_gray(35),
+    sunken: Color32::from_gray(14),
+    line: Color32::from_gray(44),
+    text: Color32::from_gray(222),
+    quiet: Color32::from_gray(200),
+    weak: Color32::from_gray(140),
+    strong: Color32::WHITE,
+    outline: Color32::from_rgba_premultiplied(140, 140, 140, 140),
+    accent_quiet: Color32::from_rgb(35, 108, 136),
+    selected: Color32::from_rgb(0, 92, 128),
+    on_selected: Color32::from_rgb(213, 241, 255),
+    highlight: Color32::from_rgb(255, 210, 80),
+    good: Color32::from_rgb(110, 210, 130),
+    bad: Color32::from_rgb(240, 90, 80),
+    visible: Color32::from_gray(48),
+    marked: Color32::from_rgba_premultiplied(14, 14, 14, 14),
+    frames: [Color32::from_gray(62), Color32::from_gray(50)],
+    buttons: [
+        Color32::from_gray(43),
+        Color32::from_gray(58),
+        Color32::from_gray(70),
+        Color32::from_gray(52),
+    ],
+    window: [Color32::from_gray(33), Color32::from_gray(62)],
+    shadow: Color32::from_black_alpha(130),
+};
+
+pub(super) static LIGHT: Colors = Colors {
+    back: Color32::from_gray(185),
+    area: Color32::from_gray(243),
+    raised: Color32::from_gray(227),
+    sunken: Color32::from_gray(253),
+    line: Color32::from_gray(205),
+    text: Color32::from_gray(32),
+    quiet: Color32::from_gray(55),
+    weak: Color32::from_gray(98),
+    strong: Color32::BLACK,
+    outline: Color32::from_black_alpha(160),
+    accent_quiet: Color32::from_rgb(120, 178, 204),
+    selected: Color32::from_rgb(158, 212, 238),
+    on_selected: Color32::from_rgb(0, 44, 66),
+    highlight: Color32::from_rgb(134, 82, 0),
+    good: Color32::from_rgb(14, 106, 40),
+    bad: Color32::from_rgb(188, 32, 24),
+    visible: Color32::from_gray(222),
+    marked: Color32::from_black_alpha(22),
+    frames: [Color32::from_gray(203), Color32::from_gray(214)],
+    buttons: [
+        Color32::from_gray(219),
+        Color32::from_gray(204),
+        Color32::from_gray(190),
+        Color32::from_gray(210),
+    ],
+    window: [Color32::from_gray(248), Color32::from_gray(165)],
+    shadow: Color32::from_black_alpha(60),
+};
+
+/// The colours for the look that is shown now.
+pub(super) fn colors(ui: &Ui) -> &'static Colors {
+    if ui.visuals().dark_mode {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
 
 /// Name of the font for titles.
 const SEMIBOLD: &str = "semibold";
@@ -43,24 +133,24 @@ pub(super) fn small_font() -> FontId {
 }
 
 /// The frame of an area at the top of the window, with the gap to the next one.
-pub(super) fn top_area() -> Frame {
-    area().outer_margin(Margin {
+pub(super) fn top_area(ui: &Ui) -> Frame {
+    area(ui).outer_margin(Margin {
         bottom: GAP,
         ..Margin::ZERO
     })
 }
 
 /// The frame of an area at the bottom of the window, with the gap to the one above.
-pub(super) fn bottom_area() -> Frame {
-    area().outer_margin(Margin {
+pub(super) fn bottom_area(ui: &Ui) -> Frame {
+    area(ui).outer_margin(Margin {
         top: GAP,
         ..Margin::ZERO
     })
 }
 
-fn area() -> Frame {
+fn area(ui: &Ui) -> Frame {
     Frame::new()
-        .fill(AREA)
+        .fill(colors(ui).area)
         .inner_margin(Margin::symmetric(8, 2))
 }
 
@@ -68,7 +158,8 @@ fn area() -> Frame {
 pub(crate) fn apply(ctx: &Context) {
     ctx.set_theme(Theme::Dark);
     ctx.set_fonts(fonts());
-    ctx.style_mut_of(Theme::Dark, set_style);
+    ctx.style_mut_of(Theme::Dark, |style| set_style(style, &DARK));
+    ctx.style_mut_of(Theme::Light, |style| set_style(style, &LIGHT));
 }
 
 fn fonts() -> FontDefinitions {
@@ -91,31 +182,33 @@ fn fonts() -> FontDefinitions {
     fonts
 }
 
-fn set_style(style: &mut Style) {
+fn set_style(style: &mut Style, colors: &Colors) {
     let visuals = &mut style.visuals;
-    visuals.panel_fill = AREA;
-    visuals.window_fill = Color32::from_gray(33);
-    visuals.window_stroke = Stroke::new(1.0, Color32::from_gray(62));
+    visuals.panel_fill = colors.area;
+    visuals.window_fill = colors.window[0];
+    visuals.window_stroke = Stroke::new(1.0, colors.window[1]);
     visuals.window_corner_radius = CornerRadius::ZERO;
     visuals.menu_corner_radius = CornerRadius::ZERO;
-    visuals.extreme_bg_color = SUNKEN;
-    visuals.error_fg_color = BAD;
+    visuals.extreme_bg_color = colors.sunken;
+    visuals.error_fg_color = colors.bad;
+    visuals.weak_text_color = Some(colors.weak);
     visuals.window_shadow = Shadow {
         offset: [0, 6],
         blur: 18,
         spread: 0,
-        color: Color32::from_black_alpha(130),
+        color: colors.shadow,
     };
     visuals.popup_shadow = visuals.window_shadow;
-    visuals.selection.bg_fill = SELECTED;
-    visuals.selection.stroke = Stroke::new(1.0, ON_SELECTED);
+    visuals.selection.bg_fill = colors.selected;
+    visuals.selection.stroke = Stroke::new(1.0, colors.on_selected);
+    let [normal, hovered, active, open] = colors.buttons;
     let widgets = &mut visuals.widgets;
     for (state, fill, text) in [
-        (&mut widgets.noninteractive, AREA, QUIET),
-        (&mut widgets.inactive, Color32::from_gray(43), TEXT),
-        (&mut widgets.hovered, Color32::from_gray(58), Color32::WHITE),
-        (&mut widgets.active, Color32::from_gray(70), Color32::WHITE),
-        (&mut widgets.open, Color32::from_gray(52), Color32::WHITE),
+        (&mut widgets.noninteractive, colors.area, colors.quiet),
+        (&mut widgets.inactive, normal, colors.text),
+        (&mut widgets.hovered, hovered, colors.strong),
+        (&mut widgets.active, active, colors.strong),
+        (&mut widgets.open, open, colors.strong),
     ] {
         state.bg_fill = fill.lerp_to_gamma(text, 0.12);
         state.weak_bg_fill = fill;
@@ -124,7 +217,7 @@ fn set_style(style: &mut Style) {
         state.corner_radius = CornerRadius::ZERO;
         state.expansion = 0.0;
     }
-    widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
+    widgets.noninteractive.bg_stroke = Stroke::new(1.0, colors.line);
 
     let spacing = &mut style.spacing;
     spacing.item_spacing = vec2(6.0, 5.0);
@@ -176,18 +269,58 @@ mod tests {
     fn nothing_is_round() {
         let ctx = Context::default();
         apply(&ctx);
-        let visuals = ctx.style_of(Theme::Dark).visuals.clone();
-        let widgets = &visuals.widgets;
-        for corners in [
-            visuals.window_corner_radius,
-            visuals.menu_corner_radius,
-            widgets.noninteractive.corner_radius,
-            widgets.inactive.corner_radius,
-            widgets.hovered.corner_radius,
-            widgets.active.corner_radius,
-            widgets.open.corner_radius,
-        ] {
-            assert_eq!(corners, CornerRadius::ZERO);
+        for theme in [Theme::Dark, Theme::Light] {
+            let visuals = ctx.style_of(theme).visuals.clone();
+            let widgets = &visuals.widgets;
+            for corners in [
+                visuals.window_corner_radius,
+                visuals.menu_corner_radius,
+                widgets.noninteractive.corner_radius,
+                widgets.inactive.corner_radius,
+                widgets.hovered.corner_radius,
+                widgets.active.corner_radius,
+                widgets.open.corner_radius,
+            ] {
+                assert_eq!(corners, CornerRadius::ZERO);
+            }
+        }
+    }
+
+    /// How well two colours can be told apart, from 1 to 21, as the rules for web pages define it.
+    fn contrast(one: Color32, other: Color32) -> f32 {
+        let brightness = |color: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(color).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (one, other) = (brightness(one), brightness(other));
+        one.max(other) / one.min(other)
+    }
+
+    #[test]
+    fn everything_can_be_read_in_both_looks() {
+        for colors in [&DARK, &LIGHT] {
+            for ground in [colors.area, colors.raised, colors.window[0]] {
+                for text in [
+                    colors.text,
+                    colors.quiet,
+                    colors.weak,
+                    colors.strong,
+                    colors.highlight,
+                    colors.good,
+                    colors.bad,
+                ] {
+                    let contrast = contrast(text, ground);
+                    assert!(contrast >= 4.5, "{text:?} on {ground:?}: {contrast}");
+                }
+            }
+            for ground in colors.buttons.into_iter().chain(colors.frames) {
+                assert!(contrast(colors.text, ground) >= 4.5, "{ground:?}");
+            }
+            assert!(contrast(colors.on_selected, colors.selected) >= 4.5);
+            assert!(contrast(colors.strong, colors.selected) >= 4.5);
+            // A spike is seen among the others, and all of them on their ground.
+            assert!(contrast(colors.accent_quiet, colors.sunken) >= 2.0);
+            assert!(contrast(colors.bad, colors.accent_quiet) >= 1.5);
         }
     }
 }

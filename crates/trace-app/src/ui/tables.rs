@@ -20,8 +20,6 @@ const SCROLL_BAR_WIDTH: f32 = 10.0;
 const GAP: f32 = 12.0;
 /// Width of a column with a duration.
 pub(super) const TIME_WIDTH: f32 = 78.0;
-const SLOWER: Color32 = look::BAD;
-const FASTER: Color32 = look::GOOD;
 
 /// The names that took the most time.
 pub(super) fn top(
@@ -243,9 +241,9 @@ fn help(selected: bool, analysis: &Analysis, ui: &mut Ui, actions: &mut Vec<Acti
 pub(super) fn difference(ui: &Ui, first: u64, second: u64) -> (String, Color32) {
     let size = duration(first.abs_diff(second));
     match first.cmp(&second) {
-        std::cmp::Ordering::Less => (format!("−{size}"), FASTER),
+        std::cmp::Ordering::Less => (format!("−{size}"), look::colors(ui).good),
         std::cmp::Ordering::Equal => ("Same".to_owned(), ui.visuals().weak_text_color()),
-        std::cmp::Ordering::Greater => (format!("+{size}"), SLOWER),
+        std::cmp::Ordering::Greater => (format!("+{size}"), look::colors(ui).bad),
     }
 }
 

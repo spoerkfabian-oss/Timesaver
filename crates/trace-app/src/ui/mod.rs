@@ -30,12 +30,13 @@ const MIN_TIMELINE: f32 = 80.0;
 /// Draws one frame and returns the actions of the user.
 pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<Action> {
     let mut actions = Vec::new();
-    ui.painter().rect_filled(ui.max_rect(), 0.0, look::BACK);
+    ui.painter()
+        .rect_filled(ui.max_rect(), 0.0, look::colors(ui).back);
     if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)) {
         actions.push(Action::Read(state.book.is_none().then_some(0)));
     }
     let toolbar = Panel::top("toolbar")
-        .frame(look::top_area())
+        .frame(look::top_area(ui))
         .show_separator_line(false);
     toolbar.show(ui, |ui| toolbar::show(state, ui, cpu_seconds, &mut actions));
     if let Some(document) = state.timeline() {
@@ -44,7 +45,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
         // the bar that the user is double-clicking.
         Panel::bottom("details")
             .exact_size(details::HEIGHT)
-            .frame(look::bottom_area())
+            .frame(look::bottom_area(ui))
             .show_separator_line(false)
             .show(ui, |ui| {
                 details::panel(document, state.pinned, ui, &mut actions)
@@ -53,7 +54,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
         if !document.trace.frame_series.is_empty() {
             Panel::top("chart")
                 .exact_size(chart::HEIGHT)
-                .frame(look::top_area())
+                .frame(look::top_area(ui))
                 .show_separator_line(false)
                 .show(ui, |ui| chart::show(state, document, ui, &mut actions));
             free -= chart::HEIGHT;
@@ -62,7 +63,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
             let wanted = state.settings.page_height;
             Panel::bottom("analysis")
                 .exact_size(free.clamp(analysis::MIN_HEIGHT, wanted))
-                .frame(look::bottom_area())
+                .frame(look::bottom_area(ui))
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     analysis::panel(state, document, tab, ui, &mut actions)

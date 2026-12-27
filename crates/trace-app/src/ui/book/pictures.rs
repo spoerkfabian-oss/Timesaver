@@ -3,9 +3,7 @@
 use egui::{Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::color::text_on;
-use crate::ui::look::{
-    ACCENT_QUIET, BAD, GOOD, HIGHLIGHT, LINE, RAISED, SELECTED, SUNKEN, TEXT, small_font,
-};
+use crate::ui::look::{Colors, colors, small_font};
 
 /// Everything is drawn for this width and becomes narrower in a small window.
 const WIDTH: f32 = 560.0;
@@ -15,42 +13,63 @@ pub(super) struct Picture {
     boxes: &'static [Box],
 }
 
+#[derive(Clone, Copy)]
+enum Paint {
+    /// Text on the ground of the picture.
+    Nothing,
+    /// The same in every look, like the zones.
+    Always(Color32),
+    /// A colour of the window.
+    Of(fn(&Colors) -> Color32),
+}
+
+const RAISED: Paint = Paint::Of(|colors| colors.raised);
+const SELECTED: Paint = Paint::Of(|colors| colors.selected);
+const ACCENT_QUIET: Paint = Paint::Of(|colors| colors.accent_quiet);
+const HIGHLIGHT: Paint = Paint::Of(|colors| colors.highlight);
+const GOOD: Paint = Paint::Of(|colors| colors.good);
+const BAD: Paint = Paint::Of(|colors| colors.bad);
+const TEXT: Paint = Paint::Of(|colors| colors.text);
+
 struct Box {
     /// Left, top, width and height.
     place: [f32; 4],
-    color: Color32,
+    paint: Paint,
     text: &'static str,
 }
 
-const fn bar(place: [f32; 4], color: Color32, text: &'static str) -> Box {
-    Box { place, color, text }
+const fn bar(place: [f32; 4], paint: Paint, text: &'static str) -> Box {
+    Box { place, paint, text }
 }
 
 /// Text on the ground of the picture.
 const fn note(x: f32, y: f32, text: &'static str) -> Box {
-    bar([x, y, 0.0, 16.0], Color32::TRANSPARENT, text)
+    bar([x, y, 0.0, 16.0], Paint::Nothing, text)
 }
 
 pub(super) fn draw(picture: &Picture, ui: &mut Ui) {
     let width = ui.available_width().min(WIDTH);
     let (area, _) = ui.allocate_exact_size(vec2(width, picture.height), Sense::hover());
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-    painter.rect_filled(area, 0.0, SUNKEN);
+    let colors = colors(ui);
+    painter.rect_filled(area, 0.0, colors.sunken);
     let narrower = width / WIDTH;
     for one in picture.boxes {
         let [left, top, width, height] = one.place;
         let min = area.min + vec2(left * narrower, top);
         let rect = Rect::from_min_size(min, vec2(width * narrower, height));
-        painter.rect_filled(rect, 0.0, one.color);
-        let free = one.color == Color32::TRANSPARENT;
-        if one.color == RAISED {
-            painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE));
-        }
-        let (ink, clip) = if free {
-            (TEXT, area)
-        } else {
-            (text_on(one.color), rect)
+        let color = match one.paint {
+            Paint::Nothing => None,
+            Paint::Always(color) => Some(color),
+            Paint::Of(color) => Some(color(colors)),
         };
+        if let Some(color) = color {
+            painter.rect_filled(rect, 0.0, color);
+        }
+        if color == Some(colors.raised) {
+            painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, colors.line));
+        }
+        let (ink, clip) = color.map_or((colors.text, area), |color| (text_on(color), rect));
         painter
             .with_clip_rect(clip.intersect(painter.clip_rect()))
             .text(
@@ -63,13 +82,13 @@ pub(super) fn draw(picture: &Picture, ui: &mut Ui) {
     }
 }
 
-const PINK: Color32 = Color32::from_rgb(178, 108, 160);
-const BLUE: Color32 = Color32::from_rgb(86, 135, 196);
-const ORANGE: Color32 = Color32::from_rgb(196, 125, 116);
-const OLIVE: Color32 = Color32::from_rgb(150, 160, 84);
-const SLATE: Color32 = Color32::from_rgb(92, 104, 118);
-const PURPLE: Color32 = Color32::from_rgb(134, 117, 190);
-const SKY: Color32 = Color32::from_rgb(90, 200, 250);
+const PINK: Paint = Paint::Always(Color32::from_rgb(178, 108, 160));
+const BLUE: Paint = Paint::Always(Color32::from_rgb(86, 135, 196));
+const ORANGE: Paint = Paint::Always(Color32::from_rgb(196, 125, 116));
+const OLIVE: Paint = Paint::Always(Color32::from_rgb(150, 160, 84));
+const SLATE: Paint = Paint::Always(Color32::from_rgb(92, 104, 118));
+const PURPLE: Paint = Paint::Always(Color32::from_rgb(134, 117, 190));
+const SKY: Paint = Paint::Always(Color32::from_rgb(90, 200, 250));
 
 pub(super) const TIMELINE: Picture = Picture {
     height: 146.0,

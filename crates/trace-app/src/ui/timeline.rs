@@ -10,7 +10,7 @@ use trace_core::{Counter, FrameSeries, Thread, TimeRange};
 use trace_format::Timestamp;
 
 use super::details;
-use super::look::{AREA, LINE, RAISED, SELECTED, TEXT, small_font};
+use super::look::{self, Colors, small_font};
 use crate::document::{CURVE_HEIGHT, Content, Document, FRAMES_HEIGHT, TITLE_HEIGHT};
 use crate::format::{duration, value};
 use crate::markers::Marker;
@@ -32,13 +32,8 @@ const MIN_LABEL_HEIGHT: f32 = 14.0;
 /// Frame lines closer than this would only make everything grey.
 const MIN_FRAME_LINE: f64 = 4.0;
 
-/// Over everything in the marked time.
-const MARKED: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
-
 /// How strongly a marker colours the time that it covers.
 const MARKER_GROUND: f32 = 0.12;
-
-const FRAME_COLORS: [Color32; 2] = [Color32::from_gray(62), Color32::from_gray(50)];
 
 pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mut Vec<Action>) {
     let rect = ui.available_rect_before_wrap();
@@ -54,13 +49,14 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     }
 
     let canvas = Canvas {
+        colors: look::colors(ui),
         painter: ui.painter().with_clip_rect(area.intersect(ui.clip_rect())),
         area,
         view: state.view,
         range: state.view.range(size.0),
         pointer: response.hover_pos().filter(|pos| area.contains(*pos)),
     };
-    ui.painter().rect_filled(rect, 0.0, AREA);
+    ui.painter().rect_filled(rect, 0.0, canvas.colors.area);
     draw_ruler(&canvas, ui.painter(), ruler);
     if let Some(series) = document.trace.frame_series.first() {
         draw_frame_lines(&canvas, series);
@@ -113,6 +109,7 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
 
 /// Where and what to draw.
 struct Canvas {
+    colors: &'static Colors,
     painter: Painter,
     /// The timeline without the ruler.
     area: Rect,
@@ -164,31 +161,31 @@ impl Canvas {
             pos2(self.area.left(), top),
             vec2(self.area.width(), TITLE_HEIGHT as f32),
         );
-        self.painter.rect_filled(rect, 0.0, RAISED);
-        self.label(rect, text, TEXT);
+        self.painter.rect_filled(rect, 0.0, self.colors.raised);
+        self.label(rect, text, self.colors.text);
         if let Some(right) = right {
             let pos = rect.right_center() - vec2(6.0, 0.0);
-            self.text(pos, Align2::RIGHT_CENTER, right, TEXT);
+            self.text(pos, Align2::RIGHT_CENTER, right, self.colors.text);
         }
     }
 }
 
 fn draw_ruler(canvas: &Canvas, painter: &Painter, ruler: Rect) {
     let painter = painter.with_clip_rect(ruler.union(canvas.area));
-    painter.rect_filled(ruler, 0.0, RAISED);
+    painter.rect_filled(ruler, 0.0, canvas.colors.raised);
     let step = ruler_step(canvas.view.ns_per_px, 110.0);
     let first = (canvas.range.start.0 as f64 / step).ceil();
     let count = canvas.range.duration() as f64 / step;
     for i in 0..=count as u32 {
         let time = Timestamp(((first + f64::from(i)) * step) as u64);
         let x = canvas.x(time);
-        painter.vline(x, ruler.y_range(), Stroke::new(1.0, LINE));
+        painter.vline(x, ruler.y_range(), Stroke::new(1.0, canvas.colors.line));
         painter.text(
             pos2(x + 4.0, ruler.center().y),
             Align2::LEFT_CENTER,
             ruler_text(time.0, step),
             small_font(),
-            TEXT,
+            canvas.colors.text,
         );
     }
 }
@@ -214,7 +211,7 @@ fn draw_frame_lines(canvas: &Canvas, series: &FrameSeries) {
     }
     let lines = bars.iter().map(|bar| bar.frame.range.start);
     for time in lines.chain(bars.last().map(|bar| bar.frame.range.end)) {
-        let stroke = Stroke::new(1.0, LINE);
+        let stroke = Stroke::new(1.0, canvas.colors.line);
         let height = canvas.area.y_range();
         canvas.painter.vline(canvas.x(time), height, stroke);
     }
@@ -243,11 +240,15 @@ fn draw_thread_title(
                 pos2(canvas.x(range.start), top + 1.0),
                 pos2(canvas.x(range.end), bottom - 1.0),
             );
-            let color = FRAME_COLORS[bar.frame.id.0 as usize % 2];
+            let color = canvas.colors.frames[bar.frame.id.0 as usize % 2];
             canvas.painter.rect_filled(rect, 0.0, color);
             if bar.count == 1 {
                 let time = duration(range.duration());
-                canvas.label(rect, &format!("{name} {}  {time}", bar.frame.id.0), TEXT);
+                canvas.label(
+                    rect,
+                    &format!("{name} {}  {time}", bar.frame.id.0),
+                    canvas.colors.text,
+                );
             }
         }
     }
@@ -289,9 +290,9 @@ fn draw_lanes(
             let mut color = label.color;
             let faded = hits.is_some_and(|(hits, _)| bar.count > 1 || !hits.matches(zone.name));
             if faded {
-                color = color.lerp_to_gamma(AREA, FADED);
+                color = color.lerp_to_gamma(canvas.colors.area, FADED);
             } else if bar.count > 1 {
-                color = color.lerp_to_gamma(AREA, 0.35);
+                color = color.lerp_to_gamma(canvas.colors.area, 0.35);
             }
             if bar.count == 1 && rect.width() >= MIN_LABEL && height >= MIN_LABEL_HEIGHT {
                 let on_bar = color::text_on(color);
@@ -310,10 +311,10 @@ fn draw_lanes(
                 .is_some_and(|pointer| target.contains(pointer))
             {
                 hovered = Some(bar);
-                outline = Some((rect, Color32::from_white_alpha(140)));
+                outline = Some((rect, canvas.colors.outline));
             }
             if (bar.count == 1 || is_moment(bar)) && state.pinned == Some(bar.zone) {
-                outline = Some((rect, Color32::WHITE));
+                outline = Some((rect, canvas.colors.strong));
             }
         }
         // Hits that are too short to tell apart from their neighbours were joined and faded above.
@@ -480,15 +481,15 @@ fn draw_marked(state: &State, canvas: &Canvas, painter: &Painter, ruler: Rect) {
     let painter = painter.with_clip_rect(whole);
     let columns = canvas.x(range.start)..=canvas.x(range.end);
     let below = Rect::from_x_y_ranges(columns.clone(), canvas.area.y_range());
-    painter.rect_filled(below, 0.0, MARKED);
+    painter.rect_filled(below, 0.0, canvas.colors.marked);
     let above = Rect::from_x_y_ranges(columns, ruler.y_range());
-    painter.rect_filled(above, 0.0, SELECTED);
+    painter.rect_filled(above, 0.0, canvas.colors.selected);
     for x in [below.left(), below.right()] {
-        painter.vline(x, whole.y_range(), Stroke::new(1.0, Color32::WHITE));
+        painter.vline(x, whole.y_range(), Stroke::new(1.0, canvas.colors.strong));
     }
 
     let text = duration(range.duration());
-    let galley = painter.layout_no_wrap(text, small_font(), Color32::WHITE);
+    let galley = painter.layout_no_wrap(text, small_font(), canvas.colors.strong);
     // In the middle of what is visible, and beside it if it is too narrow.
     let visible = above.intersect(ruler);
     if visible.width() < 0.0 {
@@ -501,9 +502,9 @@ fn draw_marked(state: &State, canvas: &Canvas, painter: &Painter, ruler: Rect) {
             label = label.translate(vec2(visible.left() - label.right(), 0.0));
         }
         let ground = Rect::from_x_y_ranges(label.x_range(), ruler.y_range());
-        painter.rect_filled(ground, 0.0, SELECTED);
+        painter.rect_filled(ground, 0.0, canvas.colors.selected);
     }
-    painter.galley(label.min + vec2(4.0, 0.0), galley, Color32::WHITE);
+    painter.galley(label.min + vec2(4.0, 0.0), galley, canvas.colors.strong);
 }
 
 /// Shows the markers as lines, with their names on the ruler.

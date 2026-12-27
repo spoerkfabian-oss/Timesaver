@@ -22,8 +22,38 @@ pub(crate) const BAR_HEIGHT: RangeInclusive<f64> = 6.0..=60.0;
 /// Our own file is much smaller. Something larger is not a list of settings.
 const MAX_BYTES: u64 = 1 << 20;
 
+/// Light text on a dark ground, or the other way round.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Look {
+    #[default]
+    Dark,
+    Light,
+    /// As the rest of the computer.
+    System,
+}
+
+impl Look {
+    const ALL: [(Self, &str); 3] = [
+        (Self::Dark, "dark"),
+        (Self::Light, "light"),
+        (Self::System, "system"),
+    ];
+
+    fn name(self) -> &'static str {
+        let mut all = Self::ALL.iter();
+        all.find(|(look, _)| *look == self)
+            .map_or("", |(_, name)| name)
+    }
+
+    fn of_name(name: &str) -> Option<Self> {
+        let mut all = Self::ALL.iter();
+        all.find(|(_, one)| *one == name).map(|(look, _)| *look)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
+    pub(crate) look: Look,
     pub(crate) size: f32,
     pub(crate) live_seconds: f64,
     pub(crate) page_height: f32,
@@ -37,6 +67,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            look: Look::Dark,
             size: 1.0,
             live_seconds: 1.0,
             page_height: 240.0,
@@ -103,7 +134,9 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
     // What is missing or makes no sense is as at the first start.
     let number = |name: &str| values.get(name).and_then(Value::as_f64);
     let switch = |name: &str| values.get(name).and_then(Value::as_bool);
+    let look = values.get("look").and_then(Value::as_str);
     let settings = Settings {
+        look: look.and_then(Look::of_name).unwrap_or(normal.look),
         size: number("size").map_or(normal.size, |size| size as f32),
         live_seconds: number("live_seconds").unwrap_or(normal.live_seconds),
         page_height: number("page_height").map_or(normal.page_height, |height| height as f32),
@@ -127,6 +160,9 @@ impl Kept {
     fn merged_into(&self, before: &Self, mut file: Self) -> Self {
         let (new, old) = (&self.settings, &before.settings);
         let into = &mut file.settings;
+        if new.look != old.look {
+            into.look = new.look;
+        }
         if new.size != old.size {
             into.size = new.size;
         }
@@ -169,6 +205,7 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
     };
     let settings = &kept.settings;
     let values = json!({
+        "look": settings.look.name(),
         "size": settings.size,
         "live_seconds": settings.live_seconds,
         "page_height": settings.page_height,
@@ -203,6 +240,7 @@ mod tests {
         assert_eq!(read(&path).unwrap(), Kept::default());
         let kept = Kept {
             settings: Settings {
+                look: Look::Light,
                 size: 1.25,
                 live_seconds: 2.5,
                 page_height: 300.0,
@@ -257,7 +295,7 @@ mod tests {
         assert_eq!(old, "{\"size\": ");
         fs::write(
             &path,
-            r#"{"size": 1e300, "live_seconds": -4, "page_height": "tall", "look_for_updates": 0,
+            r#"{"look": "pink", "size": 1e300, "live_seconds": -4, "page_height": "tall", "look_for_updates": 0,
                 "unknown": 1, "limits_ns": {"Frame": -1, "Tick": 7}}"#,
         )
         .unwrap();

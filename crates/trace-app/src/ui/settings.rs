@@ -6,7 +6,7 @@ use egui::{
 
 use super::look;
 use crate::format::duration;
-use crate::settings::{BAR_HEIGHT, LIVE_SECONDS, PAGE_HEIGHT, SIZE, Settings};
+use crate::settings::{BAR_HEIGHT, LIVE_SECONDS, Look, PAGE_HEIGHT, SIZE, Settings};
 use crate::state::{Action, State};
 
 const WIDTH: f32 = 680.0;
@@ -91,6 +91,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         .num_columns(columns)
         .spacing([28.0, if columns == 1 { 6.0 } else { 14.0 }]);
     grid.show(ui, |ui| {
+        // First, so that it is in view at every size.
         title(
             ui,
             columns,
@@ -108,6 +109,23 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
             ui.label(format!("{percent:.0} %"));
         });
         new.size = (percent / 100.0).clamp(*SIZE.start(), *SIZE.end());
+        ui.end_row();
+
+        title(
+            ui,
+            columns,
+            "Look",
+            "\u{201c}Like the system\u{201d} follows Windows or Linux",
+        );
+        ui.horizontal(|ui| {
+            for (name, look) in [
+                ("Dark", Look::Dark),
+                ("Light", Look::Light),
+                ("Like the system", Look::System),
+            ] {
+                ui.selectable_value(&mut new.look, look, name);
+            }
+        });
         ui.end_row();
 
         title(

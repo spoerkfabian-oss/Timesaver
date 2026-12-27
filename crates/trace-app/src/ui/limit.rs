@@ -157,7 +157,8 @@ fn row_of(
     };
     let (row, response) = ui.push_id(id.0, |ui| add_row(ui, Sense::click())).inner;
     if state.question.frame == Some(target) {
-        ui.painter().rect_filled(row, 0.0, look::SELECTED);
+        ui.painter()
+            .rect_filled(row, 0.0, look::colors(ui).selected);
     } else if response.hovered() || response.has_focus() {
         let color = ui.visuals().widgets.hovered.weak_bg_fill;
         ui.painter().rect_filled(row, 0.0, color);
@@ -177,7 +178,7 @@ fn row_of(
         (columns.name, Align::Min, name, normal),
         (columns.start, Align::Max, start, normal),
         (columns.time, Align::Max, time, normal),
-        (columns.over, Align::Max, over, look::BAD),
+        (columns.over, Align::Max, over, look::colors(ui).bad),
     ] {
         cell(ui, rect, align, text, color);
     }

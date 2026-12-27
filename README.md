@@ -78,7 +78,7 @@ drawings, from the first steps to all keys. The arrow keys turn the pages, Esc c
 
 ### Settings
 Click "Settings". A small window opens beside the timeline, so you see every change at once: the size of
-everything, how much time the live view shows, the height of the bars and of the pages at the bottom, and whether to
+everything, a dark or a light look, how much time the live view shows, the height of the bars and of the pages at the bottom, and whether to
 look for a new version at the start. Limits for frames are kept as well. Drag its title to move it. The file is
 `%APPDATA%\Timesaver\settings.json` on Windows and `~/.config/timesaver/settings.json` on Linux.
 
