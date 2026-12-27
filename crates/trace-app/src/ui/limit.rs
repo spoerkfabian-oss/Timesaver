@@ -47,6 +47,7 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
             .custom_parser(parse)
             .update_while_editing(false);
         let field = ui.push_id(("limit", name), |ui| ui.add(field)).inner;
+        super::keep_escape(ui, &field);
         if field
             .on_hover_text("Click to type a number, or drag to the side")
             .changed()

@@ -1,13 +1,18 @@
 //! The window with the settings. A change counts at once and is kept.
 
-use egui::{Context, DragValue, Grid, Key, Modifiers, ScrollArea, Ui, Window, pos2};
+use egui::{
+    Context, DragValue, Grid, Label, RichText, ScrollArea, TextStyle, Ui, Window, pos2, vec2,
+};
 
 use super::look;
 use crate::format::duration;
 use crate::settings::{BAR_HEIGHT, LIVE_SECONDS, PAGE_HEIGHT, SIZE, Settings};
 use crate::state::{Action, State};
 
-const WIDTH: f32 = 420.0;
+const WIDTH: f32 = 680.0;
+/// The window has larger text than the rest, because there is room.
+const TEXT: f32 = 15.0;
+const HELP: f32 = 12.0;
 /// Longer names are cut off.
 const NAME_WIDTH: f32 = 260.0;
 
@@ -22,17 +27,36 @@ pub(super) fn show(state: &State, ctx: &Context, actions: &mut Vec<Action>) {
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
-        .default_pos(pos2(screen.right() - WIDTH - 40.0, screen.top() + 60.0))
+        .default_pos(pos2(screen.right() - WIDTH - 60.0, screen.top() + 60.0))
         .constrain(true)
         .show(ctx, |ui| {
-            ui.set_width(WIDTH.min(screen.width() - 30.0));
-            ScrollArea::vertical()
-                .max_height((screen.height() - 110.0).max(100.0))
+            larger(ui);
+            let width = WIDTH.min(screen.width() - 40.0);
+            ui.set_width(width);
+            // At a large size not everything fits.
+            let height = (screen.height() - 110.0).max(100.0);
+            ScrollArea::both()
+                .max_width(width)
+                .max_height(height)
+                .min_scrolled_height(height)
+                .auto_shrink([false, true])
                 .show(ui, |ui| content(state, ui, actions));
         });
     if !open {
         actions.push(Action::OpenSettings(false));
     }
+}
+
+fn larger(ui: &mut Ui) {
+    let style = ui.style_mut();
+    for text in [TextStyle::Body, TextStyle::Button] {
+        if let Some(font) = style.text_styles.get_mut(&text) {
+            font.size = TEXT;
+        }
+    }
+    style.spacing.interact_size.y = 28.0;
+    style.spacing.button_padding = vec2(12.0, 5.0);
+    style.spacing.icon_width = 18.0;
 }
 
 fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -43,9 +67,9 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     if new != state.settings {
         actions.push(Action::Set(new));
     }
-    ui.add_space(8.0);
+    ui.add_space(16.0);
     limits(state, ui, actions);
-    ui.add_space(8.0);
+    ui.add_space(16.0);
     let normal = Settings::default();
     let button = ui.add_enabled_ui(state.settings != normal, |ui| {
         ui.button("Back to normal")
@@ -57,10 +81,13 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 fn choices(new: &mut Settings, ui: &mut Ui) {
-    let grid = Grid::new("settings").num_columns(2).spacing([18.0, 8.0]);
+    let grid = Grid::new("settings").num_columns(2).spacing([28.0, 14.0]);
     grid.show(ui, |ui| {
-        ui.label("Size of everything")
-            .on_hover_text("Also with Ctrl and + or −, Ctrl + 0 is normal");
+        title(
+            ui,
+            "Size of everything",
+            "Also with Ctrl and + or −, Ctrl + 0 is normal",
+        );
         let mut percent = new.size * 100.0;
         // Buttons only, because a field to drag would run away from the mouse.
         ui.horizontal(|ui| {
@@ -74,8 +101,11 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         new.size = (percent / 100.0).clamp(*SIZE.start(), *SIZE.end());
         ui.end_row();
 
-        ui.label("Time in the live view")
-            .on_hover_text("How much you see while Timesaver follows a program");
+        title(
+            ui,
+            "Time in the live view",
+            "How much you see while Timesaver follows a program",
+        );
         ui.horizontal(|ui| {
             number(
                 ui,
@@ -91,8 +121,11 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         });
         ui.end_row();
 
-        ui.label("Height of the pages at the bottom")
-            .on_hover_text("Top 10, Flame graph, Markers and the others");
+        title(
+            ui,
+            "Height of the pages at the bottom",
+            "Top 10, Flame graph, Markers and the others",
+        );
         ui.horizontal(|ui| {
             number(
                 ui,
@@ -107,8 +140,11 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         });
         ui.end_row();
 
-        ui.label("Height of the bars")
-            .on_hover_text("Flat bars show more at once. Below 14 they have no names");
+        title(
+            ui,
+            "Height of the bars",
+            "Flat bars show more at once. Below 14 they have no names",
+        );
         ui.horizontal(|ui| {
             number(
                 ui,
@@ -123,24 +159,36 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         });
         ui.end_row();
 
-        ui.label("At the start")
-            .on_hover_text("\"Help\", \"Check for updates\" always works");
+        title(
+            ui,
+            "At the start",
+            "\"Help\", \"Check for updates\" always works",
+        );
         ui.checkbox(&mut new.updates, "Look for a new version");
         ui.end_row();
 
-        ui.label("At the top")
-            .on_hover_text("The time that Timesaver itself needs for a picture");
+        title(
+            ui,
+            "At the top",
+            "The time that Timesaver itself needs for a picture",
+        );
         ui.checkbox(&mut new.drawing_time, "Show how long drawing takes");
         ui.end_row();
     });
 }
 
+/// The name of a setting with an explanation below.
+fn title(ui: &mut Ui, name: &str, help: &str) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.add(Label::new(RichText::new(name).strong()).extend());
+        ui.add(Label::new(RichText::new(help).weak().size(HELP)).extend());
+    });
+}
+
 fn number(ui: &mut Ui, field: DragValue) {
-    let field = ui.add_sized([64.0, 22.0], field.update_while_editing(false));
-    if field.lost_focus() {
-        // Esc ends the typing, not the whole page.
-        ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-    }
+    let field = ui.add_sized([80.0, 28.0], field.update_while_editing(false));
+    super::keep_escape(ui, &field);
     field.on_hover_text("Click to type a number, or drag to the side");
 }
 

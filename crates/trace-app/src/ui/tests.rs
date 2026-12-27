@@ -1231,6 +1231,12 @@ fn the_settings_are_a_window_beside_the_timeline() {
     let mut program = with_demo();
     click_button(&mut program, "Settings");
     let on_window = program.place("Height of the bars").unwrap().center();
+    // Everything fits into the window: the timeline is still seen on the left and on the right.
+    let title = program.place("Height of the bars").unwrap();
+    let last = program.button("Tall").unwrap();
+    assert!(title.left() > 100.0 && last.x < title.left() + 680.0);
+    program.click(last, 1);
+    assert_eq!(state(&program).settings.bar_height, 30.0);
     // The mouse on the window does nothing to the timeline behind it.
     let view = state(&program).view;
     program.scroll(on_window, vec2(0.0, 3.0));
@@ -1244,6 +1250,11 @@ fn the_settings_are_a_window_beside_the_timeline() {
     program.click(middle(&program, zone), 1);
     assert_eq!(state(&program).pinned, Some(zone));
     // Esc closes the window first, and then lets go of the bar.
+    // Esc in the name of a marker only ends the typing.
+    program.key(Modifiers::NONE, Key::M);
+    assert!(program.ctx.egui_wants_keyboard_input());
+    program.key(Modifiers::NONE, Key::Escape);
+    assert!(state(&program).settings_open);
     program.key(Modifiers::NONE, Key::Escape);
     assert!(!state(&program).settings_open);
     assert_eq!(state(&program).pinned, Some(zone));

@@ -20,7 +20,7 @@ mod timeline;
 mod toolbar;
 mod update;
 
-use egui::{CentralPanel, Key, Modifiers, Panel, RichText, Ui};
+use egui::{CentralPanel, Key, Modifiers, Panel, Response, RichText, Ui};
 
 use crate::state::{Action, State};
 
@@ -95,6 +95,13 @@ fn welcome(state: &State, ui: &mut Ui) {
          \"Live\" shows a program while it runs, \"Recordings\" what happened before a crash."
     };
     ui.centered_and_justified(|ui| ui.label(RichText::new(text).heading()));
+}
+
+/// Esc ends the typing in this field, and does nothing else then.
+fn keep_escape(ui: &Ui, field: &Response) {
+    if field.lost_focus() {
+        ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    }
 }
 
 fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {

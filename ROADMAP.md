@@ -77,7 +77,7 @@ Chosen by the owner on 2026-12-26.
 - [x] Markers: name places in a recording, see them on the timeline and in a list, keep the list as a file
 - [ ] Window buttons like in Musiton (not decided yet)
 - [x] A page to learn from, built like a small book, with everything important
-- [x] A page with settings that are kept: size of everything, time in the live view, height of the pages, updates at
+- [x] A window with settings that are kept: size of everything, time in the live view, height of the pages, updates at
       the start, limits for frames
 - [x] The height of the bars in the timeline is a setting
 - [ ] A light look (needs a second set of colours)

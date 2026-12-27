@@ -68,6 +68,7 @@ fn row(position: usize, marker: &Marker, fresh: bool, ui: &mut Ui, actions: &mut
             .desired_width(NAME_WIDTH);
         let mut output = field.show(ui);
         let field = &output.response;
+        super::keep_escape(ui, field);
         if field.changed() {
             actions.push(Action::RenameMarker(position, name));
         }
