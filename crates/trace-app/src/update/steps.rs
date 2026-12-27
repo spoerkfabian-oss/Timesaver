@@ -9,6 +9,8 @@ use super::{Offer, Package, Progress};
 pub(crate) enum UpdateAction {
     /// The window has just opened.
     Start,
+    /// The same, if the user does not want to look for a newer version.
+    TidyUp,
     /// The user wants to know whether there is an update.
     Check,
     Checked(Result<Option<Offer>, String>),
@@ -29,6 +31,8 @@ pub(crate) enum UpdateAction {
 #[derive(Debug)]
 pub(crate) enum UpdateEffect {
     /// Tidy up, and report whether the last update failed.
+    TidyUp,
+    /// The same, and then look for a newer version.
     TidyUpAndCheck,
     Check,
     Download(Offer, Arc<Progress>),
@@ -64,6 +68,7 @@ const TRY_AGAIN: &str = "Try again with \"Help\", \"Check for updates\", or get 
 impl Updates {
     pub(crate) fn apply(&mut self, action: UpdateAction) -> Option<UpdateEffect> {
         match action {
+            UpdateAction::TidyUp => return Some(UpdateEffect::TidyUp),
             UpdateAction::Start => {
                 self.step = Step::Checking { wanted: false };
                 return Some(UpdateEffect::TidyUpAndCheck);

@@ -8,9 +8,7 @@ use crate::document::Document;
 use crate::format::duration;
 use crate::state::{Action, State};
 
-/// Height of the panel in a window that is large enough.
-pub(super) const HEIGHT: f32 = 240.0;
-/// Its height in a small window. The pages scroll.
+/// Height of the panel in a small window. The pages scroll.
 pub(super) const MIN_HEIGHT: f32 = 100.0;
 
 /// The buttons that open and close the pages.

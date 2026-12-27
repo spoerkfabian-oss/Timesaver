@@ -16,6 +16,7 @@ use crate::loading::Source;
 use crate::markers::{MAX_MARKERS, Marker, Markers, clean_name, file_for};
 use crate::recording::{Recording, RecordingId};
 use crate::recordings::Entry;
+use crate::settings::{self, Settings};
 use crate::stream::{Program, Status, Update};
 use crate::update::{UpdateAction, UpdateEffect, Updates};
 use crate::view::{Limits, View};
@@ -33,6 +34,16 @@ pub(crate) enum Action {
     /// Look for what crashed programs have left behind, and show the list.
     OpenRecordings,
     CloseRecordings,
+    /// Open or close the page with the settings.
+    OpenSettings(bool),
+    /// Change the settings.
+    Set(Settings),
+    /// The settings of the last time have been read, or an error text.
+    Remembered(Result<settings::Kept, String>),
+    /// The settings have been written, or an error text.
+    SettingsStored(Result<(), String>),
+    /// Remove the limit for frames with this name.
+    ForgetLimit(String),
     /// Open the book that explains the program at this chapter, or close it.
     Read(Option<usize>),
     /// The list with this number, or an error text. Then the reason why a recording was not deleted.
@@ -185,6 +196,8 @@ pub(crate) enum Effect {
     PickSave(Arc<Document>),
     /// Save a recording with its markers.
     Save(Arc<Document>, PathBuf, Kept),
+    /// Write the settings.
+    StoreSettings(settings::Kept),
     PickList(Vec<Marker>),
     /// Write the markers to this file.
     StoreMarkers(PathBuf, Vec<Marker>),
@@ -281,7 +294,7 @@ impl Comparison {
 }
 
 /// How much time the live view shows until the user zooms.
-const LIVE_SPAN_NS: f64 = 1e9;
+const NS_PER_SECOND: f64 = 1e9;
 /// The part of the width that stays free to the right of the newest moment.
 const LIVE_GAP: f64 = 0.02;
 
@@ -379,6 +392,13 @@ pub(crate) struct State {
     /// Traces that are not needed any more. Freeing them takes a while.
     garbage: Vec<Arc<Document>>,
     pub(crate) updates: Updates,
+    pub(crate) settings: Settings,
+    /// Whether the page with the settings is open. It covers everything but the toolbar.
+    pub(crate) settings_open: bool,
+    /// The settings have changed since they were last written.
+    settings_changed: bool,
+    /// The settings are being written.
+    pub(crate) settings_storing: bool,
     /// The open chapter of the book. The book covers everything but the toolbar.
     pub(crate) book: Option<usize>,
     /// The page with the recordings, while it is open.
@@ -439,6 +459,10 @@ impl Default for State {
             outdated: false,
             live: None,
             updates: Updates::default(),
+            settings: Settings::default(),
+            settings_open: false,
+            settings_changed: false,
+            settings_storing: false,
             book: None,
             recordings: None,
             recordings_number: 0,
@@ -480,7 +504,44 @@ impl State {
                 return Some(self.list_recordings(None));
             }
             Action::CloseRecordings => self.recordings = None,
-            Action::Read(chapter) => self.book = chapter,
+            Action::Read(chapter) => {
+                self.settings_open = false;
+                self.book = chapter;
+            }
+            Action::OpenSettings(open) => self.settings_open = open,
+            Action::Set(settings) => {
+                let settings = settings.within_limits();
+                if settings != self.settings {
+                    let span = settings.live_seconds * NS_PER_SECOND;
+                    let new_span = settings.live_seconds != self.settings.live_seconds;
+                    self.settings = settings;
+                    self.settings_changed = true;
+                    // While looking at something else, it counts from the next "Follow" on.
+                    let follow = self.live.as_mut().and_then(|live| live.follow.as_mut());
+                    if let (Some(follow), true) = (follow, new_span) {
+                        *follow = span;
+                        self.follow();
+                    }
+                }
+            }
+            Action::Remembered(Ok(kept)) => {
+                self.settings = kept.settings;
+                self.limits.restore(kept.limits);
+            }
+            Action::Remembered(Err(error)) => self.error = Some(error),
+            Action::SettingsStored(result) => {
+                self.settings_storing = false;
+                if let Err(error) = result {
+                    self.error = Some(error);
+                }
+            }
+            Action::ForgetLimit(name) => {
+                self.limits.forget(&name);
+                if let Some(document) = &self.document {
+                    self.limits.update(document);
+                }
+                self.settings_changed = true;
+            }
             Action::RecordingsListed(number, list, problem) => {
                 let page = self.recordings.as_mut();
                 let page = page.filter(|_| number == self.recordings_number)?;
@@ -607,6 +668,7 @@ impl State {
                 self.choose_series(series);
                 if let Some(document) = &self.document {
                     self.limits.set(document, series, limit);
+                    self.settings_changed = true;
                 }
             }
             Action::AddMarker(moment) => {
@@ -713,8 +775,7 @@ impl State {
             }
             Action::StartLive => {
                 self.request += 1;
-                self.book = None;
-                self.recordings = None;
+                self.uncover();
                 self.loading = None;
                 self.error = None;
                 self.live = Some(Live {
@@ -734,9 +795,8 @@ impl State {
             Action::ShowProgram(id) => return self.show_program(id),
             Action::Follow => {
                 let live = self.live.as_mut()?;
-                live.follow = Some(LIVE_SPAN_NS);
-                self.book = None;
-                self.recordings = None;
+                live.follow = Some(self.settings.live_seconds * NS_PER_SECOND);
+                self.uncover();
                 if let Some(newer) = self.programs.newer() {
                     return self.show_program(newer);
                 }
@@ -891,6 +951,20 @@ impl State {
         garbage
             .or_else(|| self.next_search())
             .or_else(|| self.next_comparison())
+            .or_else(|| self.next_settings())
+    }
+
+    /// Writes the settings when the last time is done, so that dragging a number does not write a
+    /// file for every step.
+    fn next_settings(&mut self) -> Option<Effect> {
+        if self.settings_storing || !mem::take(&mut self.settings_changed) {
+            return None;
+        }
+        self.settings_storing = true;
+        Some(Effect::StoreSettings(settings::Kept {
+            settings: self.settings.clone(),
+            limits: self.limits.by_name().clone(),
+        }))
     }
 
     /// The frame series that the chart shows: the one that the user has chosen, or else the first
@@ -1131,7 +1205,7 @@ impl State {
     /// Opens the page anew and asks for its list.
     fn list_recordings(&mut self, delete: Option<Box<Entry>>) -> Effect {
         self.recordings_number += 1;
-        self.book = None;
+        self.uncover();
         self.recordings = Some(Recordings::default());
         Effect::ListRecordings {
             number: self.recordings_number,
@@ -1139,9 +1213,16 @@ impl State {
         }
     }
 
-    /// The trace, unless the book or the list of recordings covers it.
+    /// Closes the pages that cover the timeline.
+    fn uncover(&mut self) {
+        self.settings_open = false;
+        self.book = None;
+        self.recordings = None;
+    }
+
+    /// The trace, unless another page covers it.
     pub(crate) fn timeline(&self) -> Option<&Arc<Document>> {
-        let covered = self.book.is_some() || self.recordings.is_some();
+        let covered = self.settings_open || self.book.is_some() || self.recordings.is_some();
         self.document.as_ref().filter(|_| !covered)
     }
 
@@ -1153,8 +1234,7 @@ impl State {
 
     fn load(&mut self, source: Source) -> Effect {
         self.request += 1;
-        self.book = None;
-        self.recordings = None;
+        self.uncover();
         self.error = None;
         self.live = None;
         self.loading = Some(source.clone());
@@ -1247,7 +1327,7 @@ impl State {
         self.show(document);
         let live = self.live.as_mut()?;
         live.running = self.programs.is_running();
-        live.follow = Some(LIVE_SPAN_NS);
+        live.follow = Some(self.settings.live_seconds * NS_PER_SECOND);
         self.follow();
         Some(Effect::Watch(id))
     }
@@ -1876,6 +1956,59 @@ pub(crate) mod tests {
         // Exactly the limit is not too long.
         act(&mut state, Action::SetLimit(0, Some(10_000_000)));
         assert_eq!(count(&state, 0), 0);
+    }
+
+    #[test]
+    fn the_live_view_shows_the_chosen_time() {
+        let mut state = with_live();
+        let seconds = |state: &State| state.view.ns_per_px * state.width / 1e9;
+        act(
+            &mut state,
+            Action::LiveUpdate(1, update(1, growing(1_000, false), Status::Running)),
+        );
+        assert!((seconds(&state) - 1.0).abs() < 1e-9);
+        let two = Settings {
+            live_seconds: 2.0,
+            ..Settings::default()
+        };
+        act(&mut state, Action::Set(two.clone()));
+        assert!((seconds(&state) - 2.0).abs() < 1e-9);
+        // What the user looks at stays, and "Follow" uses the new time.
+        act(&mut state, Action::Move { dx: 50.0, dy: 0.0 });
+        let view = state.view;
+        act(&mut state, Action::Set(Settings::default()));
+        assert_eq!(state.view, view);
+        act(&mut state, Action::Follow);
+        assert!((seconds(&state) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn many_changes_are_written_one_file_at_a_time() {
+        let mut state = State::default();
+        let height = |page_height| {
+            Action::Set(Settings {
+                page_height,
+                ..Settings::default()
+            })
+        };
+        act(&mut state, height(200.0));
+        assert!(matches!(
+            state.next_effect(),
+            Some(Effect::StoreSettings(_))
+        ));
+        act(&mut state, height(210.0));
+        act(&mut state, height(220.0));
+        assert!(state.next_effect().is_none());
+        act(&mut state, Action::SettingsStored(Ok(())));
+        let Some(Effect::StoreSettings(kept)) = state.next_effect() else {
+            panic!("the last change is lost")
+        };
+        assert_eq!(kept.settings.page_height, 220.0);
+        act(&mut state, Action::SettingsStored(Err("full".into())));
+        assert!(state.error.is_some() && state.next_effect().is_none());
+        // Nothing changes, so nothing is written.
+        act(&mut state, height(220.0));
+        assert!(state.next_effect().is_none());
     }
 
     #[test]

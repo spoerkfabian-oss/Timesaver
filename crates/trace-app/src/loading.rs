@@ -18,6 +18,7 @@ use crate::document::Document;
 use crate::markers::{self, Markers};
 use crate::recording;
 use crate::recordings::{self, Entry};
+use crate::settings;
 use crate::state::{Action, Effect, Kept};
 use crate::stream::{Status, Stream, Update};
 use crate::update::{Installation, UpdateAction, UpdateEffect};
@@ -71,6 +72,8 @@ pub(crate) struct Loader {
     port: u16,
     /// The running copy of the program, for updates.
     pub(crate) installation: Arc<Installation>,
+    /// The file with the settings, if they are kept.
+    pub(crate) settings: Option<PathBuf>,
     /// Where other programs keep their crash memory.
     pub(crate) recordings: Option<PathBuf>,
 }
@@ -87,6 +90,7 @@ impl Loader {
             live: None,
             port: DEFAULT_PORT,
             installation: Arc::new(Installation::detect()),
+            settings: None,
             recordings: trace_format::recordings_folder(),
         }
     }
@@ -150,6 +154,16 @@ impl Loader {
                     stored.map_err(|error| format!("The markers could not be saved: {error:#}")),
                 )
             }),
+            Effect::StoreSettings(kept) => {
+                let file = self.settings.clone();
+                self.write(move || {
+                    let stored = file.map_or(Ok(()), |file| settings::store(&file, &kept));
+                    Action::SettingsStored(
+                        stored
+                            .map_err(|error| format!("The settings could not be saved: {error:#}")),
+                    )
+                });
+            }
             Effect::ListRecordings { number, delete } => {
                 let folder = self.recordings.clone();
                 self.start(move || {
@@ -184,6 +198,10 @@ impl Loader {
         let wake = Arc::clone(&self.wake);
         let sender = self.sender.clone();
         self.start(move || {
+            if matches!(effect, UpdateEffect::TidyUp) {
+                let reason = installation.tidy_up()?;
+                return Some(Action::Update(UpdateAction::FailedBefore(reason)));
+            }
             Some(Action::Update(match effect {
                 UpdateEffect::TidyUpAndCheck => {
                     if let Some(reason) = installation.tidy_up() {
@@ -193,6 +211,8 @@ impl Loader {
                     }
                     UpdateAction::Checked(installation.check())
                 }
+                // Done above.
+                UpdateEffect::TidyUp => return None,
                 UpdateEffect::Check => UpdateAction::Checked(installation.check()),
                 UpdateEffect::Download(offer, progress) => {
                     let result = installation.download(&offer, &progress, &*wake);
@@ -269,7 +289,12 @@ impl Loader {
     /// that is ready is thrown away, so this is only for the end.
     pub(crate) fn finish_saving(&mut self) -> Vec<Action> {
         self.join_saving();
-        let saved = |action: &Action| matches!(action, Action::Saved(_) | Action::MarkersStored(_));
+        let saved = |action: &Action| {
+            matches!(
+                action,
+                Action::Saved(_) | Action::MarkersStored(_) | Action::SettingsStored(_)
+            )
+        };
         self.results.try_iter().filter(saved).collect()
     }
 

@@ -12,6 +12,7 @@ mod markers;
 mod programs;
 mod recordings;
 mod search;
+mod settings;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -31,7 +32,13 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
     let mut actions = Vec::new();
     ui.painter().rect_filled(ui.max_rect(), 0.0, look::BACK);
     if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)) {
-        actions.push(Action::Read(state.book.is_none().then_some(0)));
+        actions.push(Action::Read(
+            if state.settings_open || state.book.is_none() {
+                Some(0)
+            } else {
+                None
+            },
+        ));
     }
     let toolbar = Panel::top("toolbar")
         .frame(look::top_area())
@@ -58,8 +65,9 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
             free -= chart::HEIGHT;
         }
         if let Some(tab) = state.tab {
+            let wanted = state.settings.page_height;
             Panel::bottom("analysis")
-                .exact_size(free.clamp(analysis::MIN_HEIGHT, analysis::HEIGHT))
+                .exact_size(free.clamp(analysis::MIN_HEIGHT, wanted))
                 .frame(look::bottom_area())
                 .show_separator_line(false)
                 .show(ui, |ui| {
@@ -68,6 +76,9 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
         }
     }
     CentralPanel::no_frame().show(ui, |ui| {
+        if state.settings_open {
+            return settings::show(state, ui, &mut actions);
+        }
         if let Some(chapter) = state.book {
             return book::show(chapter, state, ui, &mut actions);
         }
@@ -97,6 +108,12 @@ fn welcome(state: &State, ui: &mut Ui) {
 fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {
     // A focused button may use the keys itself.
     if ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    if state.settings_open {
+        if ui.input(|input| input.key_pressed(Key::Escape)) {
+            actions.push(Action::OpenSettings(false));
+        }
         return;
     }
     if let Some(chapter) = state.book {

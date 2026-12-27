@@ -33,6 +33,9 @@ pub(super) fn show(
         }
         live(state, ui, actions);
         save(state, ui, actions);
+        if ui.button("Settings").clicked() {
+            actions.push(Action::OpenSettings(!state.settings_open));
+        }
         update::menu(ui, actions);
         // They are about the timeline, which the book and the list of recordings cover.
         if let Some(document) = state.timeline() {
@@ -62,7 +65,7 @@ pub(super) fn show(
         if let Some(source) = &state.loading {
             ui.label(format!("Loading {source}…"));
         }
-        if let Some(seconds) = cpu_seconds {
+        if let Some(seconds) = cpu_seconds.filter(|_| state.settings.drawing_time) {
             ui.weak(format!("{:.1} ms per picture", seconds * 1e3))
                 .on_hover_text("How long the program needs to draw. Below 16 ms is smooth.");
         }

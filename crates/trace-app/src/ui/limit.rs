@@ -354,7 +354,7 @@ mod tests {
             program.input([]);
             let image = program.screenshot();
             // The bars lie right above the ruler, which is 22 pixels high.
-            let below = super::super::details::HEIGHT + super::super::analysis::HEIGHT;
+            let below = super::super::details::HEIGHT + state(program).settings.page_height;
             let bottom = (700.0 - below) as usize - state(program).height as usize;
             let pixels = image
                 .pixels()

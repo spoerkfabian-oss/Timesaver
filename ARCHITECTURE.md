@@ -91,6 +91,7 @@ Windows).
 | `app` | connects these, without knowing about a real window |
 | `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
 | `stream` | the live view of the window: receives several programs at once and makes new `Document`s |
+| `settings` | what the user has chosen, and the file that keeps it |
 | `ui/book` | the book that explains the program: texts in `chapters`, drawings in `pictures` |
 | `ui/look` | fonts, colours and spacing of the window |
 | `recording` | keeps a live recording as the bytes of a trace file, and saves it |

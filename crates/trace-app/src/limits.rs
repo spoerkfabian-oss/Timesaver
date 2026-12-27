@@ -17,6 +17,21 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
+    /// All limits, by the name of the frames.
+    pub(crate) fn by_name(&self) -> &BTreeMap<String, u64> {
+        &self.by_name
+    }
+
+    /// Takes over the limits that were kept.
+    pub(crate) fn restore(&mut self, limits: BTreeMap<String, u64>) {
+        self.by_name = limits;
+    }
+
+    /// Removes a limit by its name. [`Limits::update`] has to follow if a trace is shown.
+    pub(crate) fn forget(&mut self, name: &str) {
+        self.by_name.remove(name);
+    }
+
     /// Sets or removes the limit of this frame series and all others with the same name.
     pub(crate) fn set(&mut self, document: &Document, series: usize, limit: Option<u64>) {
         let Some(name) = document.series_name(series) else {

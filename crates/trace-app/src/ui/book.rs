@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn every_button_that_the_book_names_exists() {
-        const SOURCES: [&str; 11] = [
+        const SOURCES: [&str; 12] = [
             include_str!("toolbar.rs"),
             include_str!("analysis.rs"),
             include_str!("search.rs"),
@@ -186,6 +186,7 @@ mod tests {
             include_str!("tables.rs"),
             include_str!("details.rs"),
             include_str!("flame.rs"),
+            include_str!("settings.rs"),
         ];
         let mut count = 0;
         for text in CHAPTERS.iter().flat_map(|chapter| texts(chapter.blocks)) {

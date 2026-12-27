@@ -22,6 +22,7 @@ mod recording;
 mod recordings;
 mod remote;
 mod report;
+mod settings;
 mod state;
 mod stream;
 mod ui;

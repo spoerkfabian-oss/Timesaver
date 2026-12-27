@@ -1,0 +1,189 @@
+//! What the user has chosen for the window, and the file that keeps it.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, ensure};
+use serde_json::{Map, Value, json};
+
+use crate::output;
+
+/// How large everything is drawn, 1 is normal.
+pub(crate) const SIZE: RangeInclusive<f32> = 0.5..=3.0;
+/// How many seconds the live view shows.
+pub(crate) const LIVE_SECONDS: RangeInclusive<f64> = 0.01..=60.0;
+/// Height of the pages below the timeline.
+pub(crate) const PAGE_HEIGHT: RangeInclusive<f32> = 120.0..=1000.0;
+/// Our own file is much smaller. Something larger is not a list of settings.
+const MAX_BYTES: u64 = 1 << 20;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Settings {
+    pub(crate) size: f32,
+    pub(crate) live_seconds: f64,
+    pub(crate) page_height: f32,
+    /// Look for a newer version when the program starts.
+    pub(crate) updates: bool,
+    /// Show at the top how long drawing takes.
+    pub(crate) drawing_time: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            size: 1.0,
+            live_seconds: 1.0,
+            page_height: 240.0,
+            updates: true,
+            drawing_time: true,
+        }
+    }
+}
+
+impl Settings {
+    /// With every number in its range.
+    pub(crate) fn within_limits(self) -> Self {
+        Self {
+            size: self.size.clamp(*SIZE.start(), *SIZE.end()),
+            live_seconds: self
+                .live_seconds
+                .clamp(*LIVE_SECONDS.start(), *LIVE_SECONDS.end()),
+            page_height: self
+                .page_height
+                .clamp(*PAGE_HEIGHT.start(), *PAGE_HEIGHT.end()),
+            ..self
+        }
+    }
+}
+
+/// Everything in the file: the settings and the limits for frames, in nanoseconds by name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Kept {
+    pub(crate) settings: Settings,
+    pub(crate) limits: BTreeMap<String, u64>,
+}
+
+/// Where the file is on this computer.
+pub(crate) fn file() -> Option<PathBuf> {
+    let folder = |name| {
+        let path = PathBuf::from(std::env::var_os(name)?);
+        path.is_absolute().then_some(path)
+    };
+    let folder = if cfg!(windows) {
+        folder("APPDATA")?.join("Timesaver")
+    } else {
+        folder("XDG_CONFIG_HOME")
+            .or_else(|| Some(folder("HOME")?.join(".config")))?
+            .join("timesaver")
+    };
+    Some(folder.join("settings.json"))
+}
+
+/// Reads the file. Without one, everything is as at the first start.
+pub(crate) fn read(path: &Path) -> Result<Kept> {
+    let text = match fs::metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Kept::default()),
+        about => {
+            ensure!(about?.len() <= MAX_BYTES, "the file is too large");
+            fs::read_to_string(path)?
+        }
+    };
+    let values: Map<String, Value> = serde_json::from_str(&text)?;
+    let normal = Settings::default();
+    // What is missing or makes no sense is as at the first start.
+    let number = |name: &str| values.get(name).and_then(Value::as_f64);
+    let switch = |name: &str| values.get(name).and_then(Value::as_bool);
+    let settings = Settings {
+        size: number("size").map_or(normal.size, |size| size as f32),
+        live_seconds: number("live_seconds").unwrap_or(normal.live_seconds),
+        page_height: number("page_height").map_or(normal.page_height, |height| height as f32),
+        updates: switch("look_for_updates").unwrap_or(normal.updates),
+        drawing_time: switch("show_drawing_time").unwrap_or(normal.drawing_time),
+    };
+    let limits = values.get("limits_ns").and_then(Value::as_object);
+    let limits = limits.into_iter().flatten();
+    Ok(Kept {
+        settings: settings.within_limits(),
+        limits: limits
+            .filter_map(|(name, limit)| Some((name.clone(), limit.as_u64()?)))
+            .collect(),
+    })
+}
+
+/// Writes the file, and its folder if needed.
+pub(crate) fn store(path: &Path, kept: &Kept) -> Result<()> {
+    let settings = &kept.settings;
+    let values = json!({
+        "size": settings.size,
+        "live_seconds": settings.live_seconds,
+        "page_height": settings.page_height,
+        "look_for_updates": settings.updates,
+        "show_drawing_time": settings.drawing_time,
+        "limits_ns": kept.limits,
+    });
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).with_context(|| format!("\"{}\"", folder.display()))?;
+    }
+    output::create_file(path, true, |mut file| {
+        Ok(file.write_all(format!("{values:#}\n").as_bytes())?)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("timesaver-{name}-{}", std::process::id()));
+        // Left over from a crashed test.
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    #[test]
+    fn everything_is_found_again() {
+        let folder = folder("settings");
+        let path = folder.join("deeper").join("settings.json");
+        assert_eq!(read(&path).unwrap(), Kept::default());
+        let kept = Kept {
+            settings: Settings {
+                size: 1.25,
+                live_seconds: 2.5,
+                page_height: 300.0,
+                updates: false,
+                drawing_time: false,
+            },
+            limits: BTreeMap::from([("Audio \"Block\" ü".to_owned(), 5_333_333)]),
+        };
+        store(&path, &kept).unwrap();
+        assert_eq!(read(&path).unwrap(), kept);
+        store(&path, &Kept::default()).unwrap();
+        assert_eq!(read(&path).unwrap(), Kept::default());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_file_does_no_harm() {
+        let folder = folder("damaged-settings");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("settings.json");
+        fs::write(&path, "{\"size\": ").unwrap();
+        assert!(read(&path).is_err());
+        fs::write(
+            &path,
+            r#"{"size": 1e300, "live_seconds": -4, "page_height": "tall", "look_for_updates": 0,
+                "unknown": 1, "limits_ns": {"Frame": -1, "Tick": 7}}"#,
+        )
+        .unwrap();
+        let kept = read(&path).unwrap();
+        assert_eq!(kept.settings.size, *SIZE.end());
+        assert_eq!(kept.settings.live_seconds, *LIVE_SECONDS.start());
+        assert_eq!(kept.settings.page_height, 240.0);
+        assert!(kept.settings.updates);
+        assert_eq!(kept.limits, BTreeMap::from([("Tick".to_owned(), 7)]));
+        fs::remove_dir_all(folder).unwrap();
+    }
+}

@@ -1130,3 +1130,50 @@ fn closing_the_window_while_saving_loses_no_marker() {
     let list = std::fs::read_to_string(folder.0.join("a.markers.csv"));
     assert!(list.unwrap().contains("Marker 1"));
 }
+
+#[test]
+fn settings_count_at_once_and_after_the_next_start() {
+    let folder = std::env::temp_dir().join(format!("timesaver-choices-{}", std::process::id()));
+    // Left over from a crashed test.
+    let _ = std::fs::remove_dir_all(&folder);
+    let file = folder.join("settings.json");
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    program.app.remember(file.clone());
+    click_button(&mut program, "Load demo");
+    program.wait();
+    click_button(&mut program, "Limit");
+    program.wait();
+    click_button(&mut program, "Set limit");
+    click_button(&mut program, "Settings");
+    assert!(program.button("Show all").is_none());
+    click_button(&mut program, "Larger");
+    click_button(&mut program, "High");
+    click_button(&mut program, "Larger");
+    assert_eq!(program.ctx.zoom_factor(), 1.2);
+    // The key of the window itself counts as well.
+    program.key(Modifiers::COMMAND, Key::Minus);
+    let settings = state(&program).settings.clone();
+    assert!((settings.size - 1.1).abs() < 0.001, "{settings:?}");
+    assert_eq!(settings.page_height, 400.0);
+    program.key(Modifiers::NONE, Key::Escape);
+    assert!(program.button("Show all").is_some());
+    // Closing the window waits for the file.
+    drop(program);
+
+    let mut again = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    again.app.remember(file);
+    again.frame(Vec::new(), None);
+    again.frame(Vec::new(), None);
+    assert_eq!(state(&again).settings, settings);
+    assert_eq!(again.ctx.zoom_factor(), settings.size);
+    let limits = state(&again).limits.by_name().clone();
+    assert_eq!(limits.len(), 1);
+    click_button(&mut again, "Settings");
+    let name = limits.keys().next().unwrap();
+    click_button(&mut again, &format!("Forget {name}"));
+    click_button(&mut again, "Back to normal");
+    assert!(state(&again).limits.by_name().is_empty());
+    assert_eq!(state(&again).settings, Default::default());
+    drop(again);
+    std::fs::remove_dir_all(folder).unwrap();
+}

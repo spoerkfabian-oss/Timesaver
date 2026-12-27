@@ -7,6 +7,7 @@ use egui::vec2;
 
 use crate::app::App;
 use crate::loading::Dialogs;
+use crate::settings;
 
 /// The name of the program in the title bar.
 pub const TITLE: &str = "Timesaver";
@@ -32,6 +33,9 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
                 list: pick_list,
             };
             let mut app = App::new(&creation.egui_ctx, Some(dialogs));
+            if let Some(file) = settings::file() {
+                app.remember(file);
+            }
             app.start_updates();
             if let Some(file) = file {
                 app.open(file);

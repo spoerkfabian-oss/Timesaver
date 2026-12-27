@@ -138,3 +138,5 @@
 - **Phase 7** (since 2026-12-24): several programs at once, and the crash memory for Rust and C++ with the page "Recordings".
 - **Phase 8** (since 2026-12-26): markers, and a book inside the program (F1) that explains it. Its drawings are made of
   boxes in the code, and a test checks that every button it names exists. When a button changes, change the book too.
+  Settings are kept in one JSON file. It is written one time after the other, so dragging a number writes few files.
+  A light look is not built: all colours are fixed for a dark ground, so it needs a second set of colours.

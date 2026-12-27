@@ -209,8 +209,8 @@ mod tests {
     use trace_core::flame::{Flame, FlameBar};
     use trace_format::StringId;
 
+    use super::super::details;
     use super::super::tests::{HEIGHT, WIDTH, document, shows, state, with_demo};
-    use super::super::{analysis, details};
     use super::{MIN_BAR, ROW_HEIGHT, View};
     use crate::headless::Headless;
     use crate::state::Action;
@@ -225,7 +225,7 @@ mod tests {
         let mut program = with_demo();
         click_button(&mut program, "Flame graph");
         program.wait();
-        let panel = HEIGHT - details::HEIGHT - analysis::HEIGHT;
+        let panel = HEIGHT - details::HEIGHT - state(&program).settings.page_height;
         let mut rows = (0..120).map(|y| panel + y as f32);
         let top = rows.find(|&y| {
             program.move_to(pos2(20.0, y));

@@ -76,6 +76,11 @@ pub(super) const CHAPTERS: &[Chapter] = &[
                 "Press Enter for the next hit, Shift + Enter for the one before.",
                 "\"Clear\" ends the search, or Esc while you type.",
             ]),
+            Title("Make it fit you"),
+            Text(
+                "\"Settings\" changes the size of everything, how much time the live view shows, \
+                 and more. Ctrl and + or − changes the size too.",
+            ),
         ],
     },
     Chapter {

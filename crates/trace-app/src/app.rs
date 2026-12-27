@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use egui::{Context, Ui};
 
 use crate::loading::{Dialogs, Loader};
+use crate::settings::{self, Settings};
 use crate::state::{Action, State, Work};
 use crate::ui;
 use crate::update::UpdateAction;
@@ -13,6 +14,8 @@ use crate::update::UpdateAction;
 pub(crate) struct App {
     pub(crate) state: State,
     pub(crate) loader: Loader,
+    /// The size of everything that the window was last told.
+    size: f32,
 }
 
 impl App {
@@ -21,6 +24,7 @@ impl App {
         let repaint = ctx.clone();
         Self {
             state: State::default(),
+            size: ctx.zoom_factor(),
             loader: Loader::new(move || repaint.request_repaint(), dialogs),
         }
     }
@@ -30,6 +34,7 @@ impl App {
         while let Some(action) = self.loader.poll() {
             self.act(action);
         }
+        self.agree_on_size(ui.ctx());
         let dropped = ui.input(|input| input.raw.dropped_files.first().cloned());
         if let Some(file) = dropped {
             self.open(file.path().to_owned());
@@ -38,6 +43,35 @@ impl App {
             self.act(action);
             // Show the result at once, not only when the mouse moves again.
             ui.ctx().request_repaint();
+        }
+    }
+
+    /// Keeps the settings in this file from now on, and takes over what it contains.
+    pub(crate) fn remember(&mut self, file: PathBuf) {
+        let kept = settings::read(&file).map_err(|error| {
+            format!(
+                "The settings in \"{}\" could not be read ({error:#}). All are as at the first \
+                 start; the next change replaces that file.",
+                file.display()
+            )
+        });
+        self.loader.settings = Some(file);
+        self.act(Action::Remembered(kept));
+    }
+
+    /// Ctrl with + and - changes the size without asking us, so both sides are compared.
+    fn agree_on_size(&mut self, ctx: &Context) {
+        let shown = ctx.zoom_factor();
+        if shown != self.size {
+            self.size = shown;
+            self.act(Action::Set(Settings {
+                size: shown,
+                ..self.state.settings.clone()
+            }));
+        }
+        if self.state.settings.size != self.size {
+            self.size = self.state.settings.size;
+            ctx.set_zoom_factor(self.size);
         }
     }
 
@@ -50,9 +84,13 @@ impl App {
         self.act(Action::OpenBefore(path));
     }
 
-    /// Looks for a newer version of the program.
+    /// Looks for a newer version of the program, unless the user has switched that off.
     pub(crate) fn start_updates(&mut self) {
-        self.act(Action::Update(UpdateAction::Start));
+        self.act(Action::Update(if self.state.settings.updates {
+            UpdateAction::Start
+        } else {
+            UpdateAction::TidyUp
+        }));
     }
 
     /// Saves the recording that is shown, replacing an existing file.
@@ -69,6 +107,7 @@ impl App {
             || self.state.comparison.work != Work::Nothing
             || self.state.saving.is_some()
             || self.state.storing > 0
+            || self.state.settings_storing
             || self.state.updates.busy()
         {
             let Some(action) = self.loader.wait() else {

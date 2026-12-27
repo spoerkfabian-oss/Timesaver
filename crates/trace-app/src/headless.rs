@@ -58,7 +58,11 @@ impl Headless {
     pub(crate) fn frame(&mut self, events: Vec<Event>, dropped: Option<PathBuf>) -> bool {
         self.time += FRAME_SECONDS;
         let mut input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            // Larger points mean that fewer fit into the window.
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                self.size / self.ctx.zoom_factor(),
+            )),
             time: Some(self.time),
             predicted_dt: FRAME_SECONDS as f32,
             events,
@@ -203,7 +207,8 @@ impl Headless {
     pub(crate) fn screenshot(&self) -> ColorImage {
         let [width, height] = (self.size * self.scale).round().into();
         let size = [width as usize, height as usize];
-        paint(&self.picture, &self.textures, size, self.scale)
+        let scale = self.scale * self.ctx.zoom_factor();
+        paint(&self.picture, &self.textures, size, scale)
     }
 }
 
