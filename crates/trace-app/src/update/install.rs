@@ -79,10 +79,9 @@ impl Installation {
             package.file.exists(),
             "the downloaded file is gone; download it again"
         );
-        // It would keep the old program in use.
-        let signals = Signals::of_user();
-        let collecting = signals.is_some_and(|signals| signals.stop_collector().unwrap_or(true));
-        let mut command = self.command(package, std::process::id(), collecting)?;
+        // The measuring in the background would keep the old program in use.
+        let signals = Signals::of_user().filter(Signals::has_collector);
+        let mut command = self.command(package, std::process::id(), signals.is_some())?;
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -95,9 +94,16 @@ impl Installation {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
         }
-        command
-            .spawn()
-            .context("the installation could not be started")?;
+        if let Some(signals) = &signals {
+            // If it does not end, the script says why nothing was installed.
+            let _ = signals.stop_collector();
+        }
+        let started = command.spawn();
+        if started.is_err() && signals.is_some() {
+            // The first error is the interesting one.
+            let _ = Command::new(&self.program).arg("--collect").spawn();
+        }
+        started.context("the installation could not be started")?;
         Ok(())
     }
 

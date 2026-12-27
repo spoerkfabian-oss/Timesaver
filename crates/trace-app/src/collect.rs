@@ -2,6 +2,8 @@
 //! a short line about every run in a file. A live view gets the port while it needs it.
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::thread;
@@ -57,6 +59,14 @@ struct Receiving {
     messages: Receiver<Message>,
 }
 
+impl Receiving {
+    fn start(port: u16, lock: File) -> io::Result<Self> {
+        let (listener, _) = listen(port, None)?;
+        let (stream, messages) = Stream::receive(listener, Some(lock), Arc::new(|| {}))?;
+        Ok(Self { stream, messages })
+    }
+}
+
 fn collect(signals: &Signals, port: u16) -> Result<()> {
     let folder = signals.folder();
     let lock = signals.become_collector();
@@ -82,10 +92,9 @@ fn collect(signals: &Signals, port: u16) -> Result<()> {
             }
         } else if receiving.is_none() {
             // Something else may have the port. Then it is tried again.
-            receiving = listen(port, None).ok().and_then(|(listener, _)| {
-                let (stream, messages) = Stream::receive(listener, None, Arc::new(|| {})).ok()?;
-                Some(Receiving { stream, messages })
-            });
+            receiving = signals
+                .claim_port()
+                .and_then(|lock| Receiving::start(port, lock).ok());
         }
         collector.take_for(LOOK, receiving.as_ref());
         if collector.changed && collector.written.elapsed() >= WRITE {
@@ -221,7 +230,10 @@ mod tests {
         let text = text.unwrap_or_default();
         let runs = text.lines().map(|line| {
             let run: Value = serde_json::from_str(line).unwrap();
-            assert_eq!(run["frames"][0]["thread"], "Main", "{run}");
+            // The first part of a run may have no whole frame yet.
+            if run["end"] != "running" {
+                assert_eq!(run["frames"][0]["thread"], "Main", "{run}");
+            }
             run["end"].as_str().unwrap().to_owned()
         });
         runs.collect()

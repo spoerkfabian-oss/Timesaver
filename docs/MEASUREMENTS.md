@@ -14,7 +14,7 @@ They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` o
 
 - `measurements.jsonl`: one line of JSON per run, oldest first. At most 500 runs and 1 MB; the oldest go first.
 - `summary.md`: the newest build of every program, to paste into a chat.
-- `collect.lock`, `live.lock`, `collect.stop`: how the collector and the windows find each other. Leave them alone.
+- `collect.lock`, `port.lock`, `live.lock`, `collect.stop`: how the collector and the windows find each other. Leave them alone.
 
 Both files are replaced as a whole when a program starts or ends, and at most once a minute while programs run.
 They contain the names that programs give to their zones, frames and threads, and nothing else of the user's work.

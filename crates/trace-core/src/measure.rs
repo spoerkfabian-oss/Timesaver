@@ -16,6 +16,10 @@ pub const TOP_ZONES: usize = 10;
 pub const WORST_FRAMES: usize = 5;
 /// How many zone names a worst frame lists.
 const FRAME_ZONES: usize = 3;
+/// Zones deeper than this are not measured. No real program needs that many.
+const MAX_DEPTH: usize = 1_000;
+/// So many threads are kept apart. A program that starts new ones for days has more.
+const MAX_THREADS: usize = 256;
 /// Every doubling of the duration has this many steps, as a power of two.
 const STEP_BITS: u32 = 5;
 const STEPS: usize = 1 << STEP_BITS;
@@ -194,8 +198,12 @@ struct Thread {
     name: String,
     /// The zones that are open, outermost first.
     open: Vec<(StringId, Timestamp)>,
+    /// How many open zones are too deep.
+    deeper: u64,
     /// Up to here, the time has been given to zones.
     counted: Timestamp,
+    /// The number of the last chunk with news of it.
+    heard: u64,
     series: BTreeMap<StringId, Series>,
 }
 
@@ -207,13 +215,20 @@ struct Zone {
     longest: u64,
 }
 
+/// The sums of the threads of one name, by thread and series: time, work and the worst frames.
+type SeriesSums = BTreeMap<(String, String), (Histogram, Histogram, Vec<Worst>)>;
+
 /// Sums up the chunks of one connection.
 #[derive(Default)]
 pub struct Measure {
     program: Option<Program>,
     texts: HashMap<StringId, String>,
     threads: BTreeMap<ThreadId, Thread>,
+    /// The threads that made room for others.
+    earlier: SeriesSums,
     zones: HashMap<StringId, Zone>,
+    /// How many chunks came.
+    chunks: u64,
     first: Option<Timestamp>,
     latest: Timestamp,
     dropped: u64,
@@ -222,6 +237,7 @@ pub struct Measure {
 impl Measure {
     /// Takes the next chunk.
     pub fn add(&mut self, chunk: Chunk) {
+        self.chunks += 1;
         match chunk {
             Chunk::Program(program) => self.program = Some(program),
             Chunk::Strings(strings) => {
@@ -230,20 +246,65 @@ impl Measure {
             }
             Chunk::Threads(threads) => {
                 for thread in threads {
-                    self.threads.entry(thread.id).or_default().name = thread.name;
+                    let known = self.threads.entry(thread.id).or_default();
+                    known.name = thread.name;
+                    known.heard = self.chunks;
                 }
+                self.make_room();
             }
             Chunk::Events(block) => {
                 self.dropped = self.dropped.saturating_add(block.dropped);
                 let thread = self.threads.entry(block.thread).or_default();
+                thread.heard = self.chunks;
                 for event in &block.events {
                     let first = self.first.get_or_insert(event.time);
                     *first = (*first).min(event.time);
                     self.latest = self.latest.max(event.time);
                     thread.add(event.time, event.kind, &mut self.zones);
                 }
+                self.make_room();
             }
             Chunk::End(_) => {}
+        }
+    }
+
+    /// Forgets the threads that have been silent for the longest time, but not what they did.
+    fn make_room(&mut self) {
+        while self.threads.len() > MAX_THREADS {
+            let threads = self.threads.iter();
+            let oldest = threads.min_by_key(|(id, thread)| (thread.heard, **id));
+            let Some((id, thread)) = oldest
+                .map(|(id, _)| *id)
+                .and_then(|id| Some((id, self.threads.remove(&id)?)))
+            else {
+                return;
+            };
+            let mut earlier = std::mem::take(&mut self.earlier);
+            self.sum_up(id, &thread, &mut earlier);
+            // Names that are new every time would fill the memory.
+            while earlier.len() > MAX_THREADS {
+                earlier.pop_first();
+            }
+            self.earlier = earlier;
+        }
+    }
+
+    /// Adds the series of a thread to those of the threads with the same name.
+    fn sum_up(&self, id: ThreadId, thread: &Thread, sums: &mut SeriesSums) {
+        for (name, one) in &thread.series {
+            if one.time.count == 0 {
+                continue;
+            }
+            let thread = if thread.name.is_empty() {
+                format!("Thread {}", id.0)
+            } else {
+                thread.name.clone()
+            };
+            let (time, work, worst) = sums.entry((thread, self.text(*name))).or_default();
+            time.merge(&one.time);
+            work.merge(&one.work);
+            worst.extend(one.worst.iter().cloned());
+            keep_worst(worst);
         }
     }
 
@@ -256,24 +317,9 @@ impl Measure {
     pub fn summary(&self) -> RunSummary {
         let first = self.first.unwrap_or_default();
         // A thread that ends and starts again is the same one for the user.
-        let mut series: BTreeMap<(String, String), (Histogram, Histogram, Vec<Worst>)> =
-            BTreeMap::new();
+        let mut series = self.earlier.clone();
         for (id, thread) in &self.threads {
-            for (name, one) in &thread.series {
-                if one.time.count == 0 {
-                    continue;
-                }
-                let thread = if thread.name.is_empty() {
-                    format!("Thread {}", id.0)
-                } else {
-                    thread.name.clone()
-                };
-                let (time, work, worst) = series.entry((thread, self.text(*name))).or_default();
-                time.merge(&one.time);
-                work.merge(&one.work);
-                worst.extend(one.worst.iter().cloned());
-                keep_worst(worst);
-            }
+            self.sum_up(*id, thread, &mut series);
         }
         let series = series
             .into_iter()
@@ -349,7 +395,9 @@ impl Thread {
         }
         self.counted = self.counted.max(time);
         match kind {
+            EventKind::ZoneBegin { .. } if self.open.len() >= MAX_DEPTH => self.deeper += 1,
             EventKind::ZoneBegin { name } => self.open.push((name, time)),
+            EventKind::ZoneEnd if self.deeper > 0 => self.deeper -= 1,
             EventKind::ZoneEnd => {
                 // An end without a begin belongs to a zone begun before this connection.
                 if let Some((name, begin)) = self.open.pop() {
@@ -542,6 +590,41 @@ mod tests {
             .map(|one| one.time / MS)
             .collect();
         assert_eq!(times, [39, 39, 37, 37, 35]);
+    }
+
+    #[test]
+    fn many_threads_and_deep_zones_do_not_fill_the_memory() {
+        let mut measure = Measure::default();
+        measure.add(names(&["Job", "Work"]));
+        let count = 3 * MAX_THREADS as u32;
+        for id in 0..count {
+            measure.add(Chunk::Threads(vec![ThreadDef {
+                id: ThreadId(id),
+                name: "Worker".to_owned(),
+            }]));
+            let time = 10 * u64::from(id);
+            let work = [(time, mark(0)), (time + 1, begin(1)), (time + 3, END)];
+            measure.add(events(id, &work));
+            measure.add(events(id, &[(time + 5, mark(0))]));
+        }
+        assert_eq!(measure.threads.len(), MAX_THREADS);
+        let summary = measure.summary();
+        assert_eq!(summary.series.len(), 1);
+        assert_eq!(summary.series[0].count, u64::from(count));
+        assert_eq!(summary.series[0].work.unwrap().average, 2 * MS);
+
+        let mut measure = Measure::default();
+        let depth = MAX_DEPTH as u64 + 500;
+        let begins: Vec<_> = (0..depth).map(|time| (time, begin(0))).collect();
+        measure.add(events(0, &begins));
+        assert_eq!(measure.threads[&ThreadId(0)].open.len(), MAX_DEPTH);
+        let ends: Vec<_> = (depth..2 * depth).map(|time| (time, END)).collect();
+        measure.add(events(0, &ends));
+        let zones = measure.summary().zones;
+        assert_eq!(
+            (zones[0].count, zones[0].total),
+            (1_000, (2 * depth - 1) * MS)
+        );
     }
 
     #[test]

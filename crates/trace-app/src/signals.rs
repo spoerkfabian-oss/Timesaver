@@ -58,11 +58,26 @@ impl Signals {
     }
 
     pub(crate) fn has_collector(&self) -> bool {
-        // Without the file there never was one.
-        let file = OpenOptions::new()
-            .write(true)
-            .open(self.folder.join("collect.lock"));
+        self.is_held("collect.lock")
+    }
+
+    fn is_held(&self, name: &str) -> bool {
+        // Without the file nobody ever had it.
+        let file = OpenOptions::new().write(true).open(self.folder.join(name));
         file.is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+    }
+
+    /// Says that the collector has the port while the file is open. Taken before the port and
+    /// given back after it. `None` if someone looks at this moment.
+    pub(crate) fn claim_port(&self) -> Option<File> {
+        let file = self.open("port.lock").ok()?;
+        file.try_lock().ok()?;
+        Some(file)
+    }
+
+    /// Whether the port is taken by the collector, and not by something else.
+    fn collector_has_port(&self) -> bool {
+        self.is_held("port.lock")
     }
 
     /// Says that a live view wants the port while the file is open. Several may.
@@ -125,12 +140,37 @@ pub(crate) fn listen(
         match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
             Ok(listener) => return Ok((listener, wish)),
             Err(error) => {
-                let collector = wish.is_some() && signals.is_some_and(Signals::has_collector);
+                // It lets go soon. Waiting for anything else would only hold up the window.
+                let collector = wish.is_some() && signals.is_some_and(Signals::collector_has_port);
                 if !collector || start.elapsed() > PATIENCE {
                     return Err(error);
                 }
                 thread::sleep(PAUSE);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output::tests::Folder;
+
+    #[test]
+    fn a_port_that_the_collector_does_not_have_is_not_waited_for() {
+        let folder = Folder::new("signals");
+        let signals = Signals::new(folder.0.clone());
+        // The collector runs, but another live view has the port.
+        let _collector = signals.become_collector().unwrap().unwrap();
+        let (other, _wish) = listen(0, Some(&signals)).unwrap();
+        assert!(signals.has_collector() && signals.live_is_wanted());
+        assert!(!signals.collector_has_port());
+        let port = other.local_addr().unwrap().port();
+        assert!(listen(port, Some(&signals)).is_err());
+
+        let claimed = signals.claim_port().unwrap();
+        assert!(signals.collector_has_port());
+        drop(claimed);
+        assert!(!signals.collector_has_port());
     }
 }

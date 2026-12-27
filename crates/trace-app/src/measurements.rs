@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -182,10 +182,16 @@ pub(crate) struct Measurements {
 impl Measurements {
     /// Reads what is there. Lines that make no sense are left out.
     pub(crate) fn open(folder: &Path) -> Self {
-        let text = match fs::read(folder.join("measurements.jsonl")) {
+        let path = folder.join("measurements.jsonl");
+        let text = match fs::read(&path) {
             // Something much larger was not written by us.
             Ok(bytes) if bytes.len() <= 2 * MAX_BYTES => String::from_utf8_lossy(&bytes).into(),
-            _ => String::new(),
+            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+            _ => {
+                // The next change would replace it. It fails only if nobody can use the file.
+                let _ = fs::rename(&path, folder.join("measurements.unread.jsonl"));
+                String::new()
+            }
         };
         let lines = text.lines().filter_map(|line| {
             let mut run: Value = serde_json::from_str(line).ok()?;
@@ -258,6 +264,9 @@ fn summary(runs: &[&Value], now: SystemTime) -> String {
          Averages count all runs, p99 is that of the worst run.\n",
         utc(now)
     );
+    // A run that began earlier may have ended later. The times sort like texts.
+    let mut runs = runs.to_vec();
+    runs.sort_by_key(|run| text(&run["started"]));
     // The program that was started last comes first.
     let mut programs: Vec<&str> = Vec::new();
     for run in runs.iter().rev() {
@@ -287,6 +296,8 @@ fn summary(runs: &[&Value], now: SystemTime) -> String {
 #[derive(Default)]
 struct SeriesSum {
     count: f64,
+    /// Frames of runs that had zones.
+    with_work: f64,
     /// Average, p99 and longest of the work and of the time. Averages are sums until shown.
     work: [f64; 3],
     time: [f64; 3],
@@ -329,6 +340,9 @@ fn program(out: &mut String, name: &str, build: &str, runs: &[&Value]) {
             let sum = &mut series[position].1;
             let count = number(&one["count"]);
             sum.count += count;
+            if !one["work_ms"].is_null() {
+                sum.with_work += count;
+            }
             for (sum, new) in [
                 (&mut sum.work, &one["work_ms"]),
                 (&mut sum.time, &one["time_ms"]),
@@ -377,8 +391,12 @@ fn program(out: &mut String, name: &str, build: &str, runs: &[&Value]) {
     series.sort_by(|a, b| b.1.count.total_cmp(&a.1.count));
     for ((thread, name), sum) in series.iter().take(SHOWN_SERIES) {
         let _ = write!(out, "| {thread} / {name} | {} |", sum.count);
-        for [average, p99, longest] in [sum.work, sum.time] {
-            let average = average / sum.count.max(1.0);
+        for ([average, p99, longest], count) in [(sum.work, sum.with_work), (sum.time, sum.count)] {
+            if count == 0.0 {
+                out.push_str(" - | - | - |");
+                continue;
+            }
+            let average = average / count;
             let _ = write!(out, " {average:.2} | {p99:.2} | {longest:.2} |");
         }
         out.push('\n');
@@ -505,6 +523,28 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_build_is_the_one_that_was_started_last() {
+        let folder = Folder::new("order");
+        let mut file = Measurements::open(&folder.0);
+        // Without zones, there is no work.
+        let mut newest = run("Game", "8", 2);
+        newest.series[0].work = None;
+        file.add(line(&newest, at(200), End::Clean));
+        file.add(line(&run("Synth", "1", 2), at(100), End::Clean));
+        let running = line(&run("Game", "7", 2), at(0), End::Running);
+        file.write(&[running], at(300)).unwrap();
+        let summary = fs::read_to_string(folder.0.join("summary.md")).unwrap();
+        let game = summary.find("## Game, build 8\n\n1 run(s)").unwrap();
+        assert!(game < summary.find("## Synth").unwrap(), "{summary}");
+        assert!(
+            summary.contains("Last start 1970-01-01T00:03:20Z"),
+            "{summary}"
+        );
+        let row = "| Audio / Block | 100 | - | - | - | 10.00 | 30.00 | 40.00 |";
+        assert!(summary.contains(row), "{summary}");
+    }
+
+    #[test]
     fn the_file_stays_small_and_damage_does_no_harm() {
         let folder = Folder::new("limits");
         let path = folder.0.join("measurements.jsonl");
@@ -527,5 +567,10 @@ mod tests {
         file.write(&[], at(0)).unwrap();
         assert!(fs::metadata(&path).unwrap().len() <= MAX_BYTES as u64);
         assert!(!file.ended.is_empty());
+
+        // Not ours, so it is kept.
+        fs::write(&path, vec![b' '; 2 * MAX_BYTES + 1]).unwrap();
+        assert!(Measurements::open(&folder.0).ended.is_empty());
+        assert!(folder.0.join("measurements.unread.jsonl").exists() && !path.exists());
     }
 }
