@@ -34,7 +34,7 @@ pub(super) fn show(
         live(state, ui, actions);
         save(state, ui, actions);
         update::menu(ui, actions);
-        // They are about the timeline, which the list of recordings covers.
+        // They are about the timeline, which the book and the list of recordings cover.
         if let Some(document) = state.timeline() {
             let show_all = ui.button("Show all").on_hover_text("Home key");
             if show_all.clicked() {

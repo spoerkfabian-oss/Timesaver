@@ -1,6 +1,7 @@
 //! Draws the window. Reads the state and returns what the user wants; never changes anything.
 
 mod analysis;
+mod book;
 mod changes;
 mod chart;
 mod details;
@@ -18,7 +19,7 @@ mod timeline;
 mod toolbar;
 mod update;
 
-use egui::{CentralPanel, Key, Panel, RichText, Ui};
+use egui::{CentralPanel, Key, Modifiers, Panel, RichText, Ui};
 
 use crate::state::{Action, State};
 
@@ -29,6 +30,9 @@ const MIN_TIMELINE: f32 = 80.0;
 pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<Action> {
     let mut actions = Vec::new();
     ui.painter().rect_filled(ui.max_rect(), 0.0, look::BACK);
+    if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)) {
+        actions.push(Action::Read(state.book.is_none().then_some(0)));
+    }
     let toolbar = Panel::top("toolbar")
         .frame(look::top_area())
         .show_separator_line(false);
@@ -63,10 +67,15 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
                 });
         }
     }
-    CentralPanel::no_frame().show(ui, |ui| match (&state.recordings, &state.document) {
-        (Some(page), _) => recordings::show(page, ui, &mut actions),
-        (None, Some(document)) => timeline::show(state, document, ui, &mut actions),
-        (None, None) => welcome(state, ui),
+    CentralPanel::no_frame().show(ui, |ui| {
+        if let Some(chapter) = state.book {
+            return book::show(chapter, ui, &mut actions);
+        }
+        match (&state.recordings, &state.document) {
+            (Some(page), _) => recordings::show(page, ui, &mut actions),
+            (None, Some(document)) => timeline::show(state, document, ui, &mut actions),
+            (None, None) => welcome(state, ui),
+        }
     });
     keys(state, ui, &mut actions);
     actions
@@ -78,7 +87,8 @@ fn welcome(state: &State, ui: &mut Ui) {
     } else if state.live.is_some() {
         "Waiting for a program on this computer.\nStart yours with live profiling switched on."
     } else {
-        "Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here.\n\
+        "New here? Press F1 for a short book that explains everything.\n\n\
+         Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here.\n\
          \"Live\" shows a program while it runs, \"Recordings\" what happened before a crash."
     };
     ui.centered_and_justified(|ui| ui.label(RichText::new(text).heading()));
@@ -88,6 +98,9 @@ fn keys(state: &State, ui: &Ui, actions: &mut Vec<Action>) {
     // A focused button may use the keys itself.
     if ui.ctx().egui_wants_keyboard_input() {
         return;
+    }
+    if let Some(chapter) = state.book {
+        return book::keys(chapter, ui, actions);
     }
     if state.recordings.is_some() {
         if ui.input(|input| input.key_pressed(Key::Escape)) {

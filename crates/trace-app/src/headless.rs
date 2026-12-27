@@ -179,6 +179,18 @@ impl Headless {
         self.size.y
     }
 
+    /// Where a text is, for tests of the layout.
+    #[cfg(test)]
+    pub(crate) fn place(&self, text: &str) -> Option<Rect> {
+        let mut nodes = self.nodes.iter().map(|(_, node)| node);
+        let node = nodes.find(|node| node.label().or(node.value()) == Some(text))?;
+        let bounds = node.bounds()?;
+        Some(Rect::from_min_max(
+            pos2(bounds.x0 as f32, bounds.y0 as f32),
+            pos2(bounds.x1 as f32, bounds.y1 as f32),
+        ))
+    }
+
     /// All texts that a screen reader would read.
     #[cfg(test)]
     pub(crate) fn texts(&self) -> Vec<&str> {

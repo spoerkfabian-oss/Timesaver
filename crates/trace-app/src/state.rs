@@ -33,6 +33,8 @@ pub(crate) enum Action {
     /// Look for what crashed programs have left behind, and show the list.
     OpenRecordings,
     CloseRecordings,
+    /// Open the book that explains the program at this chapter, or close it.
+    Read(Option<usize>),
     /// The list with this number, or an error text. Then the reason why a recording was not deleted.
     RecordingsListed(u64, Result<Vec<Entry>, String>, Option<String>),
     /// Show the recording at this position of the list.
@@ -377,6 +379,8 @@ pub(crate) struct State {
     /// Traces that are not needed any more. Freeing them takes a while.
     garbage: Vec<Arc<Document>>,
     pub(crate) updates: Updates,
+    /// The open chapter of the book. The book covers everything but the toolbar.
+    pub(crate) book: Option<usize>,
     /// The page with the recordings, while it is open.
     pub(crate) recordings: Option<Recordings>,
     /// Number of the latest list of recordings.
@@ -435,6 +439,7 @@ impl Default for State {
             outdated: false,
             live: None,
             updates: Updates::default(),
+            book: None,
             recordings: None,
             recordings_number: 0,
             saving: None,
@@ -475,6 +480,7 @@ impl State {
                 return Some(self.list_recordings(None));
             }
             Action::CloseRecordings => self.recordings = None,
+            Action::Read(chapter) => self.book = chapter,
             Action::RecordingsListed(number, list, problem) => {
                 let page = self.recordings.as_mut();
                 let page = page.filter(|_| number == self.recordings_number)?;
@@ -707,6 +713,7 @@ impl State {
             }
             Action::StartLive => {
                 self.request += 1;
+                self.book = None;
                 self.recordings = None;
                 self.loading = None;
                 self.error = None;
@@ -1122,6 +1129,7 @@ impl State {
     /// Opens the page anew and asks for its list.
     fn list_recordings(&mut self, delete: Option<Box<Entry>>) -> Effect {
         self.recordings_number += 1;
+        self.book = None;
         self.recordings = Some(Recordings::default());
         Effect::ListRecordings {
             number: self.recordings_number,
@@ -1129,9 +1137,10 @@ impl State {
         }
     }
 
-    /// The trace, unless the list of recordings covers it.
+    /// The trace, unless the book or the list of recordings covers it.
     pub(crate) fn timeline(&self) -> Option<&Arc<Document>> {
-        self.document.as_ref().filter(|_| self.recordings.is_none())
+        let covered = self.book.is_some() || self.recordings.is_some();
+        self.document.as_ref().filter(|_| !covered)
     }
 
     /// Whether the list of recordings is on its way.
@@ -1142,6 +1151,7 @@ impl State {
 
     fn load(&mut self, source: Source) -> Effect {
         self.request += 1;
+        self.book = None;
         self.recordings = None;
         self.error = None;
         self.live = None;

@@ -7,6 +7,9 @@ use crate::update::{BUILD, Step, UpdateAction, Updates};
 
 pub(super) fn menu(ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.menu_button("Help", |ui| {
+        if ui.button("Learn Timesaver (F1)").clicked() {
+            actions.push(Action::Read(Some(0)));
+        }
         ui.weak(match BUILD {
             Some(build) => format!("Timesaver build {build}"),
             None => "Timesaver, built by hand".to_owned(),

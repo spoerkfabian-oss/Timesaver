@@ -136,4 +136,5 @@
 - **Phase 6** (2026-12-24): search, comparison of two recordings, measuring with the mouse, and a limit for
   frames with a list. Each was reviewed and released on its own.
 - **Phase 7** (since 2026-12-24): several programs at once, and the crash memory for Rust and C++ with the page "Recordings".
-- **Phase 8** (since 2026-12-26): markers.
+- **Phase 8** (since 2026-12-26): markers, and a book inside the program (F1) that explains it. Its drawings are made of
+  boxes in the code, and a test checks that every button it names exists. When a button changes, change the book too.

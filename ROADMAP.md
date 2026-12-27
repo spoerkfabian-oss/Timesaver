@@ -76,6 +76,5 @@ Chosen by the owner on 2026-12-24. Each point is a pull request of its own.
 Chosen by the owner on 2026-12-26.
 - [x] Markers: name places in a recording, see them on the timeline and in a list, keep the list as a file
 - [ ] Window buttons like in Musiton (not decided yet)
-- [ ] A page to learn from, built like a small book, with everything important (passed on by the Musiton session on
-      2026-12-26; show the owner a proposal first)
+- [x] A page to learn from, built like a small book, with everything important
 - [ ] More and finer settings: first list what is missing (passed on in the same way)

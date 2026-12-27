@@ -72,6 +72,10 @@ double-clicking). `trace-app` also has the commands below.
 On Linux the window needs `libxkbcommon-x11` (package `libxkbcommon-x11-0` on Debian and Ubuntu) and
 an OpenGL driver.
 
+### Learn it step by step
+Click "Help", then "Learn Timesaver", or press F1. A short book opens in the window: eleven chapters with
+drawings, from the first steps to all keys. The arrow keys turn the pages, Esc closes it.
+
 ### Mark places
 Move the mouse to a place and press M, then type a name and press Enter. If you have measured a stretch of time,
 clicked a bar or selected a frame, all of that is marked. While the view follows a running program, M marks "now"; name it later in the list.
