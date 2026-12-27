@@ -51,7 +51,7 @@ impl App {
         let kept = settings::read(&file).map_err(|error| {
             format!(
                 "The settings in \"{}\" could not be read ({error:#}). All are as at the first \
-                 start; the next change replaces that file.",
+                 start; the next change renames that file.",
                 file.display()
             )
         });
@@ -107,7 +107,7 @@ impl App {
             || self.state.comparison.work != Work::Nothing
             || self.state.saving.is_some()
             || self.state.storing > 0
-            || self.state.settings_storing
+            || self.state.settings_storing.is_some()
             || self.state.updates.busy()
         {
             let Some(action) = self.loader.wait() else {

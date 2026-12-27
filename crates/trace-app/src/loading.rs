@@ -157,7 +157,10 @@ impl Loader {
             Effect::StoreSettings(kept) => {
                 let file = self.settings.clone();
                 self.write(move || {
-                    let stored = file.map_or(Ok(()), |file| settings::store(&file, &kept));
+                    let stored = file.map_or(Ok(()), |file| {
+                        let [before, now] = &*kept;
+                        settings::store(&file, before, now)
+                    });
                     Action::SettingsStored(
                         stored
                             .map_err(|error| format!("The settings could not be saved: {error:#}")),

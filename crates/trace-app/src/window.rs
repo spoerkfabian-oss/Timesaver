@@ -33,13 +33,14 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
                 list: pick_list,
             };
             let mut app = App::new(&creation.egui_ctx, Some(dialogs));
+            if let Some(file) = file {
+                app.open(file);
+            }
+            // After opening, which would remove a message about damaged settings.
             if let Some(file) = settings::file() {
                 app.remember(file);
             }
             app.start_updates();
-            if let Some(file) = file {
-                app.open(file);
-            }
             Ok(Box::new(Window(app)))
         }),
     );

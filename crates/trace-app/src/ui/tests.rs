@@ -1177,3 +1177,34 @@ fn settings_count_at_once_and_after_the_next_start() {
     drop(again);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn escape_ends_typing_before_it_closes_the_settings() {
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    click_button(&mut program, "Settings");
+    let field = program.place("Low").unwrap().left_center() - vec2(40.0, 0.0);
+    program.click(field, 1);
+    assert!(program.ctx.egui_wants_keyboard_input());
+    program.key(Modifiers::NONE, Key::Escape);
+    assert!(state(&program).settings_open);
+    assert!(!program.ctx.egui_wants_keyboard_input());
+    program.key(Modifiers::NONE, Key::Escape);
+    assert!(!state(&program).settings_open);
+}
+
+#[test]
+fn the_search_for_updates_can_be_switched_off() {
+    use crate::settings::Settings;
+    use crate::update::Step;
+    for updates in [true, false] {
+        let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+        // Not a build that can be updated, so there is no real request.
+        program.app.act(Action::Set(Settings {
+            updates,
+            ..Settings::default()
+        }));
+        program.app.start_updates();
+        let checking = matches!(state(&program).updates.step, Step::Checking { .. });
+        assert_eq!(checking, updates);
+    }
+}

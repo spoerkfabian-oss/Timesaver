@@ -196,8 +196,8 @@ pub(crate) enum Effect {
     PickSave(Arc<Document>),
     /// Save a recording with its markers.
     Save(Arc<Document>, PathBuf, Kept),
-    /// Write the settings.
-    StoreSettings(settings::Kept),
+    /// Write what has changed in the settings: how they were before, and now.
+    StoreSettings(Box<[settings::Kept; 2]>),
     PickList(Vec<Marker>),
     /// Write the markers to this file.
     StoreMarkers(PathBuf, Vec<Marker>),
@@ -397,8 +397,10 @@ pub(crate) struct State {
     pub(crate) settings_open: bool,
     /// The settings have changed since they were last written.
     settings_changed: bool,
-    /// The settings are being written.
-    pub(crate) settings_storing: bool,
+    /// The settings as this window knows them from the file.
+    settings_in_file: settings::Kept,
+    /// The settings that are being written.
+    pub(crate) settings_storing: Option<settings::Kept>,
     /// The open chapter of the book. The book covers everything but the toolbar.
     pub(crate) book: Option<usize>,
     /// The page with the recordings, while it is open.
@@ -462,7 +464,8 @@ impl Default for State {
             settings: Settings::default(),
             settings_open: false,
             settings_changed: false,
-            settings_storing: false,
+            settings_in_file: settings::Kept::default(),
+            settings_storing: None,
             book: None,
             recordings: None,
             recordings_number: 0,
@@ -525,14 +528,17 @@ impl State {
                 }
             }
             Action::Remembered(Ok(kept)) => {
+                self.settings_in_file = kept.clone();
                 self.settings = kept.settings;
                 self.limits.restore(kept.limits);
             }
             Action::Remembered(Err(error)) => self.error = Some(error),
             Action::SettingsStored(result) => {
-                self.settings_storing = false;
-                if let Err(error) = result {
-                    self.error = Some(error);
+                let stored = self.settings_storing.take();
+                match result {
+                    Ok(()) => self.settings_in_file = stored.unwrap_or_default(),
+                    // The next change tries to write everything again.
+                    Err(error) => self.error = Some(error),
                 }
             }
             Action::ForgetLimit(name) => {
@@ -957,14 +963,16 @@ impl State {
     /// Writes the settings when the last time is done, so that dragging a number does not write a
     /// file for every step.
     fn next_settings(&mut self) -> Option<Effect> {
-        if self.settings_storing || !mem::take(&mut self.settings_changed) {
+        if self.settings_storing.is_some() || !mem::take(&mut self.settings_changed) {
             return None;
         }
-        self.settings_storing = true;
-        Some(Effect::StoreSettings(settings::Kept {
+        let now = settings::Kept {
             settings: self.settings.clone(),
             limits: self.limits.by_name().clone(),
-        }))
+        };
+        self.settings_storing = Some(now.clone());
+        let before = self.settings_in_file.clone();
+        Some(Effect::StoreSettings(Box::new([before, now])))
     }
 
     /// The frame series that the chart shows: the one that the user has chosen, or else the first
@@ -2003,11 +2011,17 @@ pub(crate) mod tests {
         let Some(Effect::StoreSettings(kept)) = state.next_effect() else {
             panic!("the last change is lost")
         };
-        assert_eq!(kept.settings.page_height, 220.0);
+        assert_eq!(kept.map(|one| one.settings.page_height), [200.0, 220.0]);
         act(&mut state, Action::SettingsStored(Err("full".into())));
         assert!(state.error.is_some() && state.next_effect().is_none());
+        act(&mut state, height(230.0));
+        let Some(Effect::StoreSettings(kept)) = state.next_effect() else {
+            panic!("it is not tried again")
+        };
+        assert_eq!(kept.map(|one| one.settings.page_height), [200.0, 230.0]);
+        act(&mut state, Action::SettingsStored(Ok(())));
         // Nothing changes, so nothing is written.
-        act(&mut state, height(220.0));
+        act(&mut state, height(230.0));
         assert!(state.next_effect().is_none());
     }
 

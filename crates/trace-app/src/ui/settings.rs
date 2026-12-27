@@ -1,6 +1,6 @@
 //! The page with the settings. A change counts at once and is kept.
 
-use egui::{DragValue, Grid, Label, RichText, ScrollArea, Ui};
+use egui::{DragValue, Grid, Key, Label, Modifiers, RichText, ScrollArea, Ui};
 
 use super::look;
 use crate::format::duration;
@@ -112,8 +112,12 @@ fn help(ui: &mut Ui, text: &str) {
 }
 
 fn number(ui: &mut Ui, field: DragValue) {
-    ui.add_sized([64.0, 22.0], field.update_while_editing(false))
-        .on_hover_text("Click to type a number, or drag to the side");
+    let field = ui.add_sized([64.0, 22.0], field.update_while_editing(false));
+    if field.lost_focus() {
+        // Esc ends the typing, not the whole page.
+        ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    }
+    field.on_hover_text("Click to type a number, or drag to the side");
 }
 
 /// The limits that were set on the page "Limit". They count for all recordings.

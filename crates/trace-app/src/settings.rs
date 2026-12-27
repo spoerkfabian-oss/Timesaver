@@ -113,8 +113,49 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
     })
 }
 
-/// Writes the file, and its folder if needed.
-pub(crate) fn store(path: &Path, kept: &Kept) -> Result<()> {
+impl Kept {
+    /// Puts what has changed from `before` to `self` into what is in the file now. Another window
+    /// may have written it meanwhile.
+    fn merged_into(&self, before: &Self, mut file: Self) -> Self {
+        let (new, old) = (&self.settings, &before.settings);
+        let into = &mut file.settings;
+        if new.size != old.size {
+            into.size = new.size;
+        }
+        if new.live_seconds != old.live_seconds {
+            into.live_seconds = new.live_seconds;
+        }
+        if new.page_height != old.page_height {
+            into.page_height = new.page_height;
+        }
+        if new.updates != old.updates {
+            into.updates = new.updates;
+        }
+        if new.drawing_time != old.drawing_time {
+            into.drawing_time = new.drawing_time;
+        }
+        for name in before.limits.keys().chain(self.limits.keys()) {
+            match self.limits.get(name) {
+                limit if limit == before.limits.get(name) => {}
+                Some(limit) => _ = file.limits.insert(name.clone(), *limit),
+                None => _ = file.limits.remove(name),
+            }
+        }
+        file
+    }
+}
+
+/// Writes what has changed since `before`, and creates the folder if needed. A damaged file is
+/// renamed, so that nothing in it is lost.
+pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
+    let kept = match read(path) {
+        Ok(file) => now.merged_into(before, file),
+        Err(_) => {
+            fs::rename(path, path.with_extension("damaged.json"))
+                .with_context(|| format!("\"{}\"", path.display()))?;
+            now.clone()
+        }
+    };
     let settings = &kept.settings;
     let values = json!({
         "size": settings.size,
@@ -158,10 +199,35 @@ mod tests {
             },
             limits: BTreeMap::from([("Audio \"Block\" ü".to_owned(), 5_333_333)]),
         };
-        store(&path, &kept).unwrap();
+        store(&path, &Kept::default(), &kept).unwrap();
         assert_eq!(read(&path).unwrap(), kept);
-        store(&path, &Kept::default()).unwrap();
+        store(&path, &kept, &Kept::default()).unwrap();
         assert_eq!(read(&path).unwrap(), Kept::default());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn two_windows_keep_the_changes_of_each_other() {
+        let folder = folder("two-windows");
+        let path = folder.join("settings.json");
+        let start = Kept {
+            settings: Settings::default(),
+            limits: BTreeMap::from([("Frame".to_owned(), 20), ("Old".to_owned(), 1)]),
+        };
+        store(&path, &Kept::default(), &start).unwrap();
+        let mut first = start.clone();
+        first.limits.insert("Audio".to_owned(), 5);
+        first.limits.remove("Old");
+        first.settings.live_seconds = 3.0;
+        store(&path, &start, &first).unwrap();
+        let mut second = start.clone();
+        second.settings.size = 1.5;
+        second.limits.insert("Frame".to_owned(), 30);
+        store(&path, &start, &second).unwrap();
+        let both = read(&path).unwrap();
+        assert_eq!((both.settings.size, both.settings.live_seconds), (1.5, 3.0));
+        let limits = [("Audio".to_owned(), 5), ("Frame".to_owned(), 30)];
+        assert_eq!(both.limits, BTreeMap::from(limits));
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -172,6 +238,10 @@ mod tests {
         let path = folder.join("settings.json");
         fs::write(&path, "{\"size\": ").unwrap();
         assert!(read(&path).is_err());
+        store(&path, &Kept::default(), &Kept::default()).unwrap();
+        assert_eq!(read(&path).unwrap(), Kept::default());
+        let old = fs::read_to_string(folder.join("settings.damaged.json")).unwrap();
+        assert_eq!(old, "{\"size\": ");
         fs::write(
             &path,
             r#"{"size": 1e300, "live_seconds": -4, "page_height": "tall", "look_for_updates": 0,
