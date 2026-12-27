@@ -161,7 +161,14 @@ fn row(title: &str, ui: &mut Ui) {
         .anchor_size(pos2(x, row.center().y), text.size())
         .min;
     ui.painter().with_clip_rect(words).galley(at, text, color);
+}
 
+/// The buttons at the right end of the row at the top. They come after the edges, which would
+/// keep the clicks in the corner for themselves.
+fn buttons(ui: &mut Ui) {
+    let maximized = is_maximized(ui);
+    let window = ui.ctx().content_rect();
+    let split = window.right() - 3.0 * BUTTON;
     let full = if maximized { "Restore" } else { "Maximize" };
     let buttons = [
         (
@@ -178,9 +185,9 @@ fn row(title: &str, ui: &mut Ui) {
     ];
     for (i, (kind, name, command)) in buttons.into_iter().enumerate() {
         let left = split + i as f32 * BUTTON;
-        let rect = Rect::from_min_size(pos2(left, row.top()), vec2(BUTTON, row.height()));
+        let rect = Rect::from_min_size(pos2(left, window.top()), vec2(BUTTON, HEIGHT));
         if button(ui, rect, kind, name).clicked() {
-            ctx.send_viewport_cmd(command);
+            ui.ctx().send_viewport_cmd(command);
         }
     }
 }
@@ -238,19 +245,32 @@ fn edges(r: Rect) -> [(ResizeDirection, CursorIcon, Rect); 8] {
     ]
 }
 
-/// Lets the mouse change the window's size at its edges and draws a thin line around it.
-/// Call it after everything else: the edges lie on top.
+/// The parts of the frame that lie on top of everything else. Call it last.
 pub(super) fn frame(ui: &mut Ui) {
+    resize(ui);
+    buttons(ui);
+}
+
+/// Lets the mouse change the window's size at its edges and draws a thin line around it.
+fn resize(ui: &mut Ui) {
     if is_maximized(ui) || ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
         return;
     }
     let window = ui.ctx().content_rect();
     let near = |p: Pos2| !window.shrink(EDGE).contains(p);
     // Corners only reach as far inwards as the edges do: the rest belongs to the content.
-    if ui.input(|i| i.pointer.latest_pos().is_some_and(near)) {
+    // A fast mouse has left the edge before the drag begins.
+    let used = ui.input(|i| {
+        let pointer = &i.pointer;
+        pointer.latest_pos().is_some_and(near) || pointer.press_origin().is_some_and(near)
+    });
+    if used {
         for (i, (direction, cursor, zone)) in edges(window).into_iter().enumerate() {
             let id = ui.scope_id().with(("window edge", i));
-            let resp = ui.interact(zone, id, Sense::drag()).on_hover_cursor(cursor);
+            // Only dragging would begin with the press, before it can become a click on a button.
+            let resp = ui
+                .interact(zone, id, Sense::click_and_drag())
+                .on_hover_cursor(cursor);
             if resp.drag_started_by(PointerButton::Primary) {
                 hand_over(ui.ctx(), ViewportCommand::BeginResize(direction));
             }

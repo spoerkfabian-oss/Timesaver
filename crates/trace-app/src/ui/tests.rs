@@ -1343,6 +1343,15 @@ fn the_window_has_its_own_title_bar() {
         click_button(&mut program, name);
         assert_eq!(std::mem::take(&mut program.commands), [command]);
     }
+    // The corner still closes, and a drag there changes the size.
+    let corner = pos2(WIDTH - 1.0, 1.0);
+    program.click(corner, 1);
+    let commands = std::mem::take(&mut program.commands);
+    assert_eq!(commands, [Command::Close]);
+    program.drag(corner, corner + vec2(-50.0, 50.0));
+    let commands = std::mem::take(&mut program.commands);
+    let north_east = egui::ResizeDirection::NorthEast;
+    assert_eq!(commands, [Command::BeginResize(north_east)]);
     program.click(pos2(200.0, title), 2);
     let commands = std::mem::take(&mut program.commands);
     assert_eq!(commands, [Command::Maximized(true)]);
