@@ -17,6 +17,8 @@ pub(crate) const SIZE: RangeInclusive<f32> = 0.5..=3.0;
 pub(crate) const LIVE_SECONDS: RangeInclusive<f64> = 0.01..=60.0;
 /// Height of the pages below the timeline.
 pub(crate) const PAGE_HEIGHT: RangeInclusive<f32> = 120.0..=1000.0;
+/// Height of a bar in the timeline.
+pub(crate) const BAR_HEIGHT: RangeInclusive<f64> = 6.0..=60.0;
 /// Our own file is much smaller. Something larger is not a list of settings.
 const MAX_BYTES: u64 = 1 << 20;
 
@@ -25,6 +27,7 @@ pub(crate) struct Settings {
     pub(crate) size: f32,
     pub(crate) live_seconds: f64,
     pub(crate) page_height: f32,
+    pub(crate) bar_height: f64,
     /// Look for a newer version when the program starts.
     pub(crate) updates: bool,
     /// Show at the top how long drawing takes.
@@ -37,6 +40,7 @@ impl Default for Settings {
             size: 1.0,
             live_seconds: 1.0,
             page_height: 240.0,
+            bar_height: 20.0,
             updates: true,
             drawing_time: true,
         }
@@ -54,6 +58,9 @@ impl Settings {
             page_height: self
                 .page_height
                 .clamp(*PAGE_HEIGHT.start(), *PAGE_HEIGHT.end()),
+            bar_height: self
+                .bar_height
+                .clamp(*BAR_HEIGHT.start(), *BAR_HEIGHT.end()),
             ..self
         }
     }
@@ -100,6 +107,7 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
         size: number("size").map_or(normal.size, |size| size as f32),
         live_seconds: number("live_seconds").unwrap_or(normal.live_seconds),
         page_height: number("page_height").map_or(normal.page_height, |height| height as f32),
+        bar_height: number("bar_height").unwrap_or(normal.bar_height),
         updates: switch("look_for_updates").unwrap_or(normal.updates),
         drawing_time: switch("show_drawing_time").unwrap_or(normal.drawing_time),
     };
@@ -127,6 +135,9 @@ impl Kept {
         }
         if new.page_height != old.page_height {
             into.page_height = new.page_height;
+        }
+        if new.bar_height != old.bar_height {
+            into.bar_height = new.bar_height;
         }
         if new.updates != old.updates {
             into.updates = new.updates;
@@ -161,6 +172,7 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
         "size": settings.size,
         "live_seconds": settings.live_seconds,
         "page_height": settings.page_height,
+        "bar_height": settings.bar_height,
         "look_for_updates": settings.updates,
         "show_drawing_time": settings.drawing_time,
         "limits_ns": kept.limits,
@@ -194,6 +206,7 @@ mod tests {
                 size: 1.25,
                 live_seconds: 2.5,
                 page_height: 300.0,
+                bar_height: 27.5,
                 updates: false,
                 drawing_time: false,
             },

@@ -13,8 +13,6 @@ use crate::format::one_line;
 use crate::markers::Markers;
 use crate::recording::Recording;
 
-/// Height of one lane of zones.
-pub(crate) const LANE_HEIGHT: f64 = 20.0;
 /// Height of the line with the name of a thread or counter.
 pub(crate) const TITLE_HEIGHT: f64 = 22.0;
 /// Height of the strip that shows the frames of a thread.
@@ -52,8 +50,8 @@ pub(crate) struct Document {
     /// For each frame series; `None` without a complete frame.
     pub(crate) frames: Vec<Option<FrameIndex>>,
     rows: Vec<Row>,
-    /// Height of all rows together.
-    pub(crate) height: f64,
+    /// Where the next row would be.
+    end: Place,
     /// The bytes of a live recording, to save it. `None` for an opened trace and the demo.
     pub(crate) recording: Option<Recording>,
     /// The markers that were kept with the opened file, or an error text. The state has the current
@@ -87,9 +85,28 @@ pub(crate) enum Content {
 /// A row of the timeline.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Row {
-    /// Distance from the top of the first row.
-    pub(crate) top: f64,
+    place: Place,
     pub(crate) content: Content,
+}
+
+impl Row {
+    /// Distance from the top of the first row, if a lane of zones is this high.
+    pub(crate) fn top(&self, lane: f64) -> f64 {
+        self.place.top(lane)
+    }
+}
+
+/// What is above something. The user chooses the height of a lane, so lanes are counted.
+#[derive(Clone, Copy, Debug, Default)]
+struct Place {
+    lanes: usize,
+    rest: f64,
+}
+
+impl Place {
+    fn top(self, lane: f64) -> f64 {
+        self.lanes as f64 * lane + self.rest
+    }
 }
 
 /// Name and build of a program, for the user.
@@ -112,21 +129,22 @@ impl Document {
             first_series.entry(series.thread).or_insert(position);
         }
         let mut rows = Vec::new();
-        let mut height = 0.0;
+        let mut place = Place::default();
         for (index, (thread, lanes)) in trace.threads.iter().zip(&lanes).enumerate() {
             rows.push(Row {
-                top: height,
+                place,
                 content: Content::Thread(index),
             });
             let frames = first_series.get(&thread.id).map_or(0.0, |_| FRAMES_HEIGHT);
-            height += TITLE_HEIGHT + frames + lanes.depths() as f64 * LANE_HEIGHT + GAP;
+            place.lanes += lanes.depths();
+            place.rest += TITLE_HEIGHT + frames + GAP;
         }
         for index in 0..trace.counters.len() {
             rows.push(Row {
-                top: height,
+                place,
                 content: Content::Counter(index),
             });
-            height += TITLE_HEIGHT + CURVE_HEIGHT + GAP;
+            place.rest += TITLE_HEIGHT + CURVE_HEIGHT + GAP;
         }
         Self {
             title,
@@ -145,26 +163,31 @@ impl Document {
             lanes,
             first_series,
             rows,
-            height,
+            end: place,
             recording: None,
             markers: Ok(Markers::default()),
         }
     }
 
+    /// Height of all rows together, if a lane of zones is this high.
+    pub(crate) fn height(&self, lane: f64) -> f64 {
+        self.end.top(lane)
+    }
+
     /// The rows that touch the stretch from `top` to `bottom`.
-    pub(crate) fn rows_between(&self, top: f64, bottom: f64) -> &[Row] {
-        let first = self.rows.partition_point(|row| row.top <= top);
-        let end = self.rows.partition_point(|row| row.top < bottom);
+    pub(crate) fn rows_between(&self, top: f64, bottom: f64, lane: f64) -> &[Row] {
+        let first = self.rows.partition_point(|row| row.top(lane) <= top);
+        let end = self.rows.partition_point(|row| row.top(lane) < bottom);
         self.rows.get(first.saturating_sub(1)..end).unwrap_or(&[])
     }
 
     /// The distance of a zone's lane from the top of the first row.
-    pub(crate) fn top_of(&self, id: ZoneId) -> Option<f64> {
+    pub(crate) fn top_of(&self, id: ZoneId, lane: f64) -> Option<f64> {
         let (thread, zone) = self.zone(id)?;
         // The threads are the first rows.
         let row = self.rows.get(self.trace.thread_position(id.thread)?)?;
         let frames = self.series_of(thread.id).map_or(0.0, |_| FRAMES_HEIGHT);
-        Some(row.top + TITLE_HEIGHT + frames + f64::from(zone.depth) * LANE_HEIGHT)
+        Some(row.top(lane) + TITLE_HEIGHT + frames + f64::from(zone.depth) * lane)
     }
 
     /// How to show a name.
@@ -251,19 +274,22 @@ pub(crate) mod tests {
     fn rows_are_found_by_height() {
         let document = demo();
         let contents = |top, bottom| -> Vec<_> {
-            let rows = document.rows_between(top, bottom).iter();
+            let rows = document.rows_between(top, bottom, 20.0).iter();
             rows.map(|row| row.content).collect()
         };
         assert_eq!(contents(0.0, 1.0), [Content::Thread(0)]);
         // Render has a title, a frame strip and three lanes.
-        let physics = TITLE_HEIGHT + FRAMES_HEIGHT + 3.0 * LANE_HEIGHT + GAP;
+        let physics = TITLE_HEIGHT + FRAMES_HEIGHT + 3.0 * 20.0 + GAP;
         assert_eq!(contents(physics, physics + 1.0), [Content::Thread(1)]);
         assert_eq!(
             contents(physics - 1.0, physics + 1.0),
             [Content::Thread(0), Content::Thread(1)]
         );
         assert_eq!(contents(0.0, 1e9).len(), 6);
-        assert_eq!(contents(document.height - 1.0, 1e9), [Content::Counter(2)]);
+        assert_eq!(
+            contents(document.height(20.0) - 1.0, 1e9),
+            [Content::Counter(2)]
+        );
     }
 
     #[test]

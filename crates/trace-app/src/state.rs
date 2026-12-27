@@ -10,7 +10,7 @@ use trace_core::search::Hits;
 use trace_format::{Timestamp, ZoneId};
 
 use crate::analysis::{Analysis, FrameRef, Question, Tab};
-use crate::document::{Document, LANE_HEIGHT};
+use crate::document::Document;
 use crate::limits;
 use crate::loading::Source;
 use crate::markers::{MAX_MARKERS, Marker, Markers, clean_name, file_for};
@@ -517,6 +517,12 @@ impl State {
                 if settings != self.settings {
                     let span = settings.live_seconds * NS_PER_SECOND;
                     let new_span = settings.live_seconds != self.settings.live_seconds;
+                    if let Some(document) = &self.document {
+                        // About the same rows stay in view.
+                        let before = document.height(self.settings.bar_height);
+                        let after = document.height(settings.bar_height);
+                        self.scroll *= after / before.max(1.0);
+                    }
                     self.settings = settings;
                     self.settings_changed = true;
                     // While looking at something else, it counts from the next "Follow" on.
@@ -836,7 +842,10 @@ impl State {
             }
         }
         self.view = self.view.limited(self.limits());
-        let content = self.document.as_ref().map_or(0.0, |doc| doc.height);
+        let content = self
+            .document
+            .as_ref()
+            .map_or(0.0, |doc| doc.height(self.settings.bar_height));
         self.scroll = self.scroll.clamp(0.0, (content - self.height).max(0.0));
         None
     }
@@ -860,11 +869,16 @@ impl State {
     /// Pins a zone and scrolls to its lane.
     fn pin_visibly(&mut self, id: ZoneId) {
         self.pinned = Some(id);
-        let Some(top) = self.document.as_ref().and_then(|doc| doc.top_of(id)) else {
+        let Some(top) = self
+            .document
+            .as_ref()
+            .and_then(|doc| doc.top_of(id, self.settings.bar_height))
+        else {
             return;
         };
         // The ruler covers a part of the timeline, so keep some distance from the edges.
-        let hidden = top < self.scroll || top + 3.0 * LANE_HEIGHT > self.scroll + self.height;
+        let hidden =
+            top < self.scroll || top + 3.0 * self.settings.bar_height > self.scroll + self.height;
         if hidden {
             self.scroll = top - self.height / 2.0;
         }
@@ -1505,7 +1519,12 @@ pub(crate) mod tests {
         };
         act(&mut state, Action::Reveal(audio));
         assert_eq!(state.pinned, Some(audio));
-        let top = state.document.as_ref().unwrap().top_of(audio).unwrap();
+        let top = state
+            .document
+            .as_ref()
+            .unwrap()
+            .top_of(audio, 20.0)
+            .unwrap();
         // Two threads with title, frames, three and two lanes, then the title, frames and a lane.
         assert_eq!(top, 106.0 + 70.0 + 58.0);
         assert_eq!(state.scroll, top - 50.0);
@@ -2388,7 +2407,7 @@ pub(crate) mod tests {
     #[test]
     fn scrolling_stops_at_both_ends() {
         let mut state = with_demo();
-        let height = state.document.as_ref().unwrap().height;
+        let height = state.document.as_ref().unwrap().height(20.0);
         act(
             &mut state,
             Action::Resize {

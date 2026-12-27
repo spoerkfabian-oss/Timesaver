@@ -5,7 +5,7 @@ use trace_format::{
     Chunk, Ending, Event, EventBlock, EventKind, StringDef, StringId, ThreadId, Timestamp, ZoneId,
 };
 
-use crate::document::{Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
+use crate::document::{Document, FRAMES_HEIGHT, TITLE_HEIGHT};
 use crate::headless::{Headless, wheel};
 use crate::output::tests::Folder;
 use crate::recordings::tests::leave;
@@ -50,7 +50,8 @@ fn middle(program: &Headless, id: ZoneId) -> Pos2 {
     let state = state(program);
     let (_, zone) = document(program).zone(id).unwrap();
     let x = (state.view.x_of(zone.start) + state.view.x_of(zone.end)) / 2.0;
-    let lane = TITLE_HEIGHT + FRAMES_HEIGHT + (f64::from(zone.depth) + 0.5) * LANE_HEIGHT;
+    let lane =
+        TITLE_HEIGHT + FRAMES_HEIGHT + (f64::from(zone.depth) + 0.5) * state.settings.bar_height;
     let top = f64::from(program.height() - super::details::HEIGHT) - state.height;
     pos2(x as f32, (top + lane - state.scroll) as f32)
 }
@@ -239,7 +240,7 @@ pub(super) fn with_zones(name: &str, zones: &[(u64, u64)]) -> Headless {
 /// The middle of the first lane of a trace without frames.
 fn first_lane(program: &Headless) -> f32 {
     let top = f64::from(program.height() - super::details::HEIGHT) - state(program).height;
-    (top + TITLE_HEIGHT + LANE_HEIGHT / 2.0) as f32
+    (top + TITLE_HEIGHT + state(program).settings.bar_height / 2.0) as f32
 }
 
 #[test]
@@ -1206,5 +1207,22 @@ fn the_search_for_updates_can_be_switched_off() {
         program.app.start_updates();
         let checking = matches!(state(&program).updates.step, Step::Checking { .. });
         assert_eq!(checking, updates);
+    }
+}
+
+#[test]
+fn bars_have_the_chosen_height() {
+    let mut program = with_demo();
+    let zone = render_zone(&program, "Shadows");
+    for height in [12.0, 45.0] {
+        program.app.act(Action::Set(crate::settings::Settings {
+            bar_height: height,
+            ..Default::default()
+        }));
+        program.input([]);
+        // The click finds the bar at its new place.
+        program.click(middle(&program, zone), 1);
+        assert_eq!(state(&program).pinned, Some(zone));
+        program.key(Modifiers::NONE, Key::Escape);
     }
 }

@@ -79,4 +79,5 @@ Chosen by the owner on 2026-12-26.
 - [x] A page to learn from, built like a small book, with everything important
 - [x] A page with settings that are kept: size of everything, time in the live view, height of the pages, updates at
       the start, limits for frames
-- [ ] Further settings: a light look, and higher or lower bars in the timeline
+- [x] The height of the bars in the timeline is a setting
+- [ ] A light look (needs a second set of colours)

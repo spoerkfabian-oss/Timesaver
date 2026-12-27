@@ -4,7 +4,7 @@ use egui::{DragValue, Grid, Key, Label, Modifiers, RichText, ScrollArea, Ui};
 
 use super::look;
 use crate::format::duration;
-use crate::settings::{LIVE_SECONDS, PAGE_HEIGHT, SIZE, Settings};
+use crate::settings::{BAR_HEIGHT, LIVE_SECONDS, PAGE_HEIGHT, SIZE, Settings};
 use crate::state::{Action, State};
 
 /// Longer names are cut off.
@@ -92,6 +92,25 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
             }
         });
         help(ui, "Top 10, Flame graph, Markers and the others");
+        ui.end_row();
+
+        ui.label("Height of the bars");
+        ui.horizontal(|ui| {
+            number(
+                ui,
+                DragValue::new(&mut new.bar_height)
+                    .range(BAR_HEIGHT)
+                    .speed(0.2)
+                    .max_decimals(0),
+            );
+            for (name, height) in [("Flat", 12.0), ("Usual", 20.0), ("Tall", 30.0)] {
+                ui.selectable_value(&mut new.bar_height, height, name);
+            }
+        });
+        help(
+            ui,
+            "Flat bars show more at once. Below 14 they have no names",
+        );
         ui.end_row();
 
         ui.label("At the start");

@@ -11,7 +11,7 @@ use trace_format::Timestamp;
 
 use super::details;
 use super::look::{AREA, LINE, RAISED, SELECTED, TEXT, small_font};
-use crate::document::{CURVE_HEIGHT, Content, Document, FRAMES_HEIGHT, LANE_HEIGHT, TITLE_HEIGHT};
+use crate::document::{CURVE_HEIGHT, Content, Document, FRAMES_HEIGHT, TITLE_HEIGHT};
 use crate::format::{duration, value};
 use crate::markers::Marker;
 use crate::state::{Action, State};
@@ -27,6 +27,8 @@ const MIN_HIT: f32 = 2.0;
 const FADED: f32 = 0.75;
 /// Bars narrower than this have no text.
 const MIN_LABEL: f32 = 40.0;
+/// Bars lower than this have no text either.
+const MIN_LABEL_HEIGHT: f32 = 14.0;
 /// Frame lines closer than this would only make everything grey.
 const MIN_FRAME_LINE: f64 = 4.0;
 
@@ -64,9 +66,10 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         draw_frame_lines(&canvas, series);
     }
     let mut hovered = None;
-    for row in document.rows_between(state.scroll, state.scroll + size.1) {
+    let lane = state.settings.bar_height;
+    for row in document.rows_between(state.scroll, state.scroll + size.1, lane) {
         // The difference is small, even if there are millions of rows.
-        let top = area.top() + (row.top - state.scroll) as f32;
+        let top = area.top() + (row.top(lane) - state.scroll) as f32;
         match row.content {
             Content::Thread(index) => {
                 let thread = &document.trace.threads[index];
@@ -261,7 +264,7 @@ fn draw_lanes(
     hits: Option<(&Hits, &Lanes)>,
     top: f32,
 ) -> Option<Bar> {
-    let height = LANE_HEIGHT as f32;
+    let height = state.settings.bar_height as f32;
     // Only the visible lanes; there can be very many.
     let lane_at = |y: f32| ((y - top) / height).max(0.0) as usize;
     let first = lane_at(canvas.area.top());
@@ -290,7 +293,7 @@ fn draw_lanes(
             } else if bar.count > 1 {
                 color = color.lerp_to_gamma(AREA, 0.35);
             }
-            if bar.count == 1 && rect.width() >= MIN_LABEL {
+            if bar.count == 1 && rect.width() >= MIN_LABEL && height >= MIN_LABEL_HEIGHT {
                 let on_bar = color::text_on(color);
                 let text = if faded {
                     on_bar.lerp_to_gamma(color, 0.5)

@@ -77,7 +77,7 @@ Click "Help", then "Learn Timesaver", or press F1. A short book opens in the win
 drawings, from the first steps to all keys. The arrow keys turn the pages, Esc closes it.
 
 ### Settings
-Click "Settings" to change the size of everything, how much time the live view shows, the height of the pages at the
+Click "Settings" to change the size of everything, how much time the live view shows, the height of the bars and of the pages at the
 bottom, and whether to look for a new version at the start. Limits for frames are kept as well. The file is
 `%APPDATA%\Timesaver\settings.json` on Windows and `~/.config/timesaver/settings.json` on Linux.
 
