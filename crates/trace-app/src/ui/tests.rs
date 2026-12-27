@@ -1139,7 +1139,7 @@ fn settings_count_at_once_and_after_the_next_start() {
     let _ = std::fs::remove_dir_all(&folder);
     let file = folder.join("settings.json");
     let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
-    program.app.remember(file.clone());
+    program.app.remember(file.clone(), &program.ctx);
     click_button(&mut program, "Load demo");
     program.wait();
     click_button(&mut program, "Limit");
@@ -1148,6 +1148,7 @@ fn settings_count_at_once_and_after_the_next_start() {
     click_button(&mut program, "Settings");
     click_button(&mut program, "Larger");
     click_button(&mut program, "High");
+    click_button(&mut program, "Light");
     click_button(&mut program, "Larger");
     assert_eq!(program.ctx.zoom_factor(), 1.2);
     // The key of the window itself counts as well.
@@ -1161,7 +1162,10 @@ fn settings_count_at_once_and_after_the_next_start() {
     drop(program);
 
     let mut again = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
-    again.app.remember(file);
+    again.app.remember(file, &again.ctx);
+    // Already before the first picture.
+    let look = again.ctx.options(|options| options.theme_preference);
+    assert_eq!(look, egui::ThemePreference::Light);
     again.frame(Vec::new(), None);
     again.frame(Vec::new(), None);
     assert_eq!(state(&again).settings, settings);

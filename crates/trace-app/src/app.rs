@@ -35,16 +35,7 @@ impl App {
             self.act(action);
         }
         self.agree_on_size(ui.ctx());
-        let look = match self.state.settings.look {
-            Look::Dark => ThemePreference::Dark,
-            Look::Light => ThemePreference::Light,
-            Look::System => ThemePreference::System,
-        };
-        if ui.ctx().options(|options| options.theme_preference) != look {
-            ui.ctx().set_theme(look);
-            // This picture still has the old look.
-            ui.ctx().request_repaint();
-        }
+        self.agree_on_look(ui.ctx());
         let dropped = ui.input(|input| input.raw.dropped_files.first().cloned());
         if let Some(file) = dropped {
             self.open(file.path().to_owned());
@@ -57,7 +48,7 @@ impl App {
     }
 
     /// Keeps the settings in this file from now on, and takes over what it contains.
-    pub(crate) fn remember(&mut self, file: PathBuf) {
+    pub(crate) fn remember(&mut self, file: PathBuf, ctx: &Context) {
         let kept = settings::read(&file).map_err(|error| {
             format!(
                 "The settings in \"{}\" could not be read ({error:#}). All are as at the first \
@@ -67,6 +58,21 @@ impl App {
         });
         self.loader.settings = Some(file);
         self.act(Action::Remembered(kept));
+        // Before the first picture, which would flash in the other look.
+        self.agree_on_look(ctx);
+    }
+
+    fn agree_on_look(&self, ctx: &Context) {
+        let look = match self.state.settings.look {
+            Look::Dark => ThemePreference::Dark,
+            Look::Light => ThemePreference::Light,
+            Look::System => ThemePreference::System,
+        };
+        if ctx.options(|options| options.theme_preference) != look {
+            ctx.set_theme(look);
+            // A picture that is being drawn still has the old look.
+            ctx.request_repaint();
+        }
     }
 
     /// Ctrl with + and - changes the size without asking us, so both sides are compared.

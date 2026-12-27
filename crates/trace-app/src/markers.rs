@@ -14,7 +14,7 @@ use crate::format::duration;
 use crate::output;
 
 /// Bright, so that they stand out from the muted zones.
-const PALETTE: [Color32; 6] = [
+pub(crate) const PALETTE: [Color32; 6] = [
     Color32::from_rgb(255, 210, 80),
     Color32::from_rgb(90, 200, 250),
     Color32::from_rgb(240, 110, 170),

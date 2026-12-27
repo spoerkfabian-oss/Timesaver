@@ -140,3 +140,4 @@
   boxes in the code, and a test checks that every button it names exists. When a button changes, change the book too.
   Settings are kept in one JSON file; only what a window has changed goes into it, so two windows do not undo each other. It is written one time after the other, so dragging a number writes few files.
   All colours are in `ui/look`, once for a dark and once for a light ground; a test checks that texts can be read.
+  "Like the system" is only offered on Windows, because winit does not know the look of a Linux desktop.

@@ -38,7 +38,7 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
             }
             // After opening, which would remove a message about damaged settings.
             if let Some(file) = settings::file() {
-                app.remember(file);
+                app.remember(file, &creation.egui_ctx);
             }
             app.start_updates();
             Ok(Box::new(Window(app)))

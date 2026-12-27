@@ -115,7 +115,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
             ui,
             columns,
             "Look",
-            "\u{201c}Like the system\u{201d} follows Windows or Linux",
+            "Light is easier to read in bright rooms",
         );
         ui.horizontal(|ui| {
             for (name, look) in [
@@ -123,7 +123,10 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
                 ("Light", Look::Light),
                 ("Like the system", Look::System),
             ] {
-                ui.selectable_value(&mut new.look, look, name);
+                // On Linux, the window is not told what the system looks like.
+                if look != Look::System || cfg!(windows) {
+                    ui.selectable_value(&mut new.look, look, name);
+                }
             }
         });
         ui.end_row();

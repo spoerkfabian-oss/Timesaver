@@ -26,7 +26,6 @@ enum Paint {
 const RAISED: Paint = Paint::Of(|colors| colors.raised);
 const SELECTED: Paint = Paint::Of(|colors| colors.selected);
 const ACCENT_QUIET: Paint = Paint::Of(|colors| colors.accent_quiet);
-const HIGHLIGHT: Paint = Paint::Of(|colors| colors.highlight);
 const GOOD: Paint = Paint::Of(|colors| colors.good);
 const BAD: Paint = Paint::Of(|colors| colors.bad);
 const TEXT: Paint = Paint::Of(|colors| colors.text);
@@ -88,6 +87,7 @@ const ORANGE: Paint = Paint::Always(Color32::from_rgb(196, 125, 116));
 const OLIVE: Paint = Paint::Always(Color32::from_rgb(150, 160, 84));
 const SLATE: Paint = Paint::Always(Color32::from_rgb(92, 104, 118));
 const PURPLE: Paint = Paint::Always(Color32::from_rgb(134, 117, 190));
+const YELLOW: Paint = Paint::Always(Color32::from_rgb(255, 210, 80));
 const SKY: Paint = Paint::Always(Color32::from_rgb(90, 200, 250));
 
 pub(super) const TIMELINE: Picture = Picture {
@@ -156,8 +156,8 @@ pub(super) const MARKER: Picture = Picture {
         bar([10.0, 30.0, 150.0, 19.0], PINK, "Render"),
         bar([170.0, 30.0, 330.0, 19.0], PINK, "Render"),
         bar([180.0, 50.0, 300.0, 19.0], ORANGE, "Load Texture"),
-        bar([60.0, 0.0, 1.0, 94.0], HIGHLIGHT, ""),
-        bar([60.0, 0.0, 80.0, 20.0], HIGHLIGHT, "Level begins"),
+        bar([60.0, 0.0, 1.0, 94.0], YELLOW, ""),
+        bar([60.0, 0.0, 80.0, 20.0], YELLOW, "Level begins"),
         bar([180.0, 0.0, 300.0, 20.0], SELECTED, ""),
         bar([180.0, 0.0, 1.0, 94.0], SKY, ""),
         bar([480.0, 0.0, 1.0, 94.0], SKY, ""),

@@ -44,6 +44,8 @@ pub(super) struct Colors {
     pub(super) visible: Color32,
     /// Over everything in the marked time.
     pub(super) marked: Color32,
+    /// How far the lines of the markers go towards `strong`, because their colours are bright.
+    pub(super) marker_shade: f32,
     /// Every other frame has the second one.
     pub(super) frames: [Color32; 2],
     /// Buttons: as they are, under the mouse, pressed, and with an open menu.
@@ -72,6 +74,7 @@ pub(super) static DARK: Colors = Colors {
     bad: Color32::from_rgb(240, 90, 80),
     visible: Color32::from_gray(48),
     marked: Color32::from_rgba_premultiplied(14, 14, 14, 14),
+    marker_shade: 0.0,
     frames: [Color32::from_gray(62), Color32::from_gray(50)],
     buttons: [
         Color32::from_gray(43),
@@ -102,6 +105,7 @@ pub(super) static LIGHT: Colors = Colors {
     bad: Color32::from_rgb(188, 32, 24),
     visible: Color32::from_gray(222),
     marked: Color32::from_black_alpha(22),
+    marker_shade: 0.4,
     frames: [Color32::from_gray(203), Color32::from_gray(214)],
     buttons: [
         Color32::from_gray(219),
@@ -318,6 +322,10 @@ mod tests {
             }
             assert!(contrast(colors.on_selected, colors.selected) >= 4.5);
             assert!(contrast(colors.strong, colors.selected) >= 4.5);
+            for color in crate::markers::PALETTE {
+                let line = color.lerp_to_gamma(colors.strong, colors.marker_shade);
+                assert!(contrast(line, colors.area) >= 3.0, "{line:?}");
+            }
             // A spike is seen among the others, and all of them on their ground.
             assert!(contrast(colors.accent_quiet, colors.sunken) >= 2.0);
             assert!(contrast(colors.bad, colors.accent_quiet) >= 1.5);

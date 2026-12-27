@@ -517,11 +517,13 @@ fn draw_markers(markers: &[Marker], canvas: &Canvas, painter: &Painter, ruler: R
     let mut markers = markers.iter().filter(visible).peekable();
     while let Some(marker) = markers.next() {
         let (left, right) = (canvas.x(marker.range.start), canvas.x(marker.range.end));
-        let stroke = Stroke::new(1.0, marker.color);
+        let (strong, shade) = (canvas.colors.strong, canvas.colors.marker_shade);
+        let line = marker.color.lerp_to_gamma(strong, shade);
+        let stroke = Stroke::new(1.0, line);
         painter.vline(left, whole.y_range(), stroke);
         if marker.range.duration() > 0 {
             let below = Rect::from_x_y_ranges(left..=right, canvas.area.y_range());
-            painter.rect_filled(below, 0.0, marker.color.gamma_multiply(MARKER_GROUND));
+            painter.rect_filled(below, 0.0, line.gamma_multiply(MARKER_GROUND));
             painter.vline(right, whole.y_range(), stroke);
         }
         // The name goes on until the next marker begins.
