@@ -19,7 +19,7 @@ const FRAME_ZONES: usize = 3;
 /// Zones deeper than this are not measured. No real program needs that many.
 const MAX_DEPTH: usize = 1_000;
 /// So many threads are kept apart. A program that starts new ones for days has more.
-const MAX_THREADS: usize = 256;
+const MAX_THREADS: usize = 1_000;
 /// Every doubling of the duration has this many steps, as a power of two.
 const STEP_BITS: u32 = 5;
 const STEPS: usize = 1 << STEP_BITS;

@@ -135,13 +135,16 @@ pub(crate) fn listen(
     // Without the lock, it still works while there is no collector.
     let wish = signals.and_then(|signals| signals.want_live().ok());
     let start = Instant::now();
+    // It lets go soon. Waiting for anything else would only hold up the window.
+    let collector_has_port = || wish.is_some() && signals.is_some_and(Signals::collector_has_port);
     loop {
+        // Before and after, because it may let go in between.
+        let before = collector_has_port();
         // Only this computer may connect: traces show what a program does.
         match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
             Ok(listener) => return Ok((listener, wish)),
             Err(error) => {
-                // It lets go soon. Waiting for anything else would only hold up the window.
-                let collector = wish.is_some() && signals.is_some_and(Signals::collector_has_port);
+                let collector = before || collector_has_port();
                 if !collector || start.elapsed() > PATIENCE {
                     return Err(error);
                 }
