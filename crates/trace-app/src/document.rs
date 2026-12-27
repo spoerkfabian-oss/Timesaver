@@ -181,6 +181,26 @@ impl Document {
         self.rows.get(first.saturating_sub(1)..end).unwrap_or(&[])
     }
 
+    /// Where the thing at the distance `top` goes when lanes change their height from `old` to `new`.
+    pub(crate) fn moved(&self, top: f64, old: f64, new: f64) -> f64 {
+        let Some(row) = self.rows_between(top, top + 1.0, old).first() else {
+            return top;
+        };
+        let (head, lanes) = match row.content {
+            Content::Thread(index) => {
+                let lanes = self.lanes.get(index).map_or(0, Lanes::depths);
+                let thread = self.trace.threads.get(index);
+                let frames = thread.and_then(|thread| self.series_of(thread.id));
+                let frames = frames.map_or(0.0, |_| FRAMES_HEIGHT);
+                (TITLE_HEIGHT + frames, lanes as f64)
+            }
+            Content::Counter(_) => (TITLE_HEIGHT + CURVE_HEIGHT, 0.0),
+        };
+        let inside = top - row.top(old);
+        let above = ((inside - head) / old).clamp(0.0, lanes);
+        row.top(new) + inside + above * (new - old)
+    }
+
     /// The distance of a zone's lane from the top of the first row.
     pub(crate) fn top_of(&self, id: ZoneId, lane: f64) -> Option<f64> {
         let (thread, zone) = self.zone(id)?;

@@ -518,10 +518,9 @@ impl State {
                     let span = settings.live_seconds * NS_PER_SECOND;
                     let new_span = settings.live_seconds != self.settings.live_seconds;
                     if let Some(document) = &self.document {
-                        // About the same rows stay in view.
-                        let before = document.height(self.settings.bar_height);
-                        let after = document.height(settings.bar_height);
-                        self.scroll *= after / before.max(1.0);
+                        // What is at the top edge stays there.
+                        let (old, new) = (self.settings.bar_height, settings.bar_height);
+                        self.scroll = document.moved(self.scroll, old, new);
                     }
                     self.settings = settings;
                     self.settings_changed = true;
@@ -2007,6 +2006,37 @@ pub(crate) mod tests {
         assert_eq!(state.view, view);
         act(&mut state, Action::Follow);
         assert!((seconds(&state) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn higher_bars_leave_the_same_place_at_the_top() {
+        let mut state = with_demo();
+        act(
+            &mut state,
+            Action::Resize {
+                width: 1000.0,
+                height: 60.0,
+            },
+        );
+        let document = Arc::clone(state.document.as_ref().unwrap());
+        // A title, a bar in the middle of a thread, and a curve below all threads.
+        let audio = |lane| document.rows_between(0.0, 1e9, lane)[2].top(lane);
+        let curve = |lane| document.rows_between(0.0, 1e9, lane)[3].top(lane);
+        for place in [
+            &(|lane| audio(lane) + 5.0) as &dyn Fn(f64) -> f64,
+            &(|lane| document.top_of(ZONE, lane).unwrap() + lane / 2.0),
+            &(|lane| curve(lane) + 30.0),
+        ] {
+            state.scroll = place(20.0);
+            for bar_height in [40.0, 10.0, 20.0] {
+                let new = Settings {
+                    bar_height,
+                    ..Settings::default()
+                };
+                act(&mut state, Action::Set(new));
+                assert!((state.scroll - place(bar_height)).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]
