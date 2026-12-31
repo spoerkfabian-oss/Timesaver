@@ -67,6 +67,7 @@ pub(crate) struct Recent {
 }
 
 impl Recent {
+    /// Call [`save`](Self::save) after each chunk, which also forgets what is too old.
     pub(crate) fn add(&mut self, chunk: &Chunk) {
         match chunk {
             Chunk::Program(program) => self.program = Some(program.clone()),
@@ -101,29 +102,17 @@ impl Recent {
                     last,
                     bytes,
                 });
-                self.forget();
             }
             Chunk::End(_) => {}
         }
     }
 
+    /// Forgets what is too old or too much. Only after looking for a stutter in the newest events:
+    /// what a thread did before it hung is old by then.
     fn forget(&mut self) {
-        let needed = self.waiting.as_ref().map(|one| self.range(one).start);
-        while let Some(oldest) = self.parts.front() {
-            let is_needed = needed.is_some_and(|start| oldest.last >= start);
-            let limit = if is_needed {
-                MAX_WAITING_BYTES
-            } else {
-                MAX_BYTES
-            };
-            if self.bytes <= limit {
-                break;
-            }
-            self.bytes -= oldest.bytes.len();
-            self.parts.pop_front();
-        }
         // Looking at all of them once a second is enough.
-        if self.newest.since(self.tidied) < 1_000_000_000 {
+        let is_time = self.newest.since(self.tidied) >= 1_000_000_000;
+        if !is_time && self.bytes <= MAX_BYTES {
             return;
         }
         self.tidied = self.newest;
@@ -132,16 +121,23 @@ impl Recent {
             let last = latest.entry(part.thread).or_default();
             *last = part.last.max(*last);
         }
-        let newest = self.newest;
+        let needed = self.waiting.as_ref().map(|one| self.range(one).start);
+        let (newest, bytes) = (self.newest, &mut self.bytes);
+        // The oldest come first.
         self.parts.retain(|part| {
-            let reach = if latest.get(&part.thread) == Some(&part.last) {
-                LONGEST_HANG
+            let is_needed = needed.is_some_and(|start| part.last >= start);
+            let is_latest = latest.get(&part.thread) == Some(&part.last)
+                && newest.since(part.last) <= LONGEST_HANG;
+            let keep = if is_needed || is_latest {
+                *bytes <= MAX_WAITING_BYTES
             } else {
-                REACH
+                *bytes <= MAX_BYTES && newest.since(part.last) <= REACH
             };
-            needed.is_some_and(|start| part.last >= start) || newest.since(part.last) <= reach
+            if !keep {
+                *bytes -= part.bytes.len();
+            }
+            keep
         });
-        self.bytes = self.parts.iter().map(|part| part.bytes.len()).sum();
     }
 
     /// Remembers a stutter until what comes after it has arrived too.
@@ -155,6 +151,12 @@ impl Recent {
     /// Saves the waiting stutter if it is one of the worst, and if everything after it is there
     /// or nothing more will come. Returns whether there is a new file.
     pub(crate) fn save(&mut self, folder: &Path, ended: bool, now: SystemTime) -> Result<bool> {
+        let saved = self.save_waiting(folder, ended, now);
+        self.forget();
+        saved
+    }
+
+    fn save_waiting(&mut self, folder: &Path, ended: bool, now: SystemTime) -> Result<bool> {
         let full = self.bytes >= MAX_WAITING_BYTES;
         let complete =
             |stutter: &mut Stutter| ended || full || self.newest.since(stutter.end) >= AFTER;
@@ -440,6 +442,7 @@ pub(crate) mod tests {
                     dropped: 0,
                     events: vec![at(ms)],
                 }));
+                recent.forget();
             }
         }
     }
@@ -551,6 +554,7 @@ pub(crate) mod tests {
                 dropped: 0,
                 events: events.collect(),
             }));
+            recent.forget();
         }
     }
 
@@ -576,19 +580,51 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_long_hang_still_shows_what_hung() {
+    fn a_program_that_measures_too_much_is_saved_early() {
+        let folder = Folder::new("stutter-early");
         let mut recent = running("7", 1_000);
-        // Only the other thread goes on.
-        for ms in (1_000..41_000).step_by(100) {
-            recent.add(&Chunk::Events(EventBlock {
-                thread: ThreadId(1),
-                dropped: 0,
-                events: vec![at(ms)],
-            }));
+        recent.stuttered(stutter(900, 85));
+        recent.bytes = MAX_WAITING_BYTES;
+        assert!(recent.save(&folder.0, false, SystemTime::now()).unwrap());
+    }
+
+    #[test]
+    fn a_long_hang_still_shows_what_hung() {
+        // Alone, and while another thread goes on and sends a lot.
+        for busy in [false, true] {
+            let folder = Folder::new("stutter-hang");
+            let mut recent = running("7", 1_000);
+            let event = |ms, kind| Event {
+                time: Timestamp(ms * MS),
+                kind,
+            };
+            let send = |recent: &mut Recent, event| {
+                recent.add(&Chunk::Events(EventBlock {
+                    thread: ThreadId(1),
+                    dropped: 0,
+                    events: vec![event],
+                }));
+            };
+            let name = StringId(1);
+            send(&mut recent, event(1_000, EventKind::ZoneBegin { name }));
+            recent.forget();
+            if busy {
+                much(&mut recent, 1_000, 6_000);
+                go_on(&mut recent, 6_000, 6_100);
+                // The other one has not sent anything since.
+                recent
+                    .parts
+                    .retain(|part| part.thread.0 == 0 || part.last.0 < 6_000 * MS);
+                recent.bytes = recent.parts.iter().map(|part| part.bytes.len()).sum();
+            }
+            send(&mut recent, event(41_000, EventKind::ZoneEnd));
+            recent.stuttered(stutter(950, 40_050));
+            assert!(recent.save(&folder.0, true, SystemTime::now()).unwrap());
+            let trace = load_file(&list(&folder.0).unwrap()[0].path).unwrap();
+            let zones: Vec<_> = trace.threads.iter().flat_map(|one| &*one.zones).collect();
+            assert_eq!(zones.len(), 1, "{busy}");
+            assert_eq!(zones[0].end.since(zones[0].start), 40_000 * MS);
         }
-        let mut hanging = recent.parts.iter().filter(|part| part.thread.0 == 0);
-        assert_eq!(hanging.next().unwrap().last, Timestamp(900 * MS));
-        assert!(hanging.next().is_none());
     }
 
     #[test]

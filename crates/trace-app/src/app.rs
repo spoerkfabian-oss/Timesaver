@@ -41,7 +41,8 @@ impl App {
     /// Runs one frame of the user interface. `cpu_seconds` is how long the last one took.
     pub(crate) fn ui(&mut self, ui: &mut Ui, cpu_seconds: Option<f32>) {
         // The live view must not show itself: every picture would make another one necessary.
-        let wanted = self.state.settings.measure_itself && self.state.live.is_none();
+        let is_on = self.state.measuring == Some(true) && self.state.settings.measure_itself;
+        let wanted = is_on && self.state.live.is_none();
         self.own.agree(wanted);
         self.picture(ui, cpu_seconds);
         if let Some(seconds) = cpu_seconds {

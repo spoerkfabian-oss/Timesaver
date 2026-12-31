@@ -56,7 +56,12 @@ pub(crate) fn start() -> io::Result<()> {
     let mut command = Command::new(program()?);
     command.arg("--collect");
     command.stdin(Stdio::null()).stdout(Stdio::null());
-    command.stderr(Stdio::null()).spawn().map(drop)
+    let mut child = command.stderr(Stdio::null()).spawn()?;
+    // Linux keeps something of a program that has ended until somebody asks how it went.
+    thread::Builder::new()
+        .name("collector".to_owned())
+        .spawn(move || child.wait())?;
+    Ok(())
 }
 
 fn signals() -> Result<Signals> {

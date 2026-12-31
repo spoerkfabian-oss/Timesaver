@@ -50,6 +50,8 @@ impl Signals {
         for _ in 0..ATTEMPTS {
             match file.try_lock() {
                 Ok(()) => return Ok(Some(file)),
+                // The wish to end is for this one too.
+                Err(TryLockError::WouldBlock) if self.stop_is_wanted() => return Ok(None),
                 Err(TryLockError::WouldBlock) => thread::sleep(PAUSE),
                 Err(TryLockError::Error(error)) => return Err(error),
             }

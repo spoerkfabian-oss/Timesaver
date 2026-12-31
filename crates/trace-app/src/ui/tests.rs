@@ -1045,6 +1045,12 @@ fn timesaver_measures_itself_only_if_asked_and_never_beside_live() {
     program.app.act(Action::StartLive);
     program.frame(Vec::new(), None);
     assert!(!is_on(&program));
+    // Nor without the measuring in the background.
+    program.app.act(Action::StopLive);
+    program.app.state.live = None;
+    program.app.act(Action::Measuring(false, None));
+    program.frame(Vec::new(), None);
+    assert!(!is_on(&program));
 
     let trace = receiving.join().unwrap();
     assert_eq!(trace.program.as_ref().unwrap().name, "Timesaver");
@@ -1054,8 +1060,6 @@ fn timesaver_measures_itself_only_if_asked_and_never_beside_live() {
     for name in ["Picture", "Toolbar", "Timeline", "Frame chart"] {
         assert!(names.contains(&name), "{names:?}");
     }
-    program.app.act(Action::StopLive);
-    program.frame(Vec::new(), None);
 }
 
 #[test]
