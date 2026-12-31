@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::thread;
@@ -18,13 +20,15 @@ use crate::args::DEFAULT_PORT;
 use crate::measurements::{End, Measurements, line};
 use crate::signals::{Signals, listen};
 use crate::stream::{Message, News, Stream};
+use crate::stutters::Recent;
 
 /// How often the collector looks whether a live view wants the port or it should end.
 const LOOK: Duration = Duration::from_millis(250);
 /// How often runs that go on are written, so that a crash or a shutdown loses little.
 const WRITE: Duration = Duration::from_secs(60);
 
-/// Measures until [`stop`] is called. Returns at once if another process of this user does it.
+/// Measures until [`stop`] is called. Returns at once if another process of this user does it, or
+/// if the user has switched it off.
 pub fn run() -> Result<()> {
     collect(&signals()?, DEFAULT_PORT)
 }
@@ -35,6 +39,17 @@ pub fn stop() -> Result<()> {
     Ok(())
 }
 
+/// Starts the measuring as a program of its own, which goes on when this one ends. Another one
+/// ends at once if there is one already.
+pub(crate) fn start() -> io::Result<()> {
+    let name = format!("timesaver{}", std::env::consts::EXE_SUFFIX);
+    let program = std::env::current_exe()?.with_file_name(name);
+    let mut command = Command::new(program);
+    command.arg("--collect");
+    command.stdin(Stdio::null()).stdout(Stdio::null());
+    command.stderr(Stdio::null()).spawn().map(drop)
+}
+
 fn signals() -> Result<Signals> {
     Signals::of_user().context("the system does not name a folder for the measurements")
 }
@@ -42,12 +57,14 @@ fn signals() -> Result<Signals> {
 /// A program that is connected.
 struct Run {
     measure: Measure,
+    recent: Recent,
     started: SystemTime,
 }
 
 struct Collector {
     runs: BTreeMap<u32, Run>,
     file: Measurements,
+    folder: PathBuf,
     /// Whether something was measured that is not in the file.
     changed: bool,
     written: Instant,
@@ -68,6 +85,9 @@ impl Receiving {
 }
 
 fn collect(signals: &Signals, port: u16) -> Result<()> {
+    if signals.is_off() {
+        return Ok(());
+    }
     let folder = signals.folder();
     let lock = signals.become_collector();
     let lock = lock.with_context(|| format!("\"{}\" cannot be used", folder.display()))?;
@@ -78,12 +98,13 @@ fn collect(signals: &Signals, port: u16) -> Result<()> {
     let mut collector = Collector {
         runs: BTreeMap::new(),
         file: Measurements::open(folder),
+        folder: folder.to_owned(),
         changed: false,
         written: Instant::now(),
     };
     let mut receiving: Option<Receiving> = None;
     let end = loop {
-        if signals.stop_is_wanted() {
+        if signals.stop_is_wanted() || signals.is_off() {
             break End::Stopped;
         }
         if signals.live_is_wanted() {
@@ -136,6 +157,7 @@ impl Collector {
             News::Connected => {
                 let run = Run {
                     measure: Measure::default(),
+                    recent: Recent::default(),
                     started: SystemTime::now(),
                 };
                 self.runs.insert(id, run);
@@ -143,10 +165,15 @@ impl Collector {
             News::Chunk(chunk) => {
                 if let Some(run) = self.runs.get_mut(&id) {
                     let new = run.measure.is_empty();
+                    run.recent.add(&chunk);
                     run.measure.add(chunk);
+                    if let Some(stutter) = run.measure.take_stutter() {
+                        run.recent.stuttered(stutter);
+                    }
+                    let saved = run.recent.save(&self.folder, false, SystemTime::now());
                     self.changed = true;
                     // So that a program is in the file soon after it has started.
-                    if new && !run.measure.is_empty() {
+                    if new && !run.measure.is_empty() || saved.unwrap_or(false) {
                         self.write();
                     }
                 }
@@ -158,9 +185,11 @@ impl Collector {
                     (Ending::CutOff, None) => End::Sudden,
                     (Ending::Damaged, None) => End::Damaged,
                 };
-                if let Some(run) = self.runs.remove(&id)
+                if let Some(mut run) = self.runs.remove(&id)
                     && !run.measure.is_empty()
                 {
+                    // Without the recording there are still the numbers.
+                    let _ = run.recent.save(&self.folder, true, SystemTime::now());
                     self.file.add(run.line(end));
                     self.write();
                 }
@@ -201,6 +230,7 @@ mod tests {
     use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 
     use trace_client::{Config, Session, frame_mark, zone};
+    use trace_format::{Chunk, Event, EventBlock, EventKind, StringId, ThreadId, Timestamp};
 
     use super::*;
     use crate::output::tests::Folder;
@@ -243,6 +273,56 @@ mod tests {
         while ends(signals) != expected {
             thread::yield_now();
         }
+    }
+
+    #[test]
+    fn a_stutter_leaves_a_recording_with_the_numbers() {
+        let folder = Folder::new("collect-stutter");
+        let mut collector = Collector {
+            runs: BTreeMap::new(),
+            file: Measurements::open(&folder.0),
+            folder: folder.0.clone(),
+            changed: false,
+            written: Instant::now(),
+        };
+        let mut news = |news| collector.take(Message::Program(1, news), None);
+        news(News::Connected);
+        let name = StringId(0);
+        let mut time = 0_u64;
+        for frame in 0..200 {
+            // The last but one takes far too long.
+            let work = if frame == 198 { 80 } else { 3 };
+            let event = |ms, kind| Event {
+                time: Timestamp(ms * 1_000_000),
+                kind,
+            };
+            let events = vec![
+                event(time, EventKind::FrameMark { name }),
+                event(time, EventKind::ZoneBegin { name }),
+                event(time + work, EventKind::ZoneEnd),
+            ];
+            time += work.max(16);
+            news(News::Chunk(Chunk::Events(EventBlock {
+                thread: ThreadId(0),
+                dropped: 0,
+                events,
+            })));
+        }
+        news(News::Ended(Ending::CutOff));
+        let files = crate::stutters::list(&folder.0).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].milliseconds, 80);
+        let summary = fs::read_to_string(folder.0.join("summary.md")).unwrap();
+        assert!(summary.contains("-80ms-"), "{summary}");
+    }
+
+    #[test]
+    fn nothing_is_measured_after_it_was_switched_off() {
+        let folder = Folder::new("collect-off");
+        let signals = Signals::new(folder.0.clone());
+        signals.switch(false, || Ok(())).unwrap();
+        collect(&signals, 0).unwrap();
+        assert_eq!(folder.files(), 1);
     }
 
     #[test]

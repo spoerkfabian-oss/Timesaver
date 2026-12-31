@@ -1,4 +1,5 @@
-//! The recordings that the crash memory of other programs has left behind.
+//! The recordings that the crash memory of other programs has left behind, and those of stutters
+//! that the measuring in the background has kept.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -6,12 +7,14 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
-use trace_core::{TraceBuilder, read_parts};
-use trace_format::{Recording, RecordingId, list_recordings};
+use trace_core::{TraceBuilder, load_file, read_parts};
+use trace_format::{Recording, list_recordings};
 
 use crate::document::{Document, program_title};
 use crate::format::ago;
+use crate::markers::Markers;
 use crate::recording::Spool;
+use crate::stutters::{self, StutterFile};
 
 /// Why a recording exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,12 +25,21 @@ pub(crate) enum Reason {
     Saved,
     /// The program crashed or was killed.
     Crash,
+    /// The measuring in the background has seen a stutter of so many milliseconds.
+    Stutter(u64),
+}
+
+/// Where a recording is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Files {
+    Memory(Recording),
+    Stutter(StutterFile),
 }
 
 /// A recording as the list shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
-    recording: Recording,
+    files: Files,
     /// Name and build of the program.
     pub(crate) program: String,
     pub(crate) reason: Reason,
@@ -35,46 +47,78 @@ pub(crate) struct Entry {
     pub(crate) age: String,
 }
 
+impl Files {
+    fn written(&self) -> Option<SystemTime> {
+        match self {
+            Self::Memory(recording) => recording.written,
+            Self::Stutter(file) => file.written,
+        }
+    }
+}
+
 impl Entry {
-    fn new(recording: Recording, now: SystemTime) -> Self {
-        let summary = recording.summary();
-        let age = recording.written.map(|time| {
+    fn new(files: Files, now: SystemTime) -> Self {
+        let (program, reason) = match &files {
+            Files::Memory(recording) => {
+                let summary = recording.summary();
+                let reason = match summary.finished {
+                    _ if recording.is_running() => Reason::Running,
+                    true => Reason::Saved,
+                    false => Reason::Crash,
+                };
+                (summary.program, reason)
+            }
+            Files::Stutter(file) => (file.program.clone(), Reason::Stutter(file.milliseconds)),
+        };
+        let age = files.written().map(|time| {
             // The clock may have been changed.
             now.duration_since(time).unwrap_or_default().as_secs()
         });
         Self {
-            program: program_title(summary.program.as_ref()),
-            reason: match summary.finished {
-                _ if recording.is_running() => Reason::Running,
-                true => Reason::Saved,
-                false => Reason::Crash,
-            },
+            program: program_title(program.as_ref()),
+            reason,
             age: age.map_or_else(String::new, ago),
-            recording,
+            files,
         }
     }
 
-    pub(crate) fn id(&self) -> RecordingId {
-        self.recording.id
+    /// Its first file, which tells it apart from the others.
+    pub(crate) fn path(&self) -> Option<&Path> {
+        match &self.files {
+            Files::Memory(recording) => recording.parts.first().map(PathBuf::as_path),
+            Files::Stutter(file) => Some(&file.path),
+        }
     }
 
     /// The size of its files.
     pub(crate) fn bytes(&self) -> u64 {
-        self.recording.bytes
+        match &self.files {
+            Files::Memory(recording) => recording.bytes,
+            Files::Stutter(file) => file.bytes,
+        }
     }
 }
 
 /// All recordings in the folder, the newest first.
 pub(crate) fn list(folder: Option<&Path>, now: SystemTime) -> Result<Vec<Entry>> {
     let folder = folder.context("the system names no folder for recordings")?;
-    let recordings = list_recordings(folder)
-        .with_context(|| format!("the folder {} cannot be read", folder.display()))?;
-    let entries = recordings.into_iter().rev();
+    let problem = || format!("the folder {} cannot be read", folder.display());
+    let recordings = list_recordings(folder).with_context(problem)?;
+    let stutters = stutters::list(folder).with_context(problem)?;
+    let recordings = recordings.into_iter().map(Files::Memory);
+    let mut entries: Vec<_> = recordings
+        .chain(stutters.into_iter().map(Files::Stutter))
+        .collect();
+    entries.sort_by_key(Files::written);
+    let entries = entries.into_iter().rev();
     Ok(entries.map(|one| Entry::new(one, now)).collect())
 }
 
 pub(crate) fn delete(entry: &Entry) -> Result<()> {
-    let deleted = entry.recording.delete();
+    let deleted = match &entry.files {
+        Files::Memory(recording) => recording.delete(),
+        Files::Stutter(file) => file.delete().map(|()| true),
+    };
     if !deleted.with_context(|| format!("the recording of {} is in use", entry.program))? {
         bail!(
             "{} is still running and writes this recording",
@@ -86,8 +130,16 @@ pub(crate) fn delete(entry: &Entry) -> Result<()> {
 
 /// Loads a recording. It can be saved as one file afterwards.
 pub(crate) fn open(entry: &Entry) -> Result<Document> {
+    let recording = match &entry.files {
+        Files::Memory(recording) => recording,
+        Files::Stutter(file) => {
+            let mut document = Document::new(entry.program.clone(), load_file(&file.path)?);
+            add_markers(&mut document, &file.path);
+            return Ok(document);
+        }
+    };
     // A running program deletes old parts meanwhile, so all are opened first.
-    let files: Result<Vec<_>, _> = entry.recording.parts.iter().map(open_part).collect();
+    let files: Result<Vec<_>, _> = recording.parts.iter().map(open_part).collect();
     let files = files.context("the files are gone or cannot be read; look at the list again")?;
     let mut spool = Spool::new();
     let mut builder = TraceBuilder::default();
@@ -101,13 +153,22 @@ pub(crate) fn open(entry: &Entry) -> Result<Document> {
     Ok(document)
 }
 
+/// Adds the markers next to the trace at `path`. That of a stutter is what the user wants to see.
+pub(crate) fn add_markers(document: &mut Document, path: &Path) {
+    document.markers = Markers::of_trace(path).map_err(|error| format!("{error:#}"));
+    if stutters::is_stutter(path)
+        && let Ok(markers) = &document.markers
+    {
+        document.focus = markers.list().first().map(|marker| marker.range);
+    }
+}
+
 fn open_part(path: &PathBuf) -> std::io::Result<BufReader<File>> {
     File::open(path).map(BufReader::new)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use trace_core::load_file;
     use trace_format::{
         Compression, Ending, Event, EventKind, OwnRecording, Program, StringDef, StringId,
         ThreadDef, ThreadId, Timestamp, TraceWriter,

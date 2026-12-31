@@ -93,6 +93,7 @@ Windows).
 | `stream` | the live view of the window: receives several programs at once and makes new `Document`s |
 | `collect` | measuring in the background: takes in programs without a window |
 | `measurements` | the two files that `collect` writes |
+| `stutters` | keeps short recordings of the worst stutters for `collect` |
 | `signals` | how windows and `collect` share the port, with locks on files |
 | `settings` | what the user has chosen, and the file that keeps it |
 | `ui/book` | the book that explains the program: texts in `chapters`, drawings in `pictures` |

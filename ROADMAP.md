@@ -82,3 +82,4 @@ Chosen by the owner on 2026-12-26.
 - [x] The height of the bars in the timeline is a setting
 - [x] A light look, or on Windows the same as the system
 - [x] Measuring in the background, with a short text to evaluate
+- [x] Short recordings of the worst stutters; the window starts the measuring

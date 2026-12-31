@@ -28,6 +28,7 @@ mod settings;
 mod signals;
 mod state;
 mod stream;
+mod stutters;
 mod ui;
 mod update;
 mod view;

@@ -8,6 +8,7 @@ use egui::vec2;
 use crate::app::App;
 use crate::loading::Dialogs;
 use crate::settings;
+use crate::signals::Signals;
 
 /// The name of the program in the title bar.
 pub const TITLE: &str = "Timesaver";
@@ -45,6 +46,7 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
                 app.remember(file, &creation.egui_ctx);
             }
             app.start_updates();
+            app.start_measuring(Signals::of_user());
             Ok(Box::new(Window(app)))
         }),
     );

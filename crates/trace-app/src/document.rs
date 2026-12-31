@@ -6,7 +6,7 @@ use egui::Color32;
 use trace_core::frames::FrameIndex;
 use trace_core::timeline::{CounterIndex, Lanes};
 use trace_core::{Counter, FrameSeries, Name, Thread, TimeRange, Trace, Zone};
-use trace_format::{Ending, Program, StringId, ThreadId, ZoneId};
+use trace_format::{Ending, Program, StringId, ThreadId, Timestamp, ZoneId};
 
 use crate::color;
 use crate::format::one_line;
@@ -57,6 +57,8 @@ pub(crate) struct Document {
     /// The markers that were kept with the opened file, or an error text. The state has the current
     /// ones.
     pub(crate) markers: Result<Markers, String>,
+    /// What the user wants to see first, if that is known.
+    pub(crate) focus: Option<TimeRange>,
 }
 
 /// How a name is shown. Prepared once, because it is needed for every bar.
@@ -166,6 +168,7 @@ impl Document {
             end: place,
             recording: None,
             markers: Ok(Markers::default()),
+            focus: None,
         }
     }
 
@@ -257,6 +260,14 @@ impl Document {
     /// The part that is shown after opening: the first frames, or everything without frames. If the
     /// end is missing, the last frames, because the program may have crashed there.
     pub(crate) fn first_view(&self) -> TimeRange {
+        if let Some(range) = self.focus {
+            // With what was before and after it.
+            let around = range.duration() / 2;
+            return TimeRange {
+                start: Timestamp(range.start.0.saturating_sub(around)),
+                end: Timestamp(range.end.0.saturating_add(around)),
+            };
+        }
         let series = self.trace.frame_series.first();
         let marks = series.map_or(&[][..], |series| &series.marks);
         if self.trace.ending == Ending::CutOff && !marks.is_empty() {

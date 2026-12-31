@@ -146,3 +146,7 @@
   Measuring in the background (`--collect`) keeps sums in `trace_core::measure`. Windows and collector find each other by
   locks on files, so a crash of either leaves nothing behind. Measured with three small programs: 7 MB of memory and
   under 10 ms of work in 6 s. An update ends the collector first and starts it again, because Windows cannot replace a running program.
+  Recordings of stutters: the owner wanted the files to be easy to get, and the measuring to begin with Timesaver or a
+  program, not with the computer. The name of a file has everything that decides which ones stay, so there is no second
+  list. The first 100 frames do not count. Known: a program opened directly, without Timesaver or Creative Hub having
+  run, is not measured.

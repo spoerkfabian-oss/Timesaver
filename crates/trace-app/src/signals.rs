@@ -93,6 +93,34 @@ impl Signals {
         file.is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
     }
 
+    fn off_file(&self) -> PathBuf {
+        self.folder.join("collect.off")
+    }
+
+    /// Whether the user does not want anything to be measured in the background.
+    pub(crate) fn is_off(&self) -> bool {
+        self.off_file().exists()
+    }
+
+    /// Switches the measuring in the background on or off for good, and starts or ends it.
+    pub(crate) fn switch(
+        &self,
+        on: bool,
+        start: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        if on {
+            match fs::remove_file(self.off_file()) {
+                Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+                _ if self.has_collector() => Ok(()),
+                _ => start(),
+            }
+        } else {
+            fs::create_dir_all(&self.folder)?;
+            fs::write(self.off_file(), "")?;
+            self.stop_collector().map(drop)
+        }
+    }
+
     fn stop_file(&self) -> PathBuf {
         self.folder.join("collect.stop")
     }
@@ -158,6 +186,28 @@ pub(crate) fn listen(
 mod tests {
     use super::*;
     use crate::output::tests::Folder;
+
+    #[test]
+    fn the_switch_is_remembered_and_ends_the_measuring() {
+        let folder = Folder::new("switch");
+        let signals = Signals::new(folder.0.join("new"));
+        assert!(!signals.is_off());
+        signals.switch(false, || panic!("started")).unwrap();
+        assert!(signals.is_off());
+        let mut started = 0;
+        let mut on = |signals: &Signals| {
+            signals.switch(true, || {
+                started += 1;
+                Ok(())
+            })
+        };
+        on(&signals).unwrap();
+        assert!(!signals.is_off());
+        // There is one already.
+        let _collector = signals.become_collector().unwrap().unwrap();
+        on(&signals).unwrap();
+        assert_eq!(started, 1);
+    }
 
     #[test]
     fn a_port_that_the_collector_does_not_have_is_not_waited_for() {

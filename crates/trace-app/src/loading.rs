@@ -14,8 +14,9 @@ use trace_core::{load, load_file};
 
 use crate::analysis::Analysis;
 use crate::args::DEFAULT_PORT;
+use crate::collect;
 use crate::document::Document;
-use crate::markers::{self, Markers};
+use crate::markers;
 use crate::recording;
 use crate::recordings::{self, Entry};
 use crate::settings;
@@ -73,6 +74,8 @@ pub(crate) struct Loader {
     port: u16,
     /// Where to ask the collector in the background for that port.
     signals: Option<Signals>,
+    /// Where the measuring in the background is switched. `None` if this window leaves it alone.
+    pub(crate) background: Option<Signals>,
     /// The running copy of the program, for updates.
     pub(crate) installation: Arc<Installation>,
     /// The file with the settings, if they are kept.
@@ -93,6 +96,7 @@ impl Loader {
             live: None,
             port: DEFAULT_PORT,
             signals: Signals::of_user(),
+            background: None,
             installation: Arc::new(Installation::detect()),
             settings: None,
             recordings: trace_format::recordings_folder(),
@@ -180,6 +184,23 @@ impl Loader {
                     let list = list.map_err(|error| format!("Recordings: {error:#}"));
                     Some(Action::RecordingsListed(number, list, problem))
                 });
+            }
+            Effect::Measure(on) => {
+                if let Some(signals) = self.background.clone() {
+                    // One after the other, so that the last click counts.
+                    self.write(move || {
+                        let on = on.unwrap_or_else(|| !signals.is_off());
+                        let switched = if on || !signals.is_off() {
+                            signals.switch(on, collect::start)
+                        } else {
+                            Ok(())
+                        };
+                        let problem = switched.err().map(|error| {
+                            format!("Measuring in the background could not be switched: {error}")
+                        });
+                        Action::Measuring(!signals.is_off(), problem)
+                    });
+                }
             }
             Effect::StartLive(number) => self.start_live(number),
             Effect::StopLive => {
@@ -361,7 +382,7 @@ fn read(source: &Source) -> anyhow::Result<Document> {
     };
     let mut document = Document::new(source.to_string(), trace);
     if let Source::File(path) = source {
-        document.markers = Markers::of_trace(path).map_err(|error| format!("{error:#}"));
+        recordings::add_markers(&mut document, path);
     }
     Ok(document)
 }

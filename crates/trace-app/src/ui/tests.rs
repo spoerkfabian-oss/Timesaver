@@ -941,6 +941,59 @@ fn a_crash_recording_is_found_opened_and_deleted() {
 }
 
 #[test]
+fn a_stutter_is_found_and_its_place_is_marked() {
+    let folder = Folder::new("ui-stutter");
+    let now = std::time::SystemTime::now();
+    assert!(crate::stutters::tests::leave(&folder.0, "7", 85, now));
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    program.app.loader.recordings = Some(folder.0.clone());
+    click_button(&mut program, "Recordings");
+    program.wait();
+    let entry = &state(&program).recordings.as_ref().unwrap();
+    let size = crate::format::size(entry.list.as_ref().unwrap()[0].bytes());
+    let row = format!("My: Game 7: Stuttered, 85 ms, just now, {size}");
+    click_button(&mut program, &row);
+    program.wait();
+    assert_eq!(document(&program).title, "My: Game 7");
+    // It fills the middle half of the timeline.
+    let marker = state(&program).markers.list()[0].range;
+    let view = state(&program).view;
+    let width = f64::from(WIDTH);
+    let (left, right) = (view.x_of(marker.start), view.x_of(marker.end));
+    assert!((0.2..0.3).contains(&(left / width)), "{left}");
+    assert!((0.7..0.8).contains(&(right / width)), "{right}");
+}
+
+#[test]
+fn the_measuring_in_the_background_has_a_switch() {
+    let folder = Folder::new("ui-measuring");
+    let signals = crate::signals::Signals::new(folder.0.clone());
+    let text = "Measure all programs, also while this window is closed";
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    click_button(&mut program, "Settings");
+    // This window has nothing to do with it.
+    assert!(!shows(&program, text));
+
+    // There is a collector, so none has to be started.
+    let _collector = signals.become_collector().unwrap().unwrap();
+    program.app.start_measuring(Some(signals.clone()));
+    program.wait();
+    assert_eq!(state(&program).measuring, Some(true));
+    assert!(shows(&program, text));
+    signals.forget_stop();
+    std::fs::write(folder.0.join("collect.off"), "").unwrap();
+    // Creative Hub has switched it off meanwhile.
+    program.app.act(Action::OpenSettings(true));
+    program.wait();
+    assert_eq!(state(&program).measuring, Some(false));
+    let place = program.place(text).unwrap();
+    program.click(place.center(), 1);
+    program.wait();
+    assert_eq!(state(&program).measuring, Some(true));
+    assert!(!signals.is_off());
+}
+
+#[test]
 fn a_recording_that_cannot_be_deleted_or_listed_is_explained() {
     let folder = Folder::new("ui-recordings-busy");
     let mut own = Some(leave(&folder.0, "Game", false));

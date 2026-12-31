@@ -14,7 +14,7 @@ pub(super) fn show(page: &Recordings, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.set_min_size(ui.available_size());
         ui.horizontal(|ui| {
             ui.strong("Recordings");
-            ui.weak("The last seconds before a program crashed, or when it asked to keep them.");
+            ui.weak("The last seconds before a program crashed, and the worst stutters.");
             if ui.button("Close").on_hover_text("Esc key").clicked() {
                 actions.push(Action::CloseRecordings);
             }
@@ -25,8 +25,8 @@ pub(super) fn show(page: &Recordings, ui: &mut Ui, actions: &mut Vec<Action>) {
             }
             Some(list) if list.is_empty() => {
                 ui.weak(
-                    "There are none, so no program with crash memory has crashed. \
-                     The newest 20 will be kept.",
+                    "There are none: no program with crash memory has crashed, and none has \
+                     stuttered while it was measured in the background.",
                 );
             }
             Some(list) => table(list, page.asking, ui, actions),
@@ -76,7 +76,7 @@ const HEIGHT: f32 = ROW_HEIGHT + 6.0;
 
 fn row_of(position: usize, entry: &Entry, ui: &mut Ui, actions: &mut Vec<Action>) {
     let (row, response) = ui
-        .push_id(("recording", entry.id()), |ui| {
+        .push_id(("recording", entry.path()), |ui| {
             let width = ui.available_width() - 10.0;
             ui.allocate_exact_size(egui::vec2(width.max(0.0), HEIGHT), Sense::click())
         })
@@ -86,7 +86,12 @@ fn row_of(position: usize, entry: &Entry, ui: &mut Ui, actions: &mut Vec<Action>
         ui.painter().rect_filled(row, 0.0, color);
     }
     let normal = ui.visuals().text_color();
+    let stutter;
     let (reason, color) = match entry.reason {
+        Reason::Stutter(milliseconds) => {
+            stutter = format!("Stuttered, {milliseconds} ms");
+            (&*stutter, look::colors(ui).bad)
+        }
         Reason::Running => ("Still running", look::colors(ui).good),
         Reason::Saved => ("Kept by the program", normal),
         Reason::Crash => ("Crashed or was killed", look::colors(ui).bad),

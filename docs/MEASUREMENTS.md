@@ -3,6 +3,7 @@
 `timesaver --collect` runs without a window and measures every program that has Timesaver built in. It listens on
 `127.0.0.1:47800`, like the live view. One runs per user; a second one ends at once with exit code 0.
 `timesaver --collect-stop` ends it and waits until the files are written. It ends with 0, also if none was running.
+It is started by the Timesaver window, and by Creative Hub when it starts a program. It does not start with the computer.
 End it before you replace the program: on Windows a running program cannot be replaced.
 
 While a Timesaver window shows "Live" (or `trace-app live` runs), the collector lets go of the port. Programs connect
@@ -14,11 +15,15 @@ They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` o
 
 - `measurements.jsonl`: one line of JSON per run, oldest first. At most 500 runs and 1 MB; the oldest go first.
 - `summary.md`: the newest build of every program, to paste into a chat.
+- `NAME-stutter-DATE_TIME-UTC-85ms-5.2x.trace`: a short recording of one of the worst stutters, see below. The
+  `.markers.csv` next to it marks the place.
+- `collect.off`: while this file exists, nothing is measured. The switches in Timesaver ("Settings") and Creative Hub
+  create and delete it, and the one who creates it also calls `--collect-stop`.
 - `measurements.unread.jsonl`: an older list that could not be read, kept so that nothing is lost.
 - `collect.lock`, `port.lock`, `live.lock`, `collect.stop`: how the collector and the windows find each other. Leave them alone.
 
-Both files are replaced as a whole when a program starts or ends, and at most once a minute while programs run.
-They contain the names that programs give to their zones, frames and threads, and nothing else of the user's work.
+Both lists are replaced as a whole when a program starts or ends, and at most once a minute while programs run.
+All of them contain the names that programs give to their zones, frames and threads, and nothing else of the user's work.
 
 ## A line of `measurements.jsonl`
 Fields may be added, but never change their meaning. Times ending in `_ms` are milliseconds.
@@ -40,3 +45,16 @@ Fields may be added, but never change their meaning. Times ending in `_ms` are m
 
 For a program that draws only when something changes, `time_ms` includes the breaks. Look at `work_ms` there, and for
 audio blocks too: they always come at the same distance.
+
+## Recordings of stutters
+A frame is a stutter if its work (the time in zones of the thread that marks it) is more than there was time for:
+- more than the usual time from one frame mark to the next (the median, at most 50 ms), and
+- more than twice the usual work, for programs that run as fast as they can, and
+- at least 2 ms. The first 100 frames of a run never count, because a start is always slow.
+
+So frames without zones, and waiting outside of zones, are never stutters.
+
+The collector always has the last 15 seconds of every program in memory (at most 8 MB, compressed). After a stutter it
+writes the 2 seconds before it and 1 second after it as a normal `.trace` file. The name tells the work in milliseconds
+and how many times the limit that is. Each program keeps the five worst; a new build, and files older than 7 days, make
+room first. All programs together keep 30. Timesaver lists them under "Recordings".

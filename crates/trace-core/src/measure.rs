@@ -20,6 +20,12 @@ const FRAME_ZONES: usize = 3;
 const MAX_DEPTH: usize = 1_000;
 /// So many threads are kept apart. A program that starts new ones for days has more.
 const MAX_THREADS: usize = 1_000;
+/// Only after so many frames it is known what is usual. The start of a program is always slow.
+const FRAMES_TO_KNOW: u64 = 100;
+/// Nobody notices less work than this, in nanoseconds.
+const LEAST_STUTTER: u64 = 2_000_000;
+/// A program that draws only now and then still has to be quicker than this, in nanoseconds.
+const LONGEST_PERIOD: u64 = 50_000_000;
 /// Every doubling of the duration has this many steps, as a power of two.
 const STEP_BITS: u32 = 5;
 const STEPS: usize = 1 << STEP_BITS;
@@ -139,6 +145,30 @@ pub struct SeriesSummary {
     pub worst: Vec<WorstFrame>,
 }
 
+/// A frame with more work than there was time for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stutter {
+    /// The thread that marked the frame.
+    pub thread: String,
+    /// The name of the frames.
+    pub series: String,
+    /// When the frame began.
+    pub begin: Timestamp,
+    /// When it ended.
+    pub end: Timestamp,
+    /// Time spent in zones of the thread, in nanoseconds.
+    pub work: u64,
+    /// More work than this is a stutter, in nanoseconds.
+    pub limit: u64,
+}
+
+impl Stutter {
+    /// 2 means that the frame had twice as much work as there was time for.
+    pub fn times_too_long(&self) -> f64 {
+        self.work as f64 / self.limit.max(1) as f64
+    }
+}
+
 /// All zones of one name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZoneSummary {
@@ -174,9 +204,20 @@ struct Series {
     last: Option<Timestamp>,
     time: Histogram,
     work: Histogram,
+    /// The work of the latest frames, the newest counting most.
+    recent_work: u64,
     worst: Vec<Worst>,
     /// Own time of the zones since the last mark.
     zones: HashMap<StringId, u64>,
+}
+
+/// A frame that took too long.
+struct Late {
+    series: StringId,
+    begin: Timestamp,
+    end: Timestamp,
+    work: u64,
+    limit: u64,
 }
 
 #[derive(Clone)]
@@ -232,6 +273,8 @@ pub struct Measure {
     first: Option<Timestamp>,
     latest: Timestamp,
     dropped: u64,
+    /// The worst since somebody asked.
+    stutter: Option<Stutter>,
 }
 
 impl Measure {
@@ -260,7 +303,21 @@ impl Measure {
                     let first = self.first.get_or_insert(event.time);
                     *first = (*first).min(event.time);
                     self.latest = self.latest.max(event.time);
-                    thread.add(event.time, event.kind, &mut self.zones);
+                    let late = thread.add(event.time, event.kind, &mut self.zones);
+                    let Some(late) = late else { continue };
+                    let name = self.texts.get(&late.series);
+                    let stutter = Stutter {
+                        thread: thread.name_or(block.thread),
+                        series: name.map_or_else(|| "?".to_owned(), Clone::clone),
+                        begin: late.begin,
+                        end: late.end,
+                        work: late.work,
+                        limit: late.limit,
+                    };
+                    let worst = self.stutter.as_ref().map_or(0.0, Stutter::times_too_long);
+                    if stutter.times_too_long() > worst {
+                        self.stutter = Some(stutter);
+                    }
                 }
                 self.make_room();
             }
@@ -295,17 +352,18 @@ impl Measure {
             if one.time.count == 0 {
                 continue;
             }
-            let thread = if thread.name.is_empty() {
-                format!("Thread {}", id.0)
-            } else {
-                thread.name.clone()
-            };
-            let (time, work, worst) = sums.entry((thread, self.text(*name))).or_default();
+            let key = (thread.name_or(id), self.text(*name));
+            let (time, work, worst) = sums.entry(key).or_default();
             time.merge(&one.time);
             work.merge(&one.work);
             worst.extend(one.worst.iter().cloned());
             keep_worst(worst);
         }
+    }
+
+    /// The worst stutter since the last call.
+    pub fn take_stutter(&mut self) -> Option<Stutter> {
+        self.stutter.take()
     }
 
     /// Whether anything was measured.
@@ -382,7 +440,21 @@ impl Measure {
 }
 
 impl Thread {
-    fn add(&mut self, time: Timestamp, kind: EventKind, zones: &mut HashMap<StringId, Zone>) {
+    fn name_or(&self, id: ThreadId) -> String {
+        if self.name.is_empty() {
+            format!("Thread {}", id.0)
+        } else {
+            self.name.clone()
+        }
+    }
+
+    /// Returns the frame that ends here if it is a stutter.
+    fn add(
+        &mut self,
+        time: Timestamp,
+        kind: EventKind,
+        zones: &mut HashMap<StringId, Zone>,
+    ) -> Option<Late> {
         // The time since the last event belongs to the innermost zone. So a zone that goes on
         // over the end of a frame counts in both frames.
         if let Some((name, _)) = self.open.last() {
@@ -410,22 +482,48 @@ impl Thread {
                     }
                 }
             }
-            EventKind::FrameMark { name } => self.series.entry(name).or_default().mark(time),
+            EventKind::FrameMark { name } => {
+                let series = self.series.entry(name).or_default();
+                let (begin, work, limit) = series.mark(time)?;
+                return Some(Late {
+                    series: name,
+                    begin,
+                    end: time,
+                    work,
+                    limit,
+                });
+            }
             EventKind::Counter { .. } => {}
         }
+        None
     }
 }
 
 impl Series {
-    fn mark(&mut self, now: Timestamp) {
+    /// More work than this is a stutter. `None` as long as nobody knows what is usual.
+    fn limit(&self) -> Option<u64> {
+        if self.time.count < FRAMES_TO_KNOW {
+            return None;
+        }
+        // Whoever has a pace must keep it. Without one, as fast as possible, a frame has to be like
+        // the others, and what is usual changes quickly, for example from a menu to a game.
+        let period = self.time.percentile(50).min(LONGEST_PERIOD);
+        let usual = self.work.percentile(50).max(self.recent_work);
+        Some(period.max(usual.saturating_mul(2)))
+    }
+
+    /// Returns the begin, the work and the limit if the frame that ends here is a stutter.
+    fn mark(&mut self, now: Timestamp) -> Option<(Timestamp, u64, u64)> {
         let begin = self.last.replace(now);
         let Some(begin) = begin else {
             // The frame before the first mark has no beginning.
             self.zones.clear();
-            return;
+            return None;
         };
         let time = now.since(begin);
         let work = self.zones.values().sum();
+        let limit = (work >= LEAST_STUTTER).then(|| self.limit()).flatten();
+        self.recent_work = self.recent_work - self.recent_work / 16 + work / 16;
         self.time.add(time);
         self.work.add(work);
         let least = self.worst.last().map(|frame| (frame.work, frame.time));
@@ -442,6 +540,8 @@ impl Series {
             keep_worst(&mut self.worst);
         }
         self.zones.clear();
+        let limit = limit.filter(|limit| work > *limit)?;
+        Some((begin, work, limit))
     }
 }
 
@@ -590,6 +690,40 @@ mod tests {
             .map(|one| one.time / MS)
             .collect();
         assert_eq!(times, [39, 39, 37, 37, 35]);
+    }
+
+    #[test]
+    fn a_frame_with_too_much_work_is_a_stutter() {
+        // Frames of `period` with this much work each, all in milliseconds.
+        let run = |frames: &[(u64, u64)]| {
+            let mut measure = Measure::default();
+            measure.add(threads(&["Audio"]));
+            measure.add(names(&["Block", "Fill"]));
+            let mut time = 0;
+            measure.add(events(0, &[(0, mark(0))]));
+            for (period, work) in frames {
+                let end = (*period).max(*work);
+                let frame = [(time, begin(1)), (time + work, END), (time + end, mark(0))];
+                measure.add(events(0, &frame));
+                time += end;
+            }
+            let stutter = measure.take_stutter();
+            assert_eq!(measure.take_stutter(), None);
+            stutter.map(|one| (one.thread, one.series, one.begin.0 / MS, one.work / MS))
+        };
+        let steady = vec![(10, 3); 150];
+        let with = |more: &[(u64, u64)]| run(&[&*steady, more].concat());
+        // Longer than usual, but in time.
+        assert_eq!(with(&[(10, 9)]), None);
+        let expected = Some(("Audio".to_owned(), "Block".to_owned(), 1_510, 30));
+        assert_eq!(with(&[(10, 9), (10, 30), (10, 13)]), expected);
+        // Nobody knows what is usual at the start.
+        assert_eq!(run(&[(10, 3), (10, 90), (10, 3)]), None);
+        // A pause without work is not one.
+        assert_eq!(with(&[(5_000, 3)]), None);
+        // As fast as possible: only what is much slower than the rest.
+        let fast = |last| run(&[&vec![(4, 4); 150][..], &[(4, last)]].concat());
+        assert_eq!((fast(7), fast(20).unwrap().3), (None, 20));
     }
 
     #[test]

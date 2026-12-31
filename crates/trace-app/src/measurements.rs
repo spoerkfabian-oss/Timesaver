@@ -13,7 +13,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use trace_core::measure::{Durations, RunSummary};
 
-use crate::output;
+use crate::{output, stutters};
 
 /// The file keeps at most this many runs …
 const MAX_RUNS: usize = 500;
@@ -137,7 +137,7 @@ fn clean(name: &str) -> String {
 }
 
 /// Such as `2026-12-27T21:40:05Z`.
-fn utc(time: SystemTime) -> String {
+pub(crate) fn utc(time: SystemTime) -> String {
     let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     let (mut days, rest) = (since.as_secs() / 86_400, since.as_secs() % 86_400);
     let is_leap = |year: u64| {
@@ -232,7 +232,10 @@ impl Measurements {
 
         let all: Vec<&Value> = self.ended.iter().chain(running).collect();
         self.replace("measurements.jsonl", &lines.concat())?;
-        self.replace("summary.md", &summary(&all, now))
+        self.replace(
+            "summary.md",
+            &(summary(&all, now) + &recordings(&self.folder)),
+        )
     }
 
     fn replace(&self, name: &str, text: &str) -> Result<()> {
@@ -253,6 +256,25 @@ fn text(value: &Value) -> &str {
 
 fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The names of the recordings of stutters, so that everybody knows what else can be sent.
+fn recordings(folder: &Path) -> String {
+    let files = stutters::list(folder).unwrap_or_default();
+    let names = files
+        .iter()
+        .filter_map(|file| file.path.file_name()?.to_str());
+    let mut names: Vec<_> = names.map(|name| format!("- {name}\n")).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    names.sort();
+    format!(
+        "\n## Recordings of the worst stutters\n\n\
+         In the folder of this file. Open them with Timesaver, or attach them to a chat. The name \
+         tells when it was, how long the work took, and how many times too long that is.\n\n{}",
+        names.concat()
+    )
 }
 
 /// The newest build of every program, short enough for a chat.
@@ -489,6 +511,11 @@ mod tests {
         file.write(&[], at(0)).unwrap();
         let text = |name: &str| fs::read_to_string(folder.0.join(name)).unwrap();
         assert!(text("summary.md").contains("Nothing was measured yet"));
+        assert!(!text("summary.md").contains("stutters"));
+        assert!(stutters::tests::leave(&folder.0, "7", 85, at(0)));
+        file.write(&[], at(0)).unwrap();
+        let name = "\n- My__Game-stutter-1970-01-01_00-00-00-UTC-85ms-8.5x.trace\n";
+        assert!(text("summary.md").contains(name));
 
         file.add(line(&run("Game", "7", 2), at(0), End::Sudden));
         let running = line(&run("Game", "7", 4), at(60), End::Running);

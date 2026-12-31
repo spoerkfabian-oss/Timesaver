@@ -67,6 +67,18 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     if new != state.settings {
         actions.push(Action::Set(new));
     }
+    if let Some(mut on) = state.measuring {
+        ui.add_space(16.0);
+        ui.strong("Measuring in the background");
+        let text = "Measure all programs, also while this window is closed";
+        if ui.checkbox(&mut on, text).changed() {
+            actions.push(Action::Measure(Some(on)));
+        }
+        ui.weak(
+            "Keeps numbers and the worst stutters, on this computer only. See \"Recordings\". \
+             Creative Hub has the same switch.",
+        );
+    }
     ui.add_space(16.0);
     limits(state, ui, actions);
     ui.add_space(16.0);

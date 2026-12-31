@@ -78,7 +78,7 @@ pub struct ThreadDef {
 }
 
 /// The measured program.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Program {
     /// Name to show to the user.
     pub name: String,

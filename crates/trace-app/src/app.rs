@@ -6,6 +6,7 @@ use egui::{Context, ThemePreference, Ui, ViewportCommand};
 
 use crate::loading::{Dialogs, Loader};
 use crate::settings::{self, Look, Settings};
+use crate::signals::Signals;
 use crate::state::{Action, State, Work};
 use crate::ui;
 use crate::update::UpdateAction;
@@ -118,6 +119,14 @@ impl App {
         }));
     }
 
+    /// Measures all programs in the background from now on, unless the user has switched that off.
+    pub(crate) fn start_measuring(&mut self, signals: Option<Signals>) {
+        if signals.is_some() {
+            self.loader.background = signals;
+            self.act(Action::Measure(None));
+        }
+    }
+
     /// Saves the recording that is shown, replacing an existing file.
     pub(crate) fn save(&mut self, path: PathBuf) {
         self.act(Action::Save(path));
@@ -132,6 +141,7 @@ impl App {
             || self.state.comparison.work != Work::Nothing
             || self.state.saving.is_some()
             || self.state.storing > 0
+            || self.state.switching > 0
             || self.state.settings_storing.is_some()
             || self.state.updates.busy()
         {

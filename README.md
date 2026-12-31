@@ -88,10 +88,15 @@ buttons on the right hide, enlarge and close the window. Pull at an edge to chan
 well on your computer, switch on "Use the one of the system" in the settings.
 
 ### Measure in the background
-`timesaver --collect` measures all programs with Timesaver built in, without a window, and writes a short text about
-them: `summary.md` in the folder of the recordings, ready to paste into a chat. It keeps sums, no whole recordings, so
-it stays small. "Live" still works; the measuring pauses meanwhile. `timesaver --collect-stop` ends it. Creative Hub is
-to get a switch for it. See `docs/MEASUREMENTS.md`.
+While you use Timesaver, or start programs from Creative Hub, all programs with Timesaver built in are measured, also
+after you close the window. Nothing starts with the computer.
+- **Stutters**: the seconds around the five worst ones of each program are kept. Click "Recordings" and then a row with
+  "Stuttered"; a marker shows the place. "Compare", "Top 10" and the rest work as always.
+- **Numbers**: `summary.md` in the folder of the recordings is a short text to paste into a chat.
+- **Off**: "Settings", "Measuring in the background".
+
+"Live" still works; the measuring pauses meanwhile. `timesaver --collect` starts it by hand and `--collect-stop` ends
+it. See `docs/MEASUREMENTS.md`.
 
 ### Mark places
 Move the mouse to a place and press M, then type a name and press Enter. If you have measured a stretch of time,

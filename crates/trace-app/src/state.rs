@@ -36,6 +36,11 @@ pub(crate) enum Action {
     CloseRecordings,
     /// Open or close the window with the settings.
     OpenSettings(bool),
+    /// Switch the measuring in the background on or off, or with `None` start it if it is not
+    /// switched off.
+    Measure(Option<bool>),
+    /// Whether there is measuring in the background now, and an error text.
+    Measuring(bool, Option<String>),
     /// Change the settings.
     Set(Settings),
     /// The settings of the last time have been read, or an error text.
@@ -186,6 +191,8 @@ pub(crate) enum Effect {
     },
     /// Load a recording to compare with. The live view goes on.
     LoadBefore(u64, Source),
+    /// Switch the measuring in the background, or with `None` start it if it is not switched off.
+    Measure(Option<bool>),
     /// Compare two recordings: before and after.
     Compare(u64, Arc<Document>, Arc<Document>),
     /// Search the names of a trace for a text.
@@ -395,6 +402,10 @@ pub(crate) struct State {
     pub(crate) settings: Settings,
     /// Whether the window with the settings is open. The rest can be used meanwhile.
     pub(crate) settings_open: bool,
+    /// Whether programs are measured in the background. `None` where that is not possible.
+    pub(crate) measuring: Option<bool>,
+    /// How many times the measuring is being switched.
+    pub(crate) switching: usize,
     /// The settings have changed since they were last written.
     settings_changed: bool,
     /// The settings as this window knows them from the file.
@@ -463,6 +474,8 @@ impl Default for State {
             updates: Updates::default(),
             settings: Settings::default(),
             settings_open: false,
+            measuring: None,
+            switching: 0,
             settings_changed: false,
             settings_in_file: settings::Kept::default(),
             settings_storing: None,
@@ -508,7 +521,23 @@ impl State {
             }
             Action::CloseRecordings => self.recordings = None,
             Action::Read(chapter) => self.book = chapter,
-            Action::OpenSettings(open) => self.settings_open = open,
+            Action::OpenSettings(open) => {
+                self.settings_open = open;
+                // Creative Hub has a switch for it too.
+                if open && self.measuring.is_some() {
+                    return self.apply(Action::Measure(None));
+                }
+            }
+            Action::Measure(on) => {
+                self.switching += 1;
+                self.measuring = on.or(self.measuring);
+                return Some(Effect::Measure(on));
+            }
+            Action::Measuring(on, problem) => {
+                self.switching = self.switching.saturating_sub(1);
+                self.measuring = Some(on);
+                self.error = problem.or(self.error.take());
+            }
             Action::Set(settings) => {
                 let settings = settings.within_limits();
                 if settings != self.settings {
