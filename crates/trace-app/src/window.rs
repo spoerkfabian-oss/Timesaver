@@ -1,11 +1,13 @@
 //! The real window.
 
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use egui::vec2;
 
 use crate::app::App;
+use crate::args::DEFAULT_PORT;
 use crate::collect;
 use crate::loading::Dialogs;
 use crate::settings;
@@ -49,6 +51,7 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
             app.start_updates();
             if let (Some(signals), true) = (Signals::of_user(), collect::can_start()) {
                 app.start_measuring(signals, collect::start);
+                app.own.address = Some((Ipv4Addr::LOCALHOST, DEFAULT_PORT).into());
             }
             Ok(Box::new(Window(app)))
         }),

@@ -328,7 +328,22 @@ fn live_shows_a_running_program_and_keeps_it_afterwards() {
 
     let address = program.app.loader.live_address().unwrap();
     let session = Session::connect(address, Config::default()).unwrap();
-    session.handle().register_thread("Game");
+    // On a thread of its own, because the window records what it does itself.
+    let (ask, asked) = std::sync::mpsc::channel::<()>();
+    let (tell, told) = std::sync::mpsc::channel();
+    let handle = session.handle().clone();
+    std::thread::spawn(move || {
+        handle.register_thread("Game");
+        tell.send(()).unwrap();
+        for () in asked {
+            {
+                zone!("Think");
+                frame_mark!();
+            }
+            tell.send(()).unwrap();
+        }
+    });
+    told.recv().unwrap();
     let wait = |program: &mut Headless, done: &dyn Fn(&Headless) -> bool| {
         while !done(program) {
             program.frame(Vec::new(), None);
@@ -340,8 +355,8 @@ fn live_shows_a_running_program_and_keeps_it_afterwards() {
         std::thread::yield_now();
     }
     let work = || {
-        zone!("Think");
-        frame_mark!();
+        ask.send(()).unwrap();
+        told.recv().unwrap();
     };
     work();
     wait(&mut program, &|program| state(program).document.is_some());
@@ -997,6 +1012,50 @@ fn the_measuring_in_the_background_has_a_switch() {
     program.wait();
     assert_eq!(state(&program).measuring, Some(false));
     assert!(shows(&program, "install it again"));
+}
+
+#[test]
+fn timesaver_measures_itself_only_if_asked_and_never_beside_live() {
+    use std::net::{Ipv4Addr, TcpListener};
+    let folder = Folder::new("ui-own");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut program = with_demo();
+    let signals = crate::signals::Signals::new(folder.0.clone());
+    program.app.start_measuring(signals, || Ok(()));
+    program.app.own.address = Some(listener.local_addr().unwrap());
+    program.wait();
+    let is_on = |program: &Headless| program.app.own.is_on();
+    assert!(!is_on(&program));
+
+    click_button(&mut program, "Settings");
+    let place = program.place("Measure Timesaver itself too").unwrap();
+    program.click(place.center(), 1);
+    program.frame(Vec::new(), None);
+    let receiving = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        trace_core::load(stream).unwrap()
+    });
+    while !program.app.own.is_received() {
+        std::thread::yield_now();
+    }
+    for _ in 0..3 {
+        program.frame(Vec::new(), None);
+    }
+    program.app.loader.set_port(0);
+    program.app.act(Action::StartLive);
+    program.frame(Vec::new(), None);
+    assert!(!is_on(&program));
+
+    let trace = receiving.join().unwrap();
+    assert_eq!(trace.program.as_ref().unwrap().name, "Timesaver");
+    assert!(trace.frame_series[0].marks.len() >= 3);
+    let zones = trace.threads[0].zones.iter();
+    let names: Vec<_> = zones.map(|zone| &*trace.name(zone.name).text).collect();
+    for name in ["Picture", "Toolbar", "Timeline", "Frame chart"] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    program.app.act(Action::StopLive);
+    program.frame(Vec::new(), None);
 }
 
 #[test]

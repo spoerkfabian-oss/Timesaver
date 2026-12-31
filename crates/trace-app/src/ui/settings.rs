@@ -74,6 +74,15 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         if ui.checkbox(&mut on, text).changed() {
             actions.push(Action::Measure(Some(on)));
         }
+        let mut own = state.settings.measure_itself;
+        let text = "Measure Timesaver itself too";
+        let button = ui.add_enabled_ui(on, |ui| ui.checkbox(&mut own, text));
+        if button.inner.changed() {
+            actions.push(Action::Set(Settings {
+                measure_itself: own,
+                ..state.settings.clone()
+            }));
+        }
         ui.weak(
             "Keeps numbers and the worst stutters, on this computer only. See \"Recordings\". \
              Creative Hub has the same switch.",

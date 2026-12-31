@@ -64,6 +64,8 @@ pub(crate) struct Settings {
     pub(crate) system_frame: bool,
     /// Show at the top how long drawing takes.
     pub(crate) drawing_time: bool,
+    /// The measuring in the background also gets this program.
+    pub(crate) measure_itself: bool,
 }
 
 impl Default for Settings {
@@ -77,6 +79,7 @@ impl Default for Settings {
             updates: true,
             system_frame: false,
             drawing_time: true,
+            measure_itself: false,
         }
     }
 }
@@ -147,6 +150,7 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
         updates: switch("look_for_updates").unwrap_or(normal.updates),
         system_frame: switch("system_title_bar").unwrap_or(normal.system_frame),
         drawing_time: switch("show_drawing_time").unwrap_or(normal.drawing_time),
+        measure_itself: switch("measure_itself").unwrap_or(normal.measure_itself),
     };
     let limits = values.get("limits_ns").and_then(Value::as_object);
     let limits = limits.into_iter().flatten();
@@ -188,6 +192,9 @@ impl Kept {
         if new.drawing_time != old.drawing_time {
             into.drawing_time = new.drawing_time;
         }
+        if new.measure_itself != old.measure_itself {
+            into.measure_itself = new.measure_itself;
+        }
         for name in before.limits.keys().chain(self.limits.keys()) {
             match self.limits.get(name) {
                 limit if limit == before.limits.get(name) => {}
@@ -220,6 +227,7 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
         "look_for_updates": settings.updates,
         "system_title_bar": settings.system_frame,
         "show_drawing_time": settings.drawing_time,
+        "measure_itself": settings.measure_itself,
         "limits_ns": kept.limits,
     });
     if let Some(folder) = path.parent() {
@@ -256,6 +264,7 @@ mod tests {
                 updates: false,
                 system_frame: true,
                 drawing_time: false,
+                measure_itself: true,
             },
             limits: BTreeMap::from([("Audio \"Block\" ü".to_owned(), 5_333_333)]),
         };

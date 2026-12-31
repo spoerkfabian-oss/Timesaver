@@ -94,6 +94,7 @@ after you close the window. Nothing starts with the computer.
   "Stuttered"; a marker shows the place. "Compare", "Top 10" and the rest work as always.
 - **Numbers**: `summary.md` in the folder of the recordings is a short text to paste into a chat.
 - **Off**: "Settings", "Measuring in the background".
+- **Timesaver itself**: is only measured if you switch it on there, and not while "Live" runs.
 
 "Live" still works; the measuring pauses meanwhile. `timesaver --collect` starts it by hand and `--collect-stop` ends
 it. See `docs/MEASUREMENTS.md`.

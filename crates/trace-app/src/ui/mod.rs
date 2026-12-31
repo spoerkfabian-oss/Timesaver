@@ -22,6 +22,7 @@ mod update;
 mod window_bar;
 
 use egui::{CentralPanel, Key, Modifiers, Panel, Response, RichText, Ui};
+use trace_client::zone;
 
 use crate::state::{Action, State};
 
@@ -43,7 +44,10 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
     let toolbar = Panel::top("toolbar")
         .frame(look::top_area(ui))
         .show_separator_line(false);
-    toolbar.show(ui, |ui| toolbar::show(state, ui, cpu_seconds, &mut actions));
+    toolbar.show(ui, |ui| {
+        zone!("Toolbar");
+        toolbar::show(state, ui, cpu_seconds, &mut actions);
+    });
     if let Some(document) = state.timeline() {
         let mut free = ui.available_height() - MIN_TIMELINE;
         // Always there and of the same height. If it came with the first click, it could cover
@@ -53,6 +57,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
             .frame(look::bottom_area(ui))
             .show_separator_line(false)
             .show(ui, |ui| {
+                zone!("Details");
                 details::panel(document, state.pinned, ui, &mut actions)
             });
         free -= details::HEIGHT;
@@ -61,7 +66,10 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
                 .exact_size(chart::HEIGHT)
                 .frame(look::top_area(ui))
                 .show_separator_line(false)
-                .show(ui, |ui| chart::show(state, document, ui, &mut actions));
+                .show(ui, |ui| {
+                    zone!("Frame chart");
+                    chart::show(state, document, ui, &mut actions);
+                });
             free -= chart::HEIGHT;
         }
         if let Some(tab) = state.tab {
@@ -71,17 +79,25 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
                 .frame(look::bottom_area(ui))
                 .show_separator_line(false)
                 .show(ui, |ui| {
+                    zone!("Page at the bottom");
                     analysis::panel(state, document, tab, ui, &mut actions)
                 });
         }
     }
     CentralPanel::no_frame().show(ui, |ui| {
         if let Some(chapter) = state.book {
+            zone!("Book");
             return book::show(chapter, state, ui, &mut actions);
         }
         match (&state.recordings, &state.document) {
-            (Some(page), _) => recordings::show(page, ui, &mut actions),
-            (None, Some(document)) => timeline::show(state, document, ui, &mut actions),
+            (Some(page), _) => {
+                zone!("List of recordings");
+                recordings::show(page, ui, &mut actions);
+            }
+            (None, Some(document)) => {
+                zone!("Timeline");
+                timeline::show(state, document, ui, &mut actions);
+            }
             (None, None) => welcome(state, ui),
         }
     });

@@ -150,3 +150,6 @@
   program, not with the computer. The name of a file has everything that decides which ones stay, so there is no second
   list. The first 100 frames do not count. Known: a program opened directly, without Timesaver or Creative Hub having
   run, is not measured.
+  Timesaver measures itself only if the user switches it on, because the owner wants that. Only the thread of the window
+  is recorded; the time of the graphics driver is a counter. It pauses while its own live view runs, which would
+  otherwise watch itself.

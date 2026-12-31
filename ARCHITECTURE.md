@@ -11,11 +11,11 @@
 | `trace-cpp` | Only tests: builds the C++ client in `cpp/` and checks its traces. | `trace-format`, `trace-core` |
 
 ```text
-trace-client ──► trace-format ◄── trace-core ◄── trace-app
+trace-client ──► trace-format ◄── trace-core ◄── trace-app ──► trace-client
 ```
 
-`trace-client` and the viewer side never depend on each other. They only share the format.
-Tests may use more: `trace-core` and `trace-app` have `trace-client` as a dev-dependency.
+`trace-client` never depends on the viewer side. They only share the format. The window uses `trace-client` like any
+other program, to measure itself. Tests may use more: `trace-core` has `trace-client` as a dev-dependency.
 
 `cpp/trace_client.hpp` is the C++ twin of `trace-client`: same design, same format, no shared code.
 
@@ -93,6 +93,7 @@ Windows).
 | `stream` | the live view of the window: receives several programs at once and makes new `Document`s |
 | `collect` | measuring in the background: takes in programs without a window |
 | `measurements` | the two files that `collect` writes |
+| `own` | the recording of the window itself, if the user wants it |
 | `stutters` | keeps short recordings of the worst stutters for `collect` |
 | `signals` | how windows and `collect` share the port, with locks on files |
 | `settings` | what the user has chosen, and the file that keeps it |

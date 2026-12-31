@@ -3,8 +3,10 @@
 use std::path::PathBuf;
 
 use egui::{Context, ThemePreference, Ui, ViewportCommand};
+use trace_client::{counter, frame_mark, zone};
 
 use crate::loading::{Dialogs, Loader, StartCollector};
+use crate::own::Own;
 use crate::settings::{self, Look, Settings};
 use crate::signals::Signals;
 use crate::state::{Action, State, Work};
@@ -19,6 +21,8 @@ pub(crate) struct App {
     size: f32,
     /// Whether the window was last told that the system draws its title bar.
     system_frame: bool,
+    /// The recording of this window itself.
+    pub(crate) own: Own,
 }
 
 impl App {
@@ -29,13 +33,27 @@ impl App {
             state: State::default(),
             size: ctx.zoom_factor(),
             system_frame: false,
+            own: Own::default(),
             loader: Loader::new(move || repaint.request_repaint(), dialogs),
         }
     }
 
     /// Runs one frame of the user interface. `cpu_seconds` is how long the last one took.
     pub(crate) fn ui(&mut self, ui: &mut Ui, cpu_seconds: Option<f32>) {
+        // The live view must not show itself: every picture would make another one necessary.
+        let wanted = self.state.settings.measure_itself && self.state.live.is_none();
+        self.own.agree(wanted);
+        self.picture(ui, cpu_seconds);
+        if let Some(seconds) = cpu_seconds {
+            counter!("Whole picture ms", f64::from(seconds) * 1e3);
+        }
+        frame_mark!();
+    }
+
+    fn picture(&mut self, ui: &mut Ui, cpu_seconds: Option<f32>) {
+        zone!("Picture");
         while let Some(action) = self.loader.poll() {
+            zone!("Take over results");
             self.act(action);
         }
         self.agree_on_size(ui.ctx());
@@ -51,6 +69,7 @@ impl App {
             self.open(file.path().to_owned());
         }
         for action in ui::show(&self.state, ui, cpu_seconds) {
+            zone!("Do what the user wants");
             self.act(action);
             // Show the result at once, not only when the mouse moves again.
             ui.ctx().request_repaint();
