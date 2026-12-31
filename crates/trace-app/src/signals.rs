@@ -47,11 +47,15 @@ impl Signals {
     /// Makes this process the collector while the file is open. `None` if there is one already.
     pub(crate) fn become_collector(&self) -> io::Result<Option<File>> {
         let file = self.open("collect.lock")?;
+        // An earlier wish to end is for the one that has the lock now.
+        let was_wanted = self.stop_is_wanted();
         for _ in 0..ATTEMPTS {
             match file.try_lock() {
                 Ok(()) => return Ok(Some(file)),
-                // The wish to end is for this one too.
-                Err(TryLockError::WouldBlock) if self.stop_is_wanted() => return Ok(None),
+                // A new one is for this one too.
+                Err(TryLockError::WouldBlock) if !was_wanted && self.stop_is_wanted() => {
+                    return Ok(None);
+                }
                 Err(TryLockError::WouldBlock) => thread::sleep(PAUSE),
                 Err(TryLockError::Error(error)) => return Err(error),
             }
@@ -188,6 +192,25 @@ pub(crate) fn listen(
 mod tests {
     use super::*;
     use crate::output::tests::Folder;
+
+    #[test]
+    fn a_new_collector_waits_for_one_that_ends() {
+        let folder = Folder::new("ending");
+        let signals = Signals::new(folder.0.clone());
+        let old = signals.become_collector().unwrap().unwrap();
+        fs::write(signals.stop_file(), "").unwrap();
+        let (begin, began) = std::sync::mpsc::channel();
+        let new = {
+            let signals = signals.clone();
+            thread::spawn(move || {
+                begin.send(()).unwrap();
+                signals.become_collector().unwrap().is_some()
+            })
+        };
+        began.recv().unwrap();
+        drop(old);
+        assert!(new.join().unwrap());
+    }
 
     #[test]
     fn the_switch_is_remembered_and_ends_the_measuring() {

@@ -116,18 +116,20 @@ impl Recent {
             return;
         }
         self.tidied = self.newest;
-        let mut latest: BTreeMap<ThreadId, Timestamp> = BTreeMap::new();
+        // Where the last two parts of each thread begin to count. Two, because the end of a hang
+        // may arrive before the end of its frame.
+        let mut latest: BTreeMap<ThreadId, [Timestamp; 2]> = BTreeMap::new();
         for part in &self.parts {
             let last = latest.entry(part.thread).or_default();
-            *last = part.last.max(*last);
+            *last = [last[1], part.last];
         }
         let needed = self.waiting.as_ref().map(|one| self.range(one).start);
         let (newest, bytes) = (self.newest, &mut self.bytes);
         // The oldest come first.
         self.parts.retain(|part| {
             let is_needed = needed.is_some_and(|start| part.last >= start);
-            let is_latest = latest.get(&part.thread) == Some(&part.last)
-                && newest.since(part.last) <= LONGEST_HANG;
+            let is_latest =
+                latest[&part.thread][0] <= part.last && newest.since(part.last) <= LONGEST_HANG;
             let keep = if is_needed || is_latest {
                 *bytes <= MAX_WAITING_BYTES
             } else {
@@ -618,6 +620,8 @@ pub(crate) mod tests {
                 recent.bytes = recent.parts.iter().map(|part| part.bytes.len()).sum();
             }
             send(&mut recent, event(41_000, EventKind::ZoneEnd));
+            recent.forget();
+            send(&mut recent, event(41_001, EventKind::FrameMark { name }));
             recent.stuttered(stutter(950, 40_050));
             assert!(recent.save(&folder.0, true, SystemTime::now()).unwrap());
             let trace = load_file(&list(&folder.0).unwrap()[0].path).unwrap();
