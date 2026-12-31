@@ -1,11 +1,13 @@
 //! The window with the settings. A change counts at once and is kept.
 
 use egui::{
-    Context, DragValue, Grid, Label, RichText, ScrollArea, TextStyle, Ui, Window, pos2, vec2,
+    Context, DragValue, Grid, Id, Label, OpenUrl, RichText, ScrollArea, TextEdit, TextStyle, Ui,
+    Window, pos2, vec2,
 };
 
 use super::look;
 use crate::format::duration;
+use crate::reports::{Key, NEW_KEY, Wish};
 use crate::settings::{BAR_HEIGHT, LIVE_SECONDS, Look, PAGE_HEIGHT, SIZE, Settings};
 use crate::state::{Action, State};
 
@@ -84,9 +86,11 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
             }));
         }
         ui.weak(
-            "Keeps numbers and the worst stutters, on this computer only. See \"Recordings\". \
+            "Keeps numbers and the worst stutters on this computer. See \"Recordings\". \
              Creative Hub has the same switch.",
         );
+        ui.add_space(16.0);
+        reports(state, ui, actions);
     }
     ui.add_space(16.0);
     limits(state, ui, actions);
@@ -258,6 +262,71 @@ fn number(ui: &mut Ui, field: DragValue) {
     let field = ui.add_sized([80.0, 28.0], field.update_while_editing(false));
     super::keep_escape(ui, &field);
     field.on_hover_text("Click to type a number, or drag to the side");
+}
+
+/// Where reports about stutters and crashes go.
+fn reports(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.strong("Send reports about stutters and crashes");
+    if let Some(repository) = &state.reports.repository {
+        ui.horizontal(|ui| {
+            ui.label("Reports go to");
+            look::short_title(ui, repository, NAME_WIDTH);
+            if ui.button("Stop sending").clicked() {
+                actions.push(Action::Reports(Wish::Disconnect));
+            }
+        });
+        ui.weak(
+            "At most one per program and day, with names and times, no files. They are also in the \
+             folder \"reports\" next to the recordings.",
+        );
+        if let Some(problem) = &state.reports.problem {
+            let text = format!("The last report was not sent: {problem}.");
+            ui.colored_label(ui.visuals().error_fg_color, text);
+        }
+    } else {
+        connect(state, ui, actions);
+    }
+    if let Some(error) = &state.reports_error {
+        let text = format!("That did not work: {error}.");
+        ui.colored_label(ui.visuals().error_fg_color, text);
+    }
+}
+
+/// The fields for a new connection. What is typed stays only as long as the program runs.
+fn connect(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.weak(
+        "Reports are only kept on this computer now, in the folder \"reports\" next to the \
+         recordings. To send them once a day to a private repository on GitHub, create a key for \
+         only this repository and put it in here.",
+    );
+    let id = Id::unique("connect reports");
+    let (mut repository, mut key): (String, String) =
+        ui.data(|data| data.get_temp(id)).unwrap_or_default();
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Create a key").on_hover_text(NEW_KEY).clicked() {
+            ui.ctx().open_url(OpenUrl::new_tab(NEW_KEY));
+        }
+        ui.label("Repository");
+        let field = TextEdit::singleline(&mut repository);
+        let field = ui.add(field.hint_text("owner/name").desired_width(170.0));
+        super::keep_escape(ui, &field);
+        ui.label("Key");
+        let field = TextEdit::singleline(&mut key).password(true);
+        let field = ui.add(field.desired_width(170.0));
+        super::keep_escape(ui, &field);
+        let is_ready = !state.reports_busy && !repository.is_empty() && !key.is_empty();
+        let text = if state.reports_busy {
+            "Trying…"
+        } else {
+            "Connect"
+        };
+        let button = ui.add_enabled_ui(is_ready, |ui| ui.button(text));
+        if button.inner.clicked() {
+            let key = Key(std::mem::take(&mut key));
+            actions.push(Action::Reports(Wish::Connect(repository.clone(), key)));
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(id, (repository, key)));
 }
 
 /// The limits that were set on the page "Limit". They count for all recordings.

@@ -25,6 +25,7 @@ mod recording;
 mod recordings;
 mod remote;
 mod report;
+mod reports;
 mod settings;
 mod signals;
 mod state;

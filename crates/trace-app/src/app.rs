@@ -160,6 +160,7 @@ impl App {
             || self.state.saving.is_some()
             || self.state.storing > 0
             || self.state.switching > 0
+            || self.state.reports_busy
             || self.state.settings_storing.is_some()
             || self.state.updates.busy()
         {

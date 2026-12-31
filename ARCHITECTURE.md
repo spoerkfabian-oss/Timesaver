@@ -92,7 +92,8 @@ Windows).
 | `live` | the command `trace-app live`: listens, prints a summary every second, can save the trace |
 | `stream` | the live view of the window: receives several programs at once and makes new `Document`s |
 | `collect` | measuring in the background: takes in programs without a window |
-| `measurements` | the two files that `collect` writes |
+| `measurements` | the two files that `collect` writes, and the text of a report |
+| `reports` | keeps reports about stutters and crashes, and sends them to a private repository |
 | `own` | the recording of the window itself, if the user wants it |
 | `stutters` | keeps short recordings of the worst stutters for `collect` |
 | `signals` | how windows and `collect` share the port, with locks on files |

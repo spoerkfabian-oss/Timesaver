@@ -1015,6 +1015,35 @@ fn the_measuring_in_the_background_has_a_switch() {
 }
 
 #[test]
+fn reports_can_be_connected_and_stopped() {
+    let folder = Folder::new("ui-reports");
+    let mut program = Headless::new(vec2(WIDTH, 900.0), 1.0);
+    program.app.loader.settings = Some(folder.0.join("settings.json"));
+    let answers = [(200, r#"{"private": true}"#), (404, "{}"), (201, "{}")];
+    let (address, asked) = crate::reports::tests::github(&answers);
+    program.app.loader.github = address;
+    let signals = crate::signals::Signals::new(folder.0.clone());
+    program.app.start_measuring(signals, || Ok(()));
+    click_button(&mut program, "Settings");
+    program.wait();
+    for (label, text) in [("Repository", "me/Notes"), ("Key", "secret-key")] {
+        let place = program.place(label).unwrap();
+        program.click(place.right_center() + vec2(30.0, 0.0), 1);
+        program.frame(vec![egui::Event::Text(text.to_owned())], None);
+        program.frame(Vec::new(), None);
+    }
+    assert!(!shows(&program, "secret-key"));
+    click_button(&mut program, "Connect");
+    program.wait();
+    assert_eq!(asked.lock().unwrap().len(), 3);
+    assert!(shows(&program, "me/Notes") && !shows(&program, "That did not work"));
+    click_button(&mut program, "Stop sending");
+    program.wait();
+    assert_eq!(state(&program).reports.repository, None);
+    assert!(!folder.0.join("reports.json").exists());
+}
+
+#[test]
 fn timesaver_measures_itself_only_if_asked_and_never_beside_live() {
     use std::net::{Ipv4Addr, TcpListener};
     let folder = Folder::new("ui-own");
