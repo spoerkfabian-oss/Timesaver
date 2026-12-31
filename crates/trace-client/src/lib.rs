@@ -72,6 +72,7 @@
 
 mod adopted;
 mod drain;
+mod measuring;
 mod memory;
 mod name;
 mod program;
