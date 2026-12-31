@@ -36,8 +36,8 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(1);
 struct Viewer {
     address: SocketAddr,
     attempt: Option<Attempt>,
-    /// Whether to start the measuring in the background if nobody listens. Only once: whoever ends
-    /// it later wants that.
+    /// Whether to start the measuring in the background if nobody listens. Only at the
+    /// first attempt: whoever ends it later wants that.
     starts_measuring: bool,
 }
 
@@ -96,9 +96,9 @@ impl Sink for Viewer {
         if self.has_answer()
             && let Some(attempt) = self.attempt.take()
         {
-            let answer = attempt.answer();
-            self.starts_measuring &= answer.is_ok();
-            return answer;
+            // Also if somebody listens: it may end soon because it is being updated.
+            self.starts_measuring = false;
+            return attempt.answer();
         }
         if self.attempt.is_none() {
             self.attempt = Some(Attempt::begin(self.address, self.starts_measuring)?);
@@ -368,5 +368,14 @@ mod tests {
         let stream = viewer.open().unwrap();
         assert_eq!(stream.peer_addr().unwrap(), address);
         assert!(!viewer.has_answer());
+
+        // Nobody starts the measuring again that was there and has been ended.
+        viewer.starts_measuring = true;
+        assert!(viewer.open().is_err());
+        while !viewer.has_answer() {
+            thread::park();
+        }
+        viewer.open().unwrap();
+        assert!(!viewer.starts_measuring);
     }
 }

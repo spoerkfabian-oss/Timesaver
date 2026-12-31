@@ -18,7 +18,7 @@ use crate::document::Document;
 use crate::markers;
 use crate::recording;
 use crate::recordings::{self, Entry};
-use crate::reports::{self, Place, Status as Reports};
+use crate::reports::{self, Place, Status as Reports, Wish};
 use crate::settings;
 use crate::signals::Signals;
 use crate::state::{Action, Effect, Kept};
@@ -220,12 +220,20 @@ impl Loader {
                 let place = self.settings.as_deref().zip(recordings);
                 let place = place.map(|(settings, folder)| Place::new(settings, folder));
                 let github = self.github.clone();
-                self.write(move || {
+                let ends = wish == Wish::Disconnect;
+                let work = move || {
                     let status = place.map_or(Ok(Reports::default()), |place| {
                         place.fulfil(wish, &github, SystemTime::now())
                     });
                     Action::ReportsAre(status.map_err(|error| format!("{error:#}")))
-                });
+                };
+                if ends {
+                    // Counts also if the window is closed at once.
+                    self.write(work);
+                } else {
+                    // May wait for the network. Nothing that is saved waits for it.
+                    self.start(move || Some(work()));
+                }
             }
             Effect::StartLive(number) => self.start_live(number),
             Effect::StopLive => {

@@ -32,11 +32,31 @@ fn start_unless_off(program: &Path, recordings: &Path) -> io::Result<bool> {
     run(program).map(|()| true)
 }
 
+/// Whether the program was started with an output for somebody else, such as an editor or a console.
+/// The measuring would inherit it and keep it open, so that the other side would wait for its end.
+/// A program that is opened with a double click has none.
+#[cfg(windows)]
+fn is_read_by_others() -> bool {
+    use std::os::windows::io::AsRawHandle;
+    let handles = [
+        io::stdin().as_raw_handle(),
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ];
+    // Some programs have -1 instead of nothing.
+    let is_there =
+        |handle: &std::os::windows::io::RawHandle| !matches!(handle.addr(), 0 | usize::MAX);
+    handles.iter().any(is_there)
+}
+
 #[cfg(windows)]
 fn run(program: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
     /// It does not belong to the console of the measured program, if there is one.
     const DETACHED_PROCESS: u32 = 8;
+    if is_read_by_others() {
+        return Ok(());
+    }
     let mut command = Command::new(program);
     command.arg("--collect").creation_flags(DETACHED_PROCESS);
     if let Some(folder) = program.parent() {

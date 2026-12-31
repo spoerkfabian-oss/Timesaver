@@ -844,13 +844,25 @@ inline void StartMeasuring()
     posix_spawnattr_t attributes;
     if (posix_spawnattr_init(&attributes) != 0)
         return;
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        posix_spawnattr_destroy(&attributes);
+        return;
+    }
+    // Files and sockets of the measured program must not stay open after its end.
+    for (fs::directory_iterator entry("/proc/self/fd", error), end; !error && entry != end; entry.increment(error)) {
+        const int file = std::atoi(entry->path().filename().c_str());
+        if (file > 2)
+            posix_spawn_file_actions_addclose(&actions, file);
+    }
     posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
     posix_spawnattr_setpgroup(&attributes, 0);
     pid_t process = 0;
-    if (posix_spawn(&process, shell, nullptr, &attributes, arguments, ::environ) == 0) {
+    if (posix_spawn(&process, shell, &actions, &attributes, arguments, ::environ) == 0) {
         while (waitpid(process, nullptr, 0) < 0 && errno == EINTR) {
         }
     }
+    posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
 #    endif
 }
@@ -1575,11 +1587,10 @@ private:
         }
         std::unique_ptr<Output> output = m_attempt->Take();
         m_attempt.reset();
-        if (output == nullptr) {
-            // Only once: whoever ends it later wants that.
-            m_startsMeasuring = false;
+        // Only at the first attempt: whoever ends it later wants that, such as an update.
+        m_startsMeasuring = false;
+        if (output == nullptr)
             return;
-        }
         auto encoder = std::make_unique<Encoder>(*output);
         // Each connection is a whole trace: the program, every thread and, before their first
         // use, every name.

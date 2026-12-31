@@ -120,7 +120,10 @@
 - The live view in the window stops after 10 million events (hours for a small program, much less for a busy one), to
   protect the memory. "Live" starts a new recording.
 - The save dialog of the system has not been tried on a real computer yet, only a made-up one in tests.
-- A program on Linux may hand files that it has open to the measuring that it starts, if it did not mark them as its own.
+- A Rust program on Linux may hand files that it has open to the measuring that it starts, if it did not mark them as its
+  own. Rust itself always does; C++ programs close them.
+- A Rust program on Windows that is started from a console or an editor does not start the measuring, because that would keep
+  the output of the program open. After a double click it does.
 - Sending reports has only been tried with a made-up GitHub, not with a real key.
 
 ## Phase log
