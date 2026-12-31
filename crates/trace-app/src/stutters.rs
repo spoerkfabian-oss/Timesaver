@@ -29,6 +29,10 @@ const AFTER: u64 = 1_000_000_000;
 /// So much of what a program sent last is in memory, in nanoseconds and bytes.
 const REACH: u64 = 15_000_000_000;
 const MAX_BYTES: usize = 8 << 20;
+/// While a stutter waits for what comes after it, there may be this much.
+const MAX_WAITING_BYTES: usize = 4 * MAX_BYTES;
+/// The last events of a thread stay longer: it may hang, and they tell in what.
+const LONGEST_HANG: u64 = 60_000_000_000;
 /// More names of threads are only kept if there are events of them.
 const MAX_THREADS: usize = 1_000;
 /// So many recordings are kept for each program, and for all together.
@@ -54,6 +58,8 @@ pub(crate) struct Recent {
     parts: VecDeque<Part>,
     bytes: usize,
     newest: Timestamp,
+    /// When old parts were forgotten the last time.
+    tidied: Timestamp,
     /// The worst stutter that has not been saved yet.
     waiting: Option<Stutter>,
     /// Stutters before this moment are in a recording, or were not bad enough.
@@ -102,13 +108,40 @@ impl Recent {
     }
 
     fn forget(&mut self) {
+        let needed = self.waiting.as_ref().map(|one| self.range(one).start);
         while let Some(oldest) = self.parts.front() {
-            if self.bytes <= MAX_BYTES && self.newest.since(oldest.last) <= REACH {
-                return;
+            let is_needed = needed.is_some_and(|start| oldest.last >= start);
+            let limit = if is_needed {
+                MAX_WAITING_BYTES
+            } else {
+                MAX_BYTES
+            };
+            if self.bytes <= limit {
+                break;
             }
             self.bytes -= oldest.bytes.len();
             self.parts.pop_front();
         }
+        // Looking at all of them once a second is enough.
+        if self.newest.since(self.tidied) < 1_000_000_000 {
+            return;
+        }
+        self.tidied = self.newest;
+        let mut latest: BTreeMap<ThreadId, Timestamp> = BTreeMap::new();
+        for part in &self.parts {
+            let last = latest.entry(part.thread).or_default();
+            *last = part.last.max(*last);
+        }
+        let newest = self.newest;
+        self.parts.retain(|part| {
+            let reach = if latest.get(&part.thread) == Some(&part.last) {
+                LONGEST_HANG
+            } else {
+                REACH
+            };
+            needed.is_some_and(|start| part.last >= start) || newest.since(part.last) <= reach
+        });
+        self.bytes = self.parts.iter().map(|part| part.bytes.len()).sum();
     }
 
     /// Remembers a stutter until what comes after it has arrived too.
@@ -122,11 +155,18 @@ impl Recent {
     /// Saves the waiting stutter if it is one of the worst, and if everything after it is there
     /// or nothing more will come. Returns whether there is a new file.
     pub(crate) fn save(&mut self, folder: &Path, ended: bool, now: SystemTime) -> Result<bool> {
-        let complete = |stutter: &mut Stutter| ended || self.newest.since(stutter.end) >= AFTER;
+        let full = self.bytes >= MAX_WAITING_BYTES;
+        let complete =
+            |stutter: &mut Stutter| ended || full || self.newest.since(stutter.end) >= AFTER;
         let Some(stutter) = self.waiting.take_if(complete) else {
             return Ok(false);
         };
         self.done = stutter.end.max(self.newest);
+        let is_in = |part: &Part| part.last >= stutter.begin && part.first <= stutter.end;
+        if !self.parts.iter().any(is_in) {
+            // Too much was measured. The numbers are still there.
+            return Ok(false);
+        }
         let program = self.program.clone().unwrap_or_default();
         let mut files = list(folder)?;
         if !is_wanted(&files, &program, tenths(&stutter), now) {
@@ -153,8 +193,8 @@ impl Recent {
         };
         // Without the marker, the recording still helps.
         let _ = markers::store(&markers::file_for(&path), &[marker]);
-        files.extend(StutterFile::at(path));
-        make_room(files, &program, now);
+        files.extend(StutterFile::at(path.clone()));
+        make_room(files, &path, &program, now);
         Ok(true)
     }
 
@@ -333,17 +373,18 @@ fn is_wanted(files: &[StutterFile], program: &Program, tenths: u64, now: SystemT
 }
 
 /// Deletes what is too much: of this program, and then the oldest of all.
-fn make_room(files: Vec<StutterFile>, program: &Program, now: SystemTime) {
+/// The new one stays in any case: the clock may have been changed.
+fn make_room(files: Vec<StutterFile>, new: &Path, program: &Program, now: SystemTime) {
     let (mut same, mut all): (Vec<_>, Vec<_>) =
         files.into_iter().partition(|file| is_of(file, program));
     same.sort_by(|a, b| {
-        let key = |file: &StutterFile| Reverse(counts(file, program, now));
+        let key = |file: &StutterFile| Reverse((file.path == new, counts(file, program, now)));
         let worst_first = b.tenths.cmp(&a.tenths);
         key(a).cmp(&key(b)).then(worst_first)
     });
     let too_many = same.split_off(same.len().min(PER_PROGRAM));
     all.extend(same);
-    all.sort_by_key(|file| Reverse(file.written));
+    all.sort_by_key(|file| Reverse((file.path == new, file.written)));
     let oldest = all.split_off(all.len().min(ALL));
     for file in too_many.iter().chain(&oldest) {
         // Somebody may have it open. Then it is tried again with the next one.
@@ -490,10 +531,71 @@ pub(crate) mod tests {
         assert_eq!(works(&folder.0), [12, 40, 45, 50, 60]);
     }
 
+    /// Times that cannot be compressed well.
+    fn much(recent: &mut Recent, from: u64, until: u64) {
+        let mut random = 1_u64;
+        for ms in (from..until).step_by(100) {
+            let mut time = ms * MS;
+            let events = (0..200_000).map(|_| {
+                random = random
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                time += random >> 55;
+                Event {
+                    time: Timestamp(time),
+                    ..at(0)
+                }
+            });
+            recent.add(&Chunk::Events(EventBlock {
+                thread: ThreadId(0),
+                dropped: 0,
+                events: events.collect(),
+            }));
+        }
+    }
+
+    #[test]
+    fn a_busy_program_does_not_push_out_a_waiting_stutter() {
+        let folder = Folder::new("stutter-busy");
+        let mut recent = running("7", 0);
+        much(&mut recent, 0, 5_000);
+        assert!(recent.bytes <= MAX_BYTES && recent.bytes > MAX_BYTES / 2);
+        let start = recent.parts.front().unwrap().first;
+        assert!(start.0 > 1_000 * MS, "not enough to forget anything");
+        recent.stuttered(stutter(4_900, 85));
+        much(&mut recent, 5_000, 6_200);
+        assert!(recent.bytes > MAX_BYTES && recent.bytes <= MAX_WAITING_BYTES);
+        assert!(recent.save(&folder.0, false, SystemTime::now()).unwrap());
+        let trace = load_file(&list(&folder.0).unwrap()[0].path).unwrap();
+        assert!(trace.start <= start.max(Timestamp(3_000 * MS)));
+
+        // Nothing is left of this one.
+        recent.done = Timestamp(0);
+        recent.stuttered(stutter(10, 900));
+        assert!(!recent.save(&folder.0, true, SystemTime::now()).unwrap());
+    }
+
+    #[test]
+    fn a_long_hang_still_shows_what_hung() {
+        let mut recent = running("7", 1_000);
+        // Only the other thread goes on.
+        for ms in (1_000..41_000).step_by(100) {
+            recent.add(&Chunk::Events(EventBlock {
+                thread: ThreadId(1),
+                dropped: 0,
+                events: vec![at(ms)],
+            }));
+        }
+        let mut hanging = recent.parts.iter().filter(|part| part.thread.0 == 0);
+        assert_eq!(hanging.next().unwrap().last, Timestamp(900 * MS));
+        assert!(hanging.next().is_none());
+    }
+
     #[test]
     fn memory_and_names_have_limits() {
         let recent = running("7", 60_000);
-        assert_eq!(recent.parts.front().unwrap().last, Timestamp(44_900 * MS));
+        let oldest = recent.parts.front().unwrap().last;
+        assert!((44_000 * MS..45_000 * MS).contains(&oldest.0), "{oldest:?}");
         let sum: usize = recent.parts.iter().map(|part| part.bytes.len()).sum();
         assert_eq!(recent.bytes, sum);
         for name in [

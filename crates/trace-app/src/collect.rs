@@ -39,12 +39,21 @@ pub fn stop() -> Result<()> {
     Ok(())
 }
 
+/// The program without a console, next to the one that runs.
+fn program() -> io::Result<PathBuf> {
+    let name = format!("timesaver{}", std::env::consts::EXE_SUFFIX);
+    Ok(std::env::current_exe()?.with_file_name(name))
+}
+
+/// Whether the program for [`start`] is there. Someone may have copied only one of the two.
+pub(crate) fn can_start() -> bool {
+    program().is_ok_and(|program| program.is_file())
+}
+
 /// Starts the measuring as a program of its own, which goes on when this one ends. Another one
 /// ends at once if there is one already.
 pub(crate) fn start() -> io::Result<()> {
-    let name = format!("timesaver{}", std::env::consts::EXE_SUFFIX);
-    let program = std::env::current_exe()?.with_file_name(name);
-    let mut command = Command::new(program);
+    let mut command = Command::new(program()?);
     command.arg("--collect");
     command.stdin(Stdio::null()).stdout(Stdio::null());
     command.stderr(Stdio::null()).spawn().map(drop)

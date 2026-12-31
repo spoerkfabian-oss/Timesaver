@@ -14,7 +14,6 @@ use trace_core::{load, load_file};
 
 use crate::analysis::Analysis;
 use crate::args::DEFAULT_PORT;
-use crate::collect;
 use crate::document::Document;
 use crate::markers;
 use crate::recording;
@@ -59,6 +58,9 @@ pub(crate) struct Dialogs {
     pub(crate) list: FileDialog,
 }
 
+/// Starts the measuring in the background.
+pub(crate) type StartCollector = fn() -> std::io::Result<()>;
+
 /// Carries out effects on threads of their own and delivers the resulting actions.
 pub(crate) struct Loader {
     sender: Sender<Action>,
@@ -75,7 +77,7 @@ pub(crate) struct Loader {
     /// Where to ask the collector in the background for that port.
     signals: Option<Signals>,
     /// Where the measuring in the background is switched. `None` if this window leaves it alone.
-    pub(crate) background: Option<Signals>,
+    pub(crate) background: Option<(Signals, StartCollector)>,
     /// The running copy of the program, for updates.
     pub(crate) installation: Arc<Installation>,
     /// The file with the settings, if they are kept.
@@ -186,19 +188,23 @@ impl Loader {
                 });
             }
             Effect::Measure(on) => {
-                if let Some(signals) = self.background.clone() {
+                if let Some((signals, start)) = self.background.clone() {
                     // One after the other, so that the last click counts.
                     self.write(move || {
                         let on = on.unwrap_or_else(|| !signals.is_off());
                         let switched = if on || !signals.is_off() {
-                            signals.switch(on, collect::start)
+                            signals.switch(on, start)
                         } else {
                             Ok(())
                         };
+                        let on = !signals.is_off() && switched.is_ok();
                         let problem = switched.err().map(|error| {
-                            format!("Measuring in the background could not be switched: {error}")
+                            format!(
+                                "Measuring in the background could not be switched: {error}. \
+                                 Start Timesaver again; if that does not help, install it again."
+                            )
                         });
-                        Action::Measuring(!signals.is_off(), problem)
+                        Action::Measuring(on, problem)
                     });
                 }
             }

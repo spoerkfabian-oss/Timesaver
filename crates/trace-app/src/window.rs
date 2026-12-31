@@ -6,6 +6,7 @@ use anyhow::{Result, anyhow};
 use egui::vec2;
 
 use crate::app::App;
+use crate::collect;
 use crate::loading::Dialogs;
 use crate::settings;
 use crate::signals::Signals;
@@ -46,7 +47,9 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
                 app.remember(file, &creation.egui_ctx);
             }
             app.start_updates();
-            app.start_measuring(Signals::of_user());
+            if let (Some(signals), true) = (Signals::of_user(), collect::can_start()) {
+                app.start_measuring(signals, collect::start);
+            }
             Ok(Box::new(Window(app)))
         }),
     );

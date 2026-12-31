@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Time between two looks.
 const PAUSE: Duration = Duration::from_millis(50);
-/// Someone who only looks may have the lock of the collector for a moment.
-const ATTEMPTS: u32 = 5;
+/// Another collector may be about to end, and someone who only looks may have its lock.
+const ATTEMPTS: u32 = 20;
 
 /// The files that windows and the collector use to find each other.
 #[derive(Clone, Debug)]
@@ -111,7 +111,7 @@ impl Signals {
         if on {
             match fs::remove_file(self.off_file()) {
                 Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-                _ if self.has_collector() => Ok(()),
+                // Also if there is one, because it may be about to end.
                 _ => start(),
             }
         } else {
@@ -203,10 +203,10 @@ mod tests {
         };
         on(&signals).unwrap();
         assert!(!signals.is_off());
-        // There is one already.
+        // There may be one that is about to end.
         let _collector = signals.become_collector().unwrap().unwrap();
         on(&signals).unwrap();
-        assert_eq!(started, 1);
+        assert_eq!(started, 2);
     }
 
     #[test]

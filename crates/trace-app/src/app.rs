@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Context, ThemePreference, Ui, ViewportCommand};
 
-use crate::loading::{Dialogs, Loader};
+use crate::loading::{Dialogs, Loader, StartCollector};
 use crate::settings::{self, Look, Settings};
 use crate::signals::Signals;
 use crate::state::{Action, State, Work};
@@ -120,11 +120,9 @@ impl App {
     }
 
     /// Measures all programs in the background from now on, unless the user has switched that off.
-    pub(crate) fn start_measuring(&mut self, signals: Option<Signals>) {
-        if signals.is_some() {
-            self.loader.background = signals;
-            self.act(Action::Measure(None));
-        }
+    pub(crate) fn start_measuring(&mut self, signals: Signals, start: StartCollector) {
+        self.loader.background = Some((signals, start));
+        self.act(Action::Measure(None));
     }
 
     /// Saves the recording that is shown, replacing an existing file.

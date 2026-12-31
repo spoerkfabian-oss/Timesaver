@@ -23,7 +23,8 @@ They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` o
 - `collect.lock`, `port.lock`, `live.lock`, `collect.stop`: how the collector and the windows find each other. Leave them alone.
 
 Both lists are replaced as a whole when a program starts or ends, and at most once a minute while programs run.
-All of them contain the names that programs give to their zones, frames and threads, and nothing else of the user's work.
+All of them contain the names that programs give to their zones, frames and threads, their times, the values of
+counters, and the name and build of the program. There are no paths and no contents.
 
 ## A line of `measurements.jsonl`
 Fields may be added, but never change their meaning. Times ending in `_ms` are milliseconds.
@@ -54,7 +55,8 @@ A frame is a stutter if its work (the time in zones of the thread that marks it)
 
 So frames without zones, and waiting outside of zones, are never stutters.
 
-The collector always has the last 15 seconds of every program in memory (at most 8 MB, compressed). After a stutter it
+The collector always has the last 15 seconds of every program in memory (at most 8 MB, compressed; up to 32 MB for the second
+after a stutter). A program that measures so much that nothing is left of a stutter gets no recording, only numbers. After a stutter it
 writes the 2 seconds before it and 1 second after it as a normal `.trace` file. The name tells the work in milliseconds
 and how many times the limit that is. Each program keeps the five worst; a new build, and files older than 7 days, make
-room first. All programs together keep 30. Timesaver lists them under "Recordings".
+room first. "Save…" keeps a copy for good. All programs together keep 30. Timesaver lists them under "Recordings".

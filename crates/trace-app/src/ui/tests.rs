@@ -955,6 +955,8 @@ fn a_stutter_is_found_and_its_place_is_marked() {
     click_button(&mut program, &row);
     program.wait();
     assert_eq!(document(&program).title, "My: Game 7");
+    // Whoever wants to keep it for longer.
+    assert!(program.button("Save…").is_some());
     // It fills the middle half of the timeline.
     let marker = state(&program).markers.list()[0].range;
     let view = state(&program).view;
@@ -974,13 +976,10 @@ fn the_measuring_in_the_background_has_a_switch() {
     // This window has nothing to do with it.
     assert!(!shows(&program, text));
 
-    // There is a collector, so none has to be started.
-    let _collector = signals.become_collector().unwrap().unwrap();
-    program.app.start_measuring(Some(signals.clone()));
+    program.app.start_measuring(signals.clone(), || Ok(()));
     program.wait();
     assert_eq!(state(&program).measuring, Some(true));
     assert!(shows(&program, text));
-    signals.forget_stop();
     std::fs::write(folder.0.join("collect.off"), "").unwrap();
     // Creative Hub has switched it off meanwhile.
     program.app.act(Action::OpenSettings(true));
@@ -991,6 +990,13 @@ fn the_measuring_in_the_background_has_a_switch() {
     program.wait();
     assert_eq!(state(&program).measuring, Some(true));
     assert!(!signals.is_off());
+
+    program
+        .app
+        .start_measuring(signals, || Err(std::io::ErrorKind::NotFound.into()));
+    program.wait();
+    assert_eq!(state(&program).measuring, Some(false));
+    assert!(shows(&program, "install it again"));
 }
 
 #[test]

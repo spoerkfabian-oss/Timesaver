@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
-use trace_core::{TraceBuilder, load_file, read_parts};
+use trace_core::{TraceBuilder, read_parts};
 use trace_format::{Recording, list_recordings};
 
 use crate::document::{Document, program_title};
@@ -130,16 +130,12 @@ pub(crate) fn delete(entry: &Entry) -> Result<()> {
 
 /// Loads a recording. It can be saved as one file afterwards.
 pub(crate) fn open(entry: &Entry) -> Result<Document> {
-    let recording = match &entry.files {
-        Files::Memory(recording) => recording,
-        Files::Stutter(file) => {
-            let mut document = Document::new(entry.program.clone(), load_file(&file.path)?);
-            add_markers(&mut document, &file.path);
-            return Ok(document);
-        }
+    let parts = match &entry.files {
+        Files::Memory(recording) => &*recording.parts,
+        Files::Stutter(file) => std::slice::from_ref(&file.path),
     };
     // A running program deletes old parts meanwhile, so all are opened first.
-    let files: Result<Vec<_>, _> = recording.parts.iter().map(open_part).collect();
+    let files: Result<Vec<_>, _> = parts.iter().map(open_part).collect();
     let files = files.context("the files are gone or cannot be read; look at the list again")?;
     let mut spool = Spool::new();
     let mut builder = TraceBuilder::default();
@@ -150,6 +146,9 @@ pub(crate) fn open(entry: &Entry) -> Result<Document> {
     spool.end(ending);
     let mut document = Document::new(entry.program.clone(), builder.finish(ending));
     document.recording = spool.snapshot();
+    if let Files::Stutter(file) = &entry.files {
+        add_markers(&mut document, &file.path);
+    }
     Ok(document)
 }
 
@@ -169,6 +168,7 @@ fn open_part(path: &PathBuf) -> std::io::Result<BufReader<File>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use trace_core::load_file;
     use trace_format::{
         Compression, Ending, Event, EventKind, OwnRecording, Program, StringDef, StringId,
         ThreadDef, ThreadId, Timestamp, TraceWriter,
