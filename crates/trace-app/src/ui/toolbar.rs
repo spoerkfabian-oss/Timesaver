@@ -6,7 +6,7 @@ use trace_format::Ending;
 use super::{analysis, look, search, update};
 use crate::document::Document;
 use crate::format::duration;
-use crate::state::{Action, State};
+use crate::state::{Action, Live, State};
 
 pub(super) fn show(
     state: &State,
@@ -87,6 +87,7 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         if button.clicked() {
             actions.push(Action::StartLive);
         }
+        newest(state, ui, actions);
         return;
     };
     if live.stopping {
@@ -114,12 +115,37 @@ fn live(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
             }
         }
         ui.colored_label(look::colors(ui).bad, "• Live");
-    } else if live.waiting {
-        ui.colored_label(look::colors(ui).highlight, "Waiting for a program…");
+    } else {
+        newest(state, ui, actions);
+        ended(state, live, newer, ui);
+    }
+}
+
+/// What is said while no program is measured.
+fn ended(state: &State, live: &Live, newer: bool, ui: &mut Ui) {
+    let text = if live.waiting {
+        "Waiting for a program…"
     } else if state.programs.shown.is_none() {
-        ui.colored_label(look::colors(ui).highlight, "Connected, waiting for data…");
+        "Connected, waiting for data…"
     } else if !newer {
-        ui.colored_label(look::colors(ui).highlight, "This program has ended");
+        "This program has ended"
+    } else {
+        return;
+    };
+    ui.colored_label(look::colors(ui).highlight, text);
+}
+
+/// The button for the end of a program, if an older version of its recording was kept because the
+/// user looked at it.
+fn newest(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
+    if state.newest().is_some() {
+        let button = ui.button("Show the end");
+        let button = button.on_hover_text(
+            "The recording went on, but its beginning was forgotten. This replaces what you see now",
+        );
+        if button.clicked() {
+            actions.push(Action::ShowNewest);
+        }
     }
 }
 

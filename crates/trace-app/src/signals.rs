@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::relay::Relay;
+
 /// How long the collector may take to let go of the port or to end.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Time between two looks.
@@ -84,6 +86,31 @@ impl Signals {
     /// Whether the port is taken by the collector, and not by something else.
     fn collector_has_port(&self) -> bool {
         self.is_held("port.lock")
+    }
+
+    fn relay_file(&self) -> PathBuf {
+        self.folder.join("collect.port")
+    }
+
+    /// Says where a live view can pass on what it receives, or that it cannot.
+    pub(crate) fn set_relay(&self, port: Option<u16>) -> io::Result<()> {
+        match port {
+            Some(port) => fs::write(self.relay_file(), port.to_string()),
+            None => match fs::remove_file(self.relay_file()) {
+                Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+        }
+    }
+
+    /// The connection for what a live view passes on, if there is a collector that wants it.
+    pub(crate) fn relay(&self) -> Option<Relay> {
+        let port = fs::read_to_string(self.relay_file()).ok()?.parse().ok()?;
+        // A collector that was killed has left its number behind.
+        if !self.has_collector() {
+            return None;
+        }
+        Relay::connect(port)
     }
 
     /// Says that a live view wants the port while the file is open. Several may.

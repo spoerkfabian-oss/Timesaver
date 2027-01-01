@@ -8,8 +8,10 @@ nobody listens on the usual port when it begins its live session. A program look
 or `/opt/timesaver/timesaver`, and does it once per session. It does not start with the computer.
 End it before you replace the program: on Windows a running program cannot be replaced.
 
-While a Timesaver window shows "Live" (or `trace-app live` runs), the collector lets go of the port. Programs connect
-to the live view by themselves with the next thing they measure, and go back afterwards.
+While a Timesaver window shows "Live" (or `trace-app live` runs), that has the port, and programs connect again by
+themselves. It passes everything on to the collector, which writes in `collect.port` where it listens. So a run is
+split into several lines, but only the moments of changing over are missing. Programs that connected to "Live" before the
+collector was started are only measured from their next connection on.
 
 ## Files
 They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` on Windows,
@@ -25,7 +27,7 @@ They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` o
 - `collect.off`: while this file exists, nothing is measured. The switches in Timesaver ("Settings") and Creative Hub
   create and delete it, and the one who creates it also calls `--collect-stop`.
 - `measurements.unread.jsonl`: an older list that could not be read, kept so that nothing is lost.
-- `collect.lock`, `port.lock`, `live.lock`, `collect.stop`: how the collector and the windows find each other. Leave them alone.
+- `collect.lock`, `port.lock`, `live.lock`, `collect.port`, `collect.stop`: how the collector and the windows find each other. Leave them alone.
 
 Both lists are replaced as a whole when a program starts or ends, and at most once a minute while programs run.
 All of them contain the names that programs give to their zones, frames and threads, their times, the values of
@@ -47,7 +49,7 @@ Fields may be added, but never change their meaning. Times ending in `_ms` are m
 | `seconds` | from the first to the last event |
 | `connected_seconds` | how long the program was connected. Longer than `seconds` if nothing was measured at the end, for example because the program draws only when something changes. Missing in lines before 2027 |
 | `open` | after a sudden end, the zones that had begun and not ended, per `thread`: `zones`, outermost first. At most 20 threads, the step that began last first, and of very deep ones the first and the last steps with `…` between. Steps that began before the measuring was connected are missing. What happened in the last moment (up to about 0.25 s) may be missing. Missing in lines before 2027 |
-| `end` | `running`, `clean`, `sudden` (crash or killed), `damaged`, `live_view` (a live view took over), `measuring_stopped`, `unknown` (the collector itself was killed) |
+| `end` | `running`, `clean`, `sudden` (crash or killed), `damaged`, `live_view` (a live view took over, or the one that passed it on was closed), `measuring_stopped`, `unknown` (the collector itself was killed) |
 | `lost_events` | events lost because a buffer of the program was full |
 | `frames` | per thread and series: `thread`, `series`, `count`, `time_ms`, `work_ms`, `worst` |
 | `frames[].time_ms` | `average`, `p95`, `p99`, `longest` from one frame mark to the next, with waiting |
