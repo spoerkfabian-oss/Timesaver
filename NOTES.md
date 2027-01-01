@@ -123,8 +123,8 @@
 - 2027-01-01: The window speaks English or German (`language.rs`, setting `language`). Both texts stand side by side in the
   code (`tr!`, `trf!`), so a missing one does not compile. A test opens all pages in both languages and fails on a text that is
   the same. Until the user chooses, the language is that of the computer (owner, 2027-01-02; crate `sys-locale`, because
-  asking Windows needs `unsafe`). It is kept as `chosen_language`; `build-31` wrote `language` without being asked. Names from the measured program, the terminal commands, the reports and the names that
-  the collector gives to markers stay as they are.
+  asking Windows needs `unsafe`). It is kept as `chosen_language`; `build-31` wrote `language` without being asked. Names from
+  the measured program, the terminal commands, the reports and the names that the collector gives to markers stay as they are.
 - 2027-01-01: Why a frame took long (`trace_core::explain`) is found by comparing it with the normal ones among the 32 nearest frames, not
   with the whole recording: a menu and a game have other normal frames. Only own time counts, so the cause is the innermost
   zone. Other threads are only named if they did much more than the longer time explains.

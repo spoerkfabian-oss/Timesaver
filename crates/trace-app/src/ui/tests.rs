@@ -1357,7 +1357,7 @@ fn the_window_speaks_like_the_computer_until_a_language_is_chosen() {
     let file = folder.0.join("settings.json");
     let start = |file: &std::path::Path| {
         let mut program = Headless::new(vec2(WIDTH, 1100.0), 1.0);
-        program.app.system_language = Language::German;
+        program.app.speak(Language::German, None);
         program.app.remember(file.to_owned(), &program.ctx);
         program.wait();
         program
@@ -1376,6 +1376,19 @@ fn the_window_speaks_like_the_computer_until_a_language_is_chosen() {
     assert!(program.button("Load demo").is_some());
     drop(program);
     assert!(start(&file).button("Load demo").is_some());
+
+    // Messages from before the settings are read.
+    std::fs::write(&file, "damaged").unwrap();
+    assert!(shows(&start(&file), "ließen sich nicht lesen"));
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    program.app.speak(Language::German, Some(Language::English));
+    program.app.open(folder.0.join("missing.trace"));
+    program.wait();
+    assert!(
+        shows(&program, "the trace could not be read"),
+        "{:?}",
+        program.texts()
+    );
 
     std::fs::write(&file, "{\"language\": \"de\"}").unwrap();
     assert_eq!(

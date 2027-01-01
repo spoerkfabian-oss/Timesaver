@@ -23,7 +23,7 @@ pub(crate) struct App {
     /// Whether the window was last told that the system draws its title bar.
     system_frame: bool,
     /// Spoken until the user chooses one.
-    pub(crate) system_language: Language,
+    system_language: Language,
     /// The recording of this window itself.
     pub(crate) own: Own,
 }
@@ -99,6 +99,13 @@ impl App {
         self.act(Action::Remembered(kept));
         // Before the first picture, which would flash in the other look.
         self.agree_on_look(ctx);
+    }
+
+    /// Call it first, so that already the first message is in the right language.
+    pub(crate) fn speak(&mut self, system: Language, chosen: Option<Language>) {
+        self.system_language = system;
+        self.state.settings.language = chosen;
+        self.agree_on_language();
     }
 
     /// Everything on this thread, and what it starts, speaks the chosen language from now on.

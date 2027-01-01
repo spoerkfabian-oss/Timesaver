@@ -21,7 +21,8 @@ pub const TITLE: &str = "Timesaver";
 pub fn run(file: Option<PathBuf>) -> Result<()> {
     // Right from the start, so that no other title bar is seen for a moment.
     let kept = settings::file().and_then(|file| settings::read(&file).ok());
-    let system_frame = kept.is_some_and(|kept| kept.settings.system_frame);
+    let system_frame = kept.as_ref().is_some_and(|kept| kept.settings.system_frame);
+    let language = kept.and_then(|kept| kept.settings.language);
     let viewport = egui::ViewportBuilder::default()
         .with_title(TITLE)
         .with_icon(icon()?)
@@ -42,7 +43,7 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
                 list: pick_list,
             };
             let mut app = App::new(&creation.egui_ctx, Some(dialogs));
-            app.system_language = Language::of_system();
+            app.speak(Language::of_system(), language);
             if let Some(file) = file {
                 app.open(file);
             }
