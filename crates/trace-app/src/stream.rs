@@ -6,9 +6,10 @@
 //! A picture costs time, so only the program that the user watches gets a new one a few times per
 //! second. The others get their first and their last one, and a short summary every second.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, ErrorKind, Read};
 use std::mem;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -38,6 +39,8 @@ const MAX_EVENTS: usize = 10_000_000;
 const MAX_PROGRAMS: usize = 16;
 /// A program has to begin its trace within this time, or it is not one of ours.
 pub(crate) const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
+/// Time between two looks whether a program that sends nothing is still wanted.
+const PAUSE: Duration = Duration::from_millis(200);
 /// How long waking up the listener may take.
 const WAKE_TIMEOUT: Duration = Duration::from_millis(200);
 
@@ -278,8 +281,7 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
         if connections.len() >= MAX_PROGRAMS {
             continue;
         }
-        // No copy made by the system: on Windows, timeouts and closing only work for the one that
-        // is used for reading.
+        // No copy made by the system: on Windows each of those has timeouts of its own.
         let stream = Arc::new(stream);
         connections.insert(number, Arc::clone(&stream));
         drop(connections);
@@ -309,6 +311,37 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
     }
 }
 
+/// Reads from a connection until the live view ends.
+struct Connection<'a> {
+    stream: &'a TcpStream,
+    shared: &'a Shared,
+    opened: Instant,
+    /// Whether it has proved to be a trace. Then it may be silent for as long as it likes.
+    begun: Cell<bool>,
+}
+
+impl Read for &Connection<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        // On Windows, closing a connection does not wake up a thread that waits for it. Peeking
+        // takes nothing away, so nothing can get lost if the time is up just then.
+        while let Err(error) = self.stream.peek(&mut [0]) {
+            match error.kind() {
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => {}
+                ErrorKind::Interrupted => continue,
+                _ => return Err(error),
+            }
+            if self.shared.is_stopped() {
+                return Ok(0);
+            }
+            // Something that connects and stays silent must not keep others out.
+            if !self.begun.get() && self.opened.elapsed() >= HEADER_TIMEOUT {
+                return Err(ErrorKind::TimedOut.into());
+            }
+        }
+        (&*self.stream).read(buffer)
+    }
+}
+
 /// Passes one connection on. Returns the last message, unless there is nothing to say.
 fn receive(
     stream: &TcpStream,
@@ -316,16 +349,23 @@ fn receive(
     shared: &Shared,
     sender: &Sender<Message>,
 ) -> Option<Message> {
+    stream.set_read_timeout(Some(PAUSE)).ok()?;
+    let connection = &Connection {
+        stream,
+        shared,
+        opened: Instant::now(),
+        begun: Cell::new(false),
+    };
     match from {
         From::Programs(signals) => {
             let relay = signals.as_ref().and_then(Signals::relay);
-            let input = Passing::new(stream, relay, || shared.is_stopped());
-            read(input, stream, &shared.programs, sender)
+            let input = Passing::new(connection, relay, || shared.is_stopped());
+            read(input, connection, sender)
         }
         From::LiveView => {
             let ended = Arc::new(AtomicBool::new(false));
-            let input = Parts::new(stream, Arc::clone(&ended));
-            match read(input, stream, &shared.programs, sender)? {
+            let input = Parts::new(connection, Arc::clone(&ended));
+            match read(input, connection, sender)? {
                 Message::Program(id, News::Ended(Ending::CutOff))
                     if !ended.load(Ordering::SeqCst) =>
                 {
@@ -338,23 +378,15 @@ fn receive(
 }
 
 /// `connection` is the one that the input comes from.
-fn read(
-    input: impl Read,
-    connection: &TcpStream,
-    programs: &AtomicU32,
-    sender: &Sender<Message>,
-) -> Option<Message> {
-    // Something that connects and stays silent must not keep others out.
-    connection.set_read_timeout(Some(HEADER_TIMEOUT)).ok()?;
+fn read(input: impl Read, connection: &Connection, sender: &Sender<Message>) -> Option<Message> {
     let mut reader = match TraceReader::new(BufReader::new(input)) {
         Ok(reader) => reader,
         Err(error @ ReadError::TooNew) => return Some(Message::TooNew(error)),
         // Some other program that tried this port.
         Err(_) => return None,
     };
-    // From now on it may be silent for as long as it likes.
-    connection.set_read_timeout(None).ok()?;
-    let id = programs.fetch_add(1, Ordering::SeqCst) + 1;
+    connection.begun.set(true);
+    let id = connection.shared.programs.fetch_add(1, Ordering::SeqCst) + 1;
     sender.send(Message::Program(id, News::Connected)).ok()?;
     let ending = loop {
         match reader.next_chunk() {
