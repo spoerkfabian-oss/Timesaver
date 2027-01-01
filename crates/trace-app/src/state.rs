@@ -11,7 +11,7 @@ use trace_format::{Timestamp, ZoneId};
 
 use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::Document;
-use crate::limits;
+use crate::limits::{self, Frames};
 use crate::loading::Source;
 use crate::markers::{MAX_MARKERS, Marker, Markers, clean_name, file_for};
 use crate::recording::{Recording, RecordingId};
@@ -52,8 +52,8 @@ pub(crate) enum Action {
     Remembered(Result<settings::Kept, String>),
     /// The settings have been written, or an error text.
     SettingsStored(Result<(), String>),
-    /// Remove the limit for frames with this name.
-    ForgetLimit(String),
+    /// Remove the limit for these frames.
+    ForgetLimit(Frames),
     /// Open the book that explains the program at this chapter, or close it.
     Read(Option<usize>),
     /// The list with this number, or an error text. Then the reason why a recording was not deleted.
@@ -615,8 +615,8 @@ impl State {
                     Err(error) => self.error = Some(error),
                 }
             }
-            Action::ForgetLimit(name) => {
-                self.limits.forget(&name);
+            Action::ForgetLimit(frames) => {
+                self.limits.forget(&frames);
                 if let Some(document) = &self.document {
                     self.limits.update(document);
                 }
@@ -1068,7 +1068,7 @@ impl State {
         }
         let now = settings::Kept {
             settings: self.settings.clone(),
-            limits: self.limits.by_name().clone(),
+            limits: self.limits.all().clone(),
         };
         self.settings_storing = Some(now.clone());
         let before = self.settings_in_file.clone();
@@ -2104,6 +2104,31 @@ pub(crate) mod tests {
         // Exactly the limit is not too long.
         act(&mut state, Action::SetLimit(0, Some(10_000_000)));
         assert_eq!(count(&state, 0), 0);
+    }
+
+    #[test]
+    fn a_limit_is_for_one_program() {
+        let mut state = with_live();
+        let of_program = |state: &mut State, name: &str| {
+            let mut document = growing(20, false);
+            document.trace.program = Some(trace_format::Program {
+                name: name.to_owned(),
+                build: "7".to_owned(),
+            });
+            let news = update(1, document, Status::Running);
+            act(state, Action::LiveUpdate(1, news));
+            state.limits.of(state.document.as_ref().unwrap(), 0)
+        };
+        // An older version has kept one for all programs.
+        act(&mut state, Action::SetLimit(0, Some(3)));
+        assert_eq!(of_program(&mut state, "Game"), Some(3));
+        act(&mut state, Action::SetLimit(0, Some(5)));
+        assert_eq!(of_program(&mut state, "Sound"), Some(3));
+        assert_eq!(of_program(&mut state, " Game "), Some(5));
+        // Removing one must not bring back the other.
+        act(&mut state, Action::SetLimit(0, None));
+        assert_eq!(of_program(&mut state, "Game"), None);
+        assert!(state.limits.all().is_empty());
     }
 
     #[test]

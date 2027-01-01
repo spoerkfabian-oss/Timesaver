@@ -1328,13 +1328,13 @@ fn settings_count_at_once_and_after_the_next_start() {
     again.frame(Vec::new(), None);
     assert_eq!(state(&again).settings, settings);
     assert_eq!(again.ctx.zoom_factor(), settings.size);
-    let limits = state(&again).limits.by_name().clone();
+    let limits = state(&again).limits.all().clone();
     assert_eq!(limits.len(), 1);
     click_button(&mut again, "Settings");
-    let name = limits.keys().next().unwrap();
+    let name = limits.keys().next().unwrap().title();
     click_button(&mut again, &format!("Forget {name}"));
     click_button(&mut again, "Back to normal");
-    assert!(state(&again).limits.by_name().is_empty());
+    assert!(state(&again).limits.all().is_empty());
     assert_eq!(state(&again).settings, Default::default());
     drop(again);
     std::fs::remove_dir_all(folder).unwrap();

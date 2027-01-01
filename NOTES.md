@@ -115,6 +115,8 @@
   measured nothing could hold up the change between the measuring and "Live".
 - 2027-01-01: The README has the layout that all apps of the suite share (owner), with a German version. The long manual is
   in `docs/GUIDE.md`.
+- 2027-01-01: A limit for frames belongs to the program and the name of the frames, because most programs call them "Frame".
+  Limits from before count for all programs until they are removed.
 - 2027-01-01: "Timesaver" is the final name (owner), so "(working title)" is gone.
 
 ## Known issues
@@ -130,7 +132,6 @@
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
 - A session that ends within milliseconds of connecting can leave the viewer a connection without data. The window
   ignores it; `trace-app live --once` then ends with an empty result.
-- A limit for frames counts for all programs whose frames have the same name.
 - The live view in the window keeps at most 10 million events, to protect the memory. A busy program fills that within
   minutes; then the older half is forgotten. "Save…" only has what is left.
 - The save dialog of the system has not been tried on a real computer yet, only a made-up one in tests.

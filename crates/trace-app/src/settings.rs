@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Map, Value, json};
 
+use crate::limits::{ByFrames, Frames};
 use crate::output;
 
 /// How large everything is drawn, 1 is normal.
@@ -103,11 +104,11 @@ impl Settings {
     }
 }
 
-/// Everything in the file: the settings and the limits for frames, in nanoseconds by name.
+/// Everything in the file: the settings and the limits for frames.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Kept {
     pub(crate) settings: Settings,
-    pub(crate) limits: BTreeMap<String, u64>,
+    pub(crate) limits: ByFrames,
 }
 
 /// Where the file is on this computer.
@@ -152,13 +153,31 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
         drawing_time: switch("show_drawing_time").unwrap_or(normal.drawing_time),
         measure_itself: switch("measure_itself").unwrap_or(normal.measure_itself),
     };
-    let limits = values.get("limits_ns").and_then(Value::as_object);
-    let limits = limits.into_iter().flatten();
+    // Older versions only know those for all programs.
+    let object = |name: &str| values.get(name).and_then(Value::as_object);
+    let mut limits = ByFrames::new();
+    let mut add = |program: Option<&String>, all: &Map<String, Value>| {
+        for (name, limit) in all {
+            if let Some(limit) = limit.as_u64() {
+                let frames = Frames {
+                    program: program.cloned(),
+                    name: name.clone(),
+                };
+                limits.insert(frames, limit);
+            }
+        }
+    };
+    if let Some(all) = object("limits_ns") {
+        add(None, all);
+    }
+    for (program, all) in object("program_limits_ns").into_iter().flatten() {
+        if let Some(all) = all.as_object() {
+            add(Some(program), all);
+        }
+    }
     Ok(Kept {
         settings: settings.within_limits(),
-        limits: limits
-            .filter_map(|(name, limit)| Some((name.clone(), limit.as_u64()?)))
-            .collect(),
+        limits,
     })
 }
 
@@ -195,11 +214,11 @@ impl Kept {
         if new.measure_itself != old.measure_itself {
             into.measure_itself = new.measure_itself;
         }
-        for name in before.limits.keys().chain(self.limits.keys()) {
-            match self.limits.get(name) {
-                limit if limit == before.limits.get(name) => {}
-                Some(limit) => _ = file.limits.insert(name.clone(), *limit),
-                None => _ = file.limits.remove(name),
+        for frames in before.limits.keys().chain(self.limits.keys()) {
+            match self.limits.get(frames) {
+                limit if limit == before.limits.get(frames) => {}
+                Some(limit) => _ = file.limits.insert(frames.clone(), *limit),
+                None => _ = file.limits.remove(frames),
             }
         }
         file
@@ -217,6 +236,15 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
             now.clone()
         }
     };
+    let mut limits: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut of_programs: BTreeMap<&str, BTreeMap<&str, u64>> = BTreeMap::new();
+    for (frames, limit) in &kept.limits {
+        let all = match &frames.program {
+            Some(program) => of_programs.entry(program).or_default(),
+            None => &mut limits,
+        };
+        all.insert(&frames.name, *limit);
+    }
     let settings = &kept.settings;
     let values = json!({
         "look": settings.look.name(),
@@ -228,7 +256,8 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
         "system_title_bar": settings.system_frame,
         "show_drawing_time": settings.drawing_time,
         "measure_itself": settings.measure_itself,
-        "limits_ns": kept.limits,
+        "limits_ns": limits,
+        "program_limits_ns": of_programs,
     });
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).with_context(|| format!("\"{}\"", folder.display()))?;
@@ -241,6 +270,13 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frames(program: Option<&str>, name: &str) -> Frames {
+        Frames {
+            program: program.map(str::to_owned),
+            name: name.to_owned(),
+        }
+    }
 
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("timesaver-{name}-{}", std::process::id()));
@@ -266,7 +302,11 @@ mod tests {
                 drawing_time: false,
                 measure_itself: true,
             },
-            limits: BTreeMap::from([("Audio \"Block\" ü".to_owned(), 5_333_333)]),
+            limits: BTreeMap::from([
+                (frames(None, "Audio \"Block\" ü"), 5_333_333),
+                (frames(Some("Musiton"), "Audio \"Block\" ü"), 1),
+                (frames(Some("Ungine"), "Frame"), 2),
+            ]),
         };
         store(&path, &Kept::default(), &kept).unwrap();
         assert_eq!(read(&path).unwrap(), kept);
@@ -279,23 +319,25 @@ mod tests {
     fn two_windows_keep_the_changes_of_each_other() {
         let folder = folder("two-windows");
         let path = folder.join("settings.json");
+        let [frame, old] = ["Frame", "Old"].map(|name| frames(None, name));
+        let audio = frames(Some("Musiton"), "Audio");
         let start = Kept {
             settings: Settings::default(),
-            limits: BTreeMap::from([("Frame".to_owned(), 20), ("Old".to_owned(), 1)]),
+            limits: BTreeMap::from([(frame.clone(), 20), (old.clone(), 1)]),
         };
         store(&path, &Kept::default(), &start).unwrap();
         let mut first = start.clone();
-        first.limits.insert("Audio".to_owned(), 5);
-        first.limits.remove("Old");
+        first.limits.insert(audio.clone(), 5);
+        first.limits.remove(&old);
         first.settings.live_seconds = 3.0;
         store(&path, &start, &first).unwrap();
         let mut second = start.clone();
         second.settings.size = 1.5;
-        second.limits.insert("Frame".to_owned(), 30);
+        second.limits.insert(frame.clone(), 30);
         store(&path, &start, &second).unwrap();
         let both = read(&path).unwrap();
         assert_eq!((both.settings.size, both.settings.live_seconds), (1.5, 3.0));
-        let limits = [("Audio".to_owned(), 5), ("Frame".to_owned(), 30)];
+        let limits = [(audio, 5), (frame, 30)];
         assert_eq!(both.limits, BTreeMap::from(limits));
         fs::remove_dir_all(folder).unwrap();
     }
@@ -314,7 +356,8 @@ mod tests {
         fs::write(
             &path,
             r#"{"look": "pink", "size": 1e300, "live_seconds": -4, "page_height": "tall", "look_for_updates": 0,
-                "unknown": 1, "limits_ns": {"Frame": -1, "Tick": 7}}"#,
+                "unknown": 1, "limits_ns": {"Frame": -1, "Tick": 7},
+                "program_limits_ns": {"Game": 3, "Other": {"Frame": "a", "Tick": 8}}}"#,
         )
         .unwrap();
         let kept = read(&path).unwrap();
@@ -322,7 +365,13 @@ mod tests {
         assert_eq!(kept.settings.live_seconds, *LIVE_SECONDS.start());
         assert_eq!(kept.settings.page_height, 240.0);
         assert!(kept.settings.updates);
-        assert_eq!(kept.limits, BTreeMap::from([("Tick".to_owned(), 7)]));
+        assert_eq!(
+            kept.limits,
+            BTreeMap::from([
+                (frames(None, "Tick"), 7),
+                (frames(Some("Other"), "Tick"), 8)
+            ])
+        );
         fs::remove_dir_all(folder).unwrap();
     }
 }

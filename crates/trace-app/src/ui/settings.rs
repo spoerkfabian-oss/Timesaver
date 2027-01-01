@@ -329,23 +329,24 @@ fn connect(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.data_mut(|data| data.insert_temp(id, (repository, key)));
 }
 
-/// The limits that were set on the page "Limit". They count for all recordings.
+/// The limits that were set on the page "Limit". They also count for later recordings.
 fn limits(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.strong("Limits for frames");
-    if state.limits.by_name().is_empty() {
+    if state.limits.all().is_empty() {
         ui.weak("There are none. Set one on the page \"Limit\" of a recording; it is kept here.");
         return;
     }
-    ui.weak("They count for every recording that has frames with this name.");
-    for (name, limit) in state.limits.by_name() {
+    ui.weak("They count for every recording of the program.");
+    for (frames, limit) in state.limits.all() {
+        let name = frames.title();
         ui.horizontal(|ui| {
-            look::short_title(ui, name, NAME_WIDTH);
+            look::short_title(ui, &name, NAME_WIDTH);
             ui.label(duration(*limit));
             let button = ui.button("Forget");
             let label = format!("Forget {name}");
             button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             if button.clicked() {
-                actions.push(Action::ForgetLimit(name.clone()));
+                actions.push(Action::ForgetLimit(frames.clone()));
             }
         });
     }

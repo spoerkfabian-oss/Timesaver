@@ -6,40 +6,83 @@ use trace_format::FrameId;
 
 use crate::document::Document;
 
+/// Limits in nanoseconds.
+pub(crate) type ByFrames = BTreeMap<Frames, u64>;
+
+/// Which frames a limit is for.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Frames {
+    /// The name of the program. `None` is for all programs, and for recordings without a name.
+    pub(crate) program: Option<String>,
+    /// The name of the frame series.
+    pub(crate) name: String,
+}
+
+impl Frames {
+    fn of(document: &Document, series: usize) -> Option<Self> {
+        let program = document.trace.program.as_ref();
+        let program = program.map(|program| program.name.trim());
+        Some(Self {
+            program: program.filter(|name| !name.is_empty()).map(str::to_owned),
+            name: document.series_name(series)?.to_owned(),
+        })
+    }
+
+    /// The same frames in all programs.
+    fn anywhere(&self) -> Self {
+        Self {
+            program: None,
+            name: self.name.clone(),
+        }
+    }
+
+    /// Ready to show.
+    pub(crate) fn title(&self) -> String {
+        match &self.program {
+            Some(program) => format!("{program}: {}", self.name),
+            None => format!("All programs: {}", self.name),
+        }
+    }
+}
+
 /// The limits of the user and what is over them in the shown trace.
 #[derive(Debug, Default)]
 pub(crate) struct Limits {
-    /// In nanoseconds, by the name of the frames. So a limit also counts for the next recording.
-    by_name: BTreeMap<String, u64>,
+    /// By names, so a limit also counts for the next recording.
+    all: ByFrames,
     /// For each frame series: the frames over its limit, in order. Prepared once, because there
     /// can be very many.
     too_long: Vec<Vec<FrameId>>,
 }
 
 impl Limits {
-    /// All limits, by the name of the frames.
-    pub(crate) fn by_name(&self) -> &BTreeMap<String, u64> {
-        &self.by_name
+    /// All limits.
+    pub(crate) fn all(&self) -> &ByFrames {
+        &self.all
     }
 
     /// Takes over the limits that were kept.
-    pub(crate) fn restore(&mut self, limits: BTreeMap<String, u64>) {
-        self.by_name = limits;
+    pub(crate) fn restore(&mut self, limits: ByFrames) {
+        self.all = limits;
     }
 
-    /// Removes a limit by its name. [`Limits::update`] has to follow if a trace is shown.
-    pub(crate) fn forget(&mut self, name: &str) {
-        self.by_name.remove(name);
+    /// Removes a limit. [`Limits::update`] has to follow if a trace is shown.
+    pub(crate) fn forget(&mut self, frames: &Frames) {
+        self.all.remove(frames);
     }
 
-    /// Sets or removes the limit of this frame series and all others with the same name.
+    /// Sets the limit of this frame series, also for other recordings of the program, or removes
+    /// the one that counts for it.
     pub(crate) fn set(&mut self, document: &Document, series: usize, limit: Option<u64>) {
-        let Some(name) = document.series_name(series) else {
+        let Some(frames) = Frames::of(document, series) else {
             return;
         };
         match limit {
-            Some(limit) => _ = self.by_name.insert(name.to_owned(), limit),
-            None => _ = self.by_name.remove(name),
+            Some(limit) => _ = self.all.insert(frames, limit),
+            None => {
+                self.all.remove(&frames.anywhere());
+                self.all.remove(&frames);
+            }
         }
         self.update(document);
     }
@@ -56,7 +99,9 @@ impl Limits {
 
     /// The limit of a frame series in nanoseconds.
     pub(crate) fn of(&self, document: &Document, series: usize) -> Option<u64> {
-        self.by_name.get(document.series_name(series)?).copied()
+        let frames = Frames::of(document, series)?;
+        let limit = self.all.get(&frames);
+        limit.or_else(|| self.all.get(&frames.anywhere())).copied()
     }
 
     /// The frames of a series that are over its limit, in order.
