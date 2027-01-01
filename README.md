@@ -27,16 +27,17 @@ whole suite. Or take the newest file from the [releases](https://github.com/spoe
   usual frame.
 
   ![A long frame compared with a typical one: loading a texture took 31 ms](docs/images/compare.png)
-- **Watch programs live.** Several at once, each recorded separately, for as long as you like.
+- **Watch programs live.** Several at once, each recorded separately. A very long recording keeps the newest part.
 
   ![Two programs that are watched live, with a list of their frame times](docs/images/live.png)
 - **Before and after.** Compare two recordings and see what your change made faster or slower.
 
   ![A table with the times before and after a change](docs/images/before-after.png)
-- **It measures while you work.** In the background it keeps the worst stutters and the last seconds before a crash.
+- **It measures while you work.** In the background it keeps the worst stutters. A program can also keep its last
+  seconds before a crash.
 
   ![The list of recordings, with a program that crashed](docs/images/recordings.png)
-- **It does not slow down what it measures.** Recording never allocates memory or waits, so it may run in audio
+- **It hardly slows down what it measures.** Recording never allocates memory or waits, so it may run in audio
   callbacks too.
 
 There is a light look as well, and a flame graph that shows where the time goes:
@@ -76,7 +77,7 @@ scripts/check.sh
 - [CLAUDE.md](CLAUDE.md): rules for working on this repo
 
 ## Timesaver
-The other apps of the suite have Timesaver built in. You can build it into your own program as well:
+Timesaver can be built into any program, so that it shows what happens inside:
 
 ### Measure your own Rust program
 Add the crate `trace-client`, start a session and name what you want to see. The [guide](docs/GUIDE.md#measure-your-own-rust-program)

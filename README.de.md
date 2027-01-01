@@ -28,17 +28,18 @@ aktualisiert alle Apps der Suite. Oder nimm die neueste Datei von der
   war als in einem üblichen Frame.
 
   ![Ein langer Frame im Vergleich mit einem üblichen: Das Laden einer Textur dauerte 31 ms](docs/images/compare.png)
-- **Programme live beobachten.** Auch mehrere gleichzeitig, jedes getrennt aufgezeichnet, so lange du willst.
+- **Programme live beobachten.** Auch mehrere gleichzeitig, jedes getrennt aufgezeichnet. Von einer sehr langen Aufnahme
+  bleibt der neueste Teil.
 
   ![Zwei Programme, die live beobachtet werden, mit einer Liste ihrer Frame-Zeiten](docs/images/live.png)
 - **Vorher und nachher.** Vergleiche zwei Aufnahmen und sieh, was deine Änderung schneller oder langsamer gemacht hat.
 
   ![Eine Tabelle mit den Zeiten vor und nach einer Änderung](docs/images/before-after.png)
-- **Misst, während du arbeitest.** Im Hintergrund hebt Timesaver die schlimmsten Ruckler und die letzten Sekunden vor
-  einem Absturz auf.
+- **Misst, während du arbeitest.** Im Hintergrund hebt Timesaver die schlimmsten Ruckler auf. Ein Programm kann auch
+  seine letzten Sekunden vor einem Absturz aufheben.
 
   ![Die Liste der Aufnahmen mit einem abgestürzten Programm](docs/images/recordings.png)
-- **Bremst nicht, was es misst.** Das Aufzeichnen belegt keinen neuen Speicher und wartet nie, es darf also auch in
+- **Bremst kaum, was es misst.** Das Aufzeichnen belegt keinen neuen Speicher und wartet nie, es darf also auch in
   Audio-Callbacks laufen.
 
 Es gibt auch ein helles Aussehen und einen Flame Graph, der zeigt, wo die Zeit bleibt:
@@ -81,7 +82,7 @@ Die Dokumente für Entwickler sind auf Englisch:
 - [CLAUDE.md](CLAUDE.md): Regeln für die Arbeit an diesem Repository
 
 ## Timesaver
-Die anderen Apps der Suite haben Timesaver eingebaut. Du kannst es auch in dein eigenes Programm einbauen:
+Timesaver lässt sich in jedes Programm einbauen, damit es zeigt, was darin passiert:
 
 ### Ein eigenes Rust-Programm messen
 Füge die Crate `trace-client` hinzu, starte eine Session und benenne, was du sehen willst. Alle Schritte stehen in der
