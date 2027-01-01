@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::SystemTime;
 
+use trace_client::zone;
 use trace_core::changes::Changes;
 use trace_core::demo::{DemoConfig, write_demo};
 use trace_core::search::Hits;
@@ -16,6 +17,7 @@ use crate::analysis::Analysis;
 use crate::args::DEFAULT_PORT;
 use crate::document::Document;
 use crate::markers;
+use crate::own::Workers;
 use crate::recording;
 use crate::recordings::{self, Entry};
 use crate::reports::{self, Place, Status as Reports, Wish};
@@ -87,6 +89,8 @@ pub(crate) struct Loader {
     pub(crate) settings: Option<PathBuf>,
     /// Where other programs keep their crash memory.
     pub(crate) recordings: Option<PathBuf>,
+    /// Records the slow work while the window measures itself.
+    pub(crate) workers: Option<Workers>,
 }
 
 impl Loader {
@@ -106,6 +110,7 @@ impl Loader {
             installation: Arc::new(Installation::detect()),
             settings: None,
             recordings: trace_format::recordings_folder(),
+            workers: None,
         }
     }
 
@@ -113,9 +118,13 @@ impl Loader {
         match effect {
             Effect::Load(request, source) => {
                 self.live = None;
-                self.start(move || Some(Action::Loaded(request, open(&source))));
+                self.start(move || {
+                    zone!("Open a recording");
+                    Some(Action::Loaded(request, open(&source)))
+                });
             }
             Effect::Analyse(number, document, question) => self.start(move || {
+                zone!("Analyse");
                 let analysis = Analysis::new(&document, question);
                 Some(Action::Analysed(number, Box::new(analysis)))
             }),
@@ -125,13 +134,18 @@ impl Loader {
                 }
             }
             Effect::LoadBefore(number, source) => {
-                self.start(move || Some(Action::BeforeLoaded(number, open(&source))));
+                self.start(move || {
+                    zone!("Open a recording");
+                    Some(Action::BeforeLoaded(number, open(&source)))
+                });
             }
             Effect::Compare(number, before, after) => self.start(move || {
+                zone!("Compare");
                 let changes = Changes::new(&before.trace, &after.trace);
                 Some(Action::Compared(number, Box::new(changes)))
             }),
             Effect::Search(number, document, query) => self.start(move || {
+                zone!("Search");
                 let hits = Hits::new(&document.trace, &query);
                 Some(Action::Found(number, Box::new(hits)))
             }),
@@ -146,6 +160,7 @@ impl Loader {
                 }
             }
             Effect::Save(document, path, kept) => self.write(move || {
+                zone!("Save the recording");
                 let saved = match recording::save(&document, &path) {
                     Ok(()) => match store_with(&path, &kept) {
                         Ok(()) => Ok(Source::File(path).to_string()),
@@ -163,6 +178,7 @@ impl Loader {
                 }
             }
             Effect::StoreMarkers(path, list) => self.write(move || {
+                zone!("Save the markers");
                 let stored = markers::store(&path, &list);
                 Action::MarkersStored(
                     stored.map_err(|error| format!("The markers could not be saved: {error:#}")),
@@ -171,6 +187,7 @@ impl Loader {
             Effect::StoreSettings(kept) => {
                 let file = self.settings.clone();
                 self.write(move || {
+                    zone!("Save the settings");
                     let stored = file.map_or(Ok(()), |file| {
                         let [before, now] = &*kept;
                         settings::store(&file, before, now)
@@ -184,6 +201,7 @@ impl Loader {
             Effect::ListRecordings { number, delete } => {
                 let folder = self.recordings.clone();
                 self.start(move || {
+                    zone!("List the recordings");
                     let deleted = delete.map_or(Ok(()), |entry| recordings::delete(&entry));
                     let problem = deleted.err().map(|error| format!("Not deleted: {error:#}"));
                     let list = recordings::list(folder.as_deref(), SystemTime::now());
@@ -195,6 +213,7 @@ impl Loader {
                 if let Some((signals, start)) = self.background.clone() {
                     // One after the other, so that the last click counts.
                     self.write(move || {
+                        zone!("Switch the measuring");
                         let on = on.unwrap_or_else(|| !signals.is_off());
                         let switched = if on || !signals.is_off() {
                             signals.switch(on, start)
@@ -222,6 +241,7 @@ impl Loader {
                 let github = self.github.clone();
                 let ends = wish == Wish::Disconnect;
                 let work = move || {
+                    zone!("Connect the reports");
                     let status = place.map_or(Ok(Reports::default()), |place| {
                         place.fulfil(wish, &github, SystemTime::now())
                     });
@@ -247,6 +267,7 @@ impl Loader {
                 }
             }
             Effect::Discard(document) => self.start(move || {
+                zone!("Free memory");
                 drop(document);
                 None
             }),
@@ -270,16 +291,22 @@ impl Loader {
                         let _ = sender.send(Action::Update(UpdateAction::FailedBefore(reason)));
                         wake();
                     }
+                    zone!("Look for an update");
                     UpdateAction::Checked(installation.check())
                 }
                 // Done above.
                 UpdateEffect::TidyUp => return None,
-                UpdateEffect::Check => UpdateAction::Checked(installation.check()),
+                UpdateEffect::Check => {
+                    zone!("Look for an update");
+                    UpdateAction::Checked(installation.check())
+                }
                 UpdateEffect::Download(offer, progress) => {
+                    zone!("Download the update");
                     let result = installation.download(&offer, &progress, &*wake);
                     UpdateAction::Downloaded(progress, result.map_err(|error| format!("{error:#}")))
                 }
                 UpdateEffect::Install(package) => {
+                    zone!("Install the update");
                     let result = installation.install(&package);
                     UpdateAction::Started(result.map_err(|error| format!("{error:#}")))
                 }
@@ -374,8 +401,13 @@ impl Loader {
     fn spawn(&self, work: impl FnOnce() -> Option<Action> + Send + 'static) -> JoinHandle<()> {
         let sender = self.sender.clone();
         let wake = Arc::clone(&self.wake);
+        let workers = self.workers.clone();
         thread::spawn(move || {
-            if let Some(action) = work() {
+            let action = match workers {
+                Some(workers) => workers.record(work),
+                None => work(),
+            };
+            if let Some(action) = action {
                 // Fails only if the window is gone.
                 let _ = sender.send(action);
                 wake();

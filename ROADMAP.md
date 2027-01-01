@@ -86,3 +86,4 @@ Chosen by the owner on 2026-12-26.
 - [x] Timesaver measures itself, if switched on
 - [x] Programs that are opened directly are measured too
 - [x] Reports about stutters and crashes, on this computer and in a private repository
+- [x] A report after a crash says what the program was doing, and Timesaver records its own slow work

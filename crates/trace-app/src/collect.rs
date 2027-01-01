@@ -77,6 +77,7 @@ struct Run {
     measure: Measure,
     recent: Recent,
     started: SystemTime,
+    connected: Instant,
 }
 
 struct Collector {
@@ -185,6 +186,7 @@ impl Collector {
                     measure: Measure::default(),
                     recent: Recent::default(),
                     started: SystemTime::now(),
+                    connected: Instant::now(),
                 };
                 self.runs.insert(id, run);
             }
@@ -265,7 +267,8 @@ impl Run {
     }
 
     fn line(&self, end: End) -> Value {
-        line(&self.measure.summary(), self.started, end)
+        let connected = self.connected.elapsed();
+        line(&self.measure.summary(), self.started, connected, end)
     }
 }
 
@@ -347,6 +350,15 @@ mod tests {
                 events,
             })));
         }
+        let begun = EventKind::ZoneBegin { name };
+        news(News::Chunk(Chunk::Events(EventBlock {
+            thread: ThreadId(1),
+            dropped: 0,
+            events: vec![Event {
+                time: Timestamp(time * 1_000_000),
+                kind: begun,
+            }],
+        })));
         news(News::Ended(Ending::CutOff));
         let files = crate::stutters::list(&folder.0).unwrap();
         assert_eq!(files.len(), 1);
@@ -356,6 +368,10 @@ mod tests {
         let report = fs::read_to_string(folder.0.join("reports/Program-unknown.md")).unwrap();
         assert!(
             report.contains("-80ms-") && report.contains("## Ended suddenly"),
+            "{report}"
+        );
+        assert!(
+            report.contains("Thread 1 was doing: ?\n") && !report.contains("Thread 0 was"),
             "{report}"
         );
     }

@@ -1068,7 +1068,10 @@ fn timesaver_measures_itself_only_if_asked_and_never_beside_live() {
         std::thread::yield_now();
     }
     for _ in 0..3 {
+        // Slow work on threads of its own, one after the other.
+        program.app.act(Action::LoadDemo);
         program.frame(Vec::new(), None);
+        program.wait();
     }
     program.app.loader.set_port(0);
     program.app.act(Action::StartLive);
@@ -1089,6 +1092,10 @@ fn timesaver_measures_itself_only_if_asked_and_never_beside_live() {
     for name in ["Picture", "Toolbar", "Timeline", "Frame chart"] {
         assert!(names.contains(&name), "{names:?}");
     }
+    let work = trace.threads.iter().filter(|one| one.name == "Slow work");
+    let zones = work.flat_map(|thread| &thread.zones);
+    let names = zones.map(|zone| &*trace.name(zone.name).text);
+    assert_eq!(names.filter(|name| *name == "Open a recording").count(), 3);
 }
 
 #[test]
