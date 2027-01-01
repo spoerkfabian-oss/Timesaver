@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use egui::{Context, ThemePreference, Ui, ViewportCommand};
 use trace_client::{counter, frame_mark, zone};
 
-use crate::language::{self, problem, trf};
+use crate::language::{self, Language, problem, trf};
 use crate::loading::{Dialogs, Loader, StartCollector};
 use crate::own::Own;
 use crate::settings::{self, Look, Settings};
@@ -22,6 +22,8 @@ pub(crate) struct App {
     size: f32,
     /// Whether the window was last told that the system draws its title bar.
     system_frame: bool,
+    /// Spoken until the user chooses one.
+    pub(crate) system_language: Language,
     /// The recording of this window itself.
     pub(crate) own: Own,
 }
@@ -34,6 +36,7 @@ impl App {
             state: State::default(),
             size: ctx.zoom_factor(),
             system_frame: false,
+            system_language: Language::default(),
             own: Own::default(),
             loader: Loader::new(move || repaint.request_repaint(), dialogs),
         }
@@ -100,7 +103,8 @@ impl App {
 
     /// Everything on this thread, and what it starts, speaks the chosen language from now on.
     fn agree_on_language(&self) {
-        language::speak(self.state.settings.language);
+        let chosen = self.state.settings.language;
+        language::speak(chosen.unwrap_or(self.system_language));
     }
 
     fn agree_on_look(&self, ctx: &Context) {

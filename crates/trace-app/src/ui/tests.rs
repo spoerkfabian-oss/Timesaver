@@ -1351,6 +1351,39 @@ fn the_settings_stay_in_place_when_the_language_changes() {
     assert!((title(&program).x - moved.x).abs() < 60.0);
 }
 
+#[test]
+fn the_window_speaks_like_the_computer_until_a_language_is_chosen() {
+    let folder = Folder::new("ui-system-language");
+    let file = folder.0.join("settings.json");
+    let start = |file: &std::path::Path| {
+        let mut program = Headless::new(vec2(WIDTH, 1100.0), 1.0);
+        program.app.system_language = Language::German;
+        program.app.remember(file.to_owned(), &program.ctx);
+        program.wait();
+        program
+    };
+    // What build-31 wrote without being asked is no choice.
+    std::fs::write(&file, "{\"language\": \"en\"}").unwrap();
+    let mut program = start(&file);
+    click_button(&mut program, "Einstellungen");
+    // Another setting does not choose a language.
+    click_button(&mut program, "Hell");
+    drop(program);
+    let mut program = start(&file);
+    assert_eq!(state(&program).settings.language, None);
+    click_button(&mut program, "Einstellungen");
+    click_button(&mut program, "English");
+    assert!(program.button("Load demo").is_some());
+    drop(program);
+    assert!(start(&file).button("Load demo").is_some());
+
+    std::fs::write(&file, "{\"language\": \"de\"}").unwrap();
+    assert_eq!(
+        start(&file).app.state.settings.language,
+        Some(Language::German)
+    );
+}
+
 /// Everything that can be read on all pages that need no other program.
 fn all_texts(language: Language) -> Vec<BTreeSet<String>> {
     let mut all = Vec::new();
@@ -1360,7 +1393,7 @@ fn all_texts(language: Language) -> Vec<BTreeSet<String>> {
     };
     let mut program = Headless::new(vec2(1600.0, 1000.0), 1.0);
     program.app.act(Action::Set(Settings {
-        language,
+        language: Some(language),
         ..Settings::default()
     }));
     program.wait();

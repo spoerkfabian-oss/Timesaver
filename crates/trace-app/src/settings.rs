@@ -71,7 +71,8 @@ impl Language {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
-    pub(crate) language: Language,
+    /// `None` until the user has chosen one. Then it is that of the computer.
+    pub(crate) language: Option<Language>,
     pub(crate) look: Look,
     pub(crate) size: f32,
     pub(crate) live_seconds: f64,
@@ -90,7 +91,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            language: Language::English,
+            language: None,
             look: Look::Dark,
             size: 1.0,
             live_seconds: 1.0,
@@ -164,11 +165,14 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
     let number = |name: &str| values.get(name).and_then(Value::as_f64);
     let switch = |name: &str| values.get(name).and_then(Value::as_bool);
     let look = values.get("look").and_then(Value::as_str);
-    let language = values.get("language").and_then(Value::as_str);
+    let language = |name: &str| {
+        let text = values.get(name).and_then(Value::as_str);
+        text.and_then(Language::of_name)
+    };
+    // `build-31` wrote "language" even if nobody had chosen one. Then it was English.
+    let old = language("language").filter(|language| *language != Language::English);
     let settings = Settings {
-        language: language
-            .and_then(Language::of_name)
-            .unwrap_or(normal.language),
+        language: language("chosen_language").or(old),
         look: look.and_then(Look::of_name).unwrap_or(normal.look),
         size: number("size").map_or(normal.size, |size| size as f32),
         live_seconds: number("live_seconds").unwrap_or(normal.live_seconds),
@@ -276,7 +280,7 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
     }
     let settings = &kept.settings;
     let values = json!({
-        "language": settings.language.name(),
+        "chosen_language": settings.language.map(Language::name),
         "look": settings.look.name(),
         "size": settings.size,
         "live_seconds": settings.live_seconds,
@@ -322,7 +326,7 @@ mod tests {
         assert_eq!(read(&path).unwrap(), Kept::default());
         let kept = Kept {
             settings: Settings {
-                language: Language::German,
+                language: Some(Language::English),
                 look: Look::Light,
                 size: 1.25,
                 live_seconds: 2.5,

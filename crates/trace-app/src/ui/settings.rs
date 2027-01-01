@@ -7,7 +7,7 @@ use egui::{
 
 use super::look;
 use crate::format::duration;
-use crate::language::{Language, tr, trf};
+use crate::language::{self, Language, tr, trf};
 use crate::reports::{Key, NEW_KEY, Wish};
 use crate::settings::{BAR_HEIGHT, LIVE_SECONDS, Look, PAGE_HEIGHT, SIZE, Settings};
 use crate::state::{Action, State};
@@ -174,7 +174,12 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
                 ("English", Language::English),
                 ("Deutsch", Language::German),
             ] {
-                ui.selectable_value(&mut new.language, language, name);
+                if ui
+                    .selectable_label(language::spoken() == language, name)
+                    .clicked()
+                {
+                    new.language = Some(language);
+                }
             }
         });
         ui.end_row();

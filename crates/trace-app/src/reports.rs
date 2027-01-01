@@ -16,7 +16,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::language::{self, problem, tr, trf};
+use crate::language::{self, Language, problem, tr, trf};
 use crate::output;
 use crate::settings;
 
@@ -534,7 +534,8 @@ impl Sender {
         let work = move || {
             // The window shows what went wrong.
             let kept = settings::read(&place.settings).unwrap_or_default();
-            language::speak(kept.settings.language);
+            let chosen = kept.settings.language;
+            language::speak(chosen.unwrap_or_else(Language::of_system));
             // What cannot be read or written now is tried again after the next look.
             let _ = send(&place, github, SystemTime::now());
         };

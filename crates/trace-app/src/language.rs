@@ -16,6 +16,23 @@ pub(crate) enum Language {
     German,
 }
 
+impl Language {
+    /// The one that the computer is set to, or English if the window does not speak it.
+    pub(crate) fn of_system() -> Self {
+        sys_locale::get_locale().map_or(Self::English, |name| Self::of_locale(&name))
+    }
+
+    /// `name` is for example "de-AT".
+    fn of_locale(name: &str) -> Self {
+        let language = name.split(['-', '_', '.']).next().unwrap_or_default();
+        if language.eq_ignore_ascii_case("de") {
+            Self::German
+        } else {
+            Self::English
+        }
+    }
+}
+
 thread_local! {
     /// For each thread, because messages also come from threads that work for the window.
     static SPOKEN: Cell<Language> = const { Cell::new(Language::English) };
@@ -135,6 +152,16 @@ mod tests {
     use anyhow::Context as _;
 
     use super::*;
+
+    #[test]
+    fn german_computers_speak_german() {
+        for name in ["de", "de-DE", "de-AT", "de_CH.UTF-8", "DE-de"] {
+            assert_eq!(Language::of_locale(name), Language::German, "{name}");
+        }
+        for name in ["", "C", "en-US", "den", "nds-DE", "fr-DE"] {
+            assert_eq!(Language::of_locale(name), Language::English, "{name}");
+        }
+    }
 
     #[test]
     fn errors_are_told_in_the_language() {

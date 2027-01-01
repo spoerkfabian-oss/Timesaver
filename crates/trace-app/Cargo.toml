@@ -17,6 +17,7 @@ png.workspace = true
 rfd.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sys-locale.workspace = true
 trace-client.workspace = true
 trace-core.workspace = true
 trace-format.workspace = true

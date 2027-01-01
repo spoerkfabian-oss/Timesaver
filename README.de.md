@@ -47,7 +47,7 @@ Es gibt auch ein helles Aussehen und einen Flame Graph, der zeigt, wo die Zeit b
 ![Der Flame Graph eines Rucklers im hellen Aussehen](docs/images/light.png)
 
 ## Benutzen
-Das Fenster spricht zuerst Englisch. Für Deutsch: Klicke auf „Settings“, dann auf „Deutsch“.
+Das Fenster spricht Deutsch, wenn dein Computer auf Deutsch eingestellt ist. Ändern kannst du das in „Einstellungen“.
 
 1. Starte Timesaver und klicke auf „Demo laden“. Jeder Balken ist ein Stück Arbeit.
 2. Drehe das Mausrad zum Zoomen, ziehe zum Verschieben und klicke auf einen Balken für Details.

@@ -45,7 +45,7 @@ There is a light look as well, and a flame graph that shows where the time goes:
 ![The flame graph of a stutter in the light look](docs/images/light.png)
 
 ## Use
-The window speaks English and German ("Settings", "Language").
+The window speaks the language of your computer if that is English or German. "Settings" changes it.
 
 1. Start Timesaver and click "Load demo". Each bar is a stretch of work.
 2. Turn the mouse wheel to zoom, drag to move, and click a bar for its details.

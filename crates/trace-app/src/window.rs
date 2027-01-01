@@ -9,7 +9,7 @@ use egui::vec2;
 use crate::app::App;
 use crate::args::DEFAULT_PORT;
 use crate::collect;
-use crate::language::tr;
+use crate::language::{Language, tr};
 use crate::loading::Dialogs;
 use crate::settings;
 use crate::signals::Signals;
@@ -42,6 +42,7 @@ pub fn run(file: Option<PathBuf>) -> Result<()> {
                 list: pick_list,
             };
             let mut app = App::new(&creation.egui_ctx, Some(dialogs));
+            app.system_language = Language::of_system();
             if let Some(file) = file {
                 app.open(file);
             }
