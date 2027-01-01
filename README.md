@@ -1,4 +1,4 @@
-# Timesaver (working title)
+# Timesaver
 English · [Deutsch](README.de.md)
 
 A fast, lean profiler for code and frames: it shows what each thread of a program did, how long it took and which

@@ -1,4 +1,4 @@
-# Timesaver (Arbeitstitel)
+# Timesaver
 [English](README.md) · Deutsch
 
 Ein schneller, schlanker Profiler für Code und Frames: Er zeigt, was jeder Thread eines Programms getan hat, wie lange
