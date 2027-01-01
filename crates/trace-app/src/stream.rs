@@ -316,17 +316,18 @@ fn receive(
     shared: &Shared,
     sender: &Sender<Message>,
 ) -> Option<Message> {
-    let timeout = stream.try_clone().ok()?;
+    // Not a copy of it for the timeouts: on Windows each copy has its own.
+    let stream = &stream;
     match from {
         From::Programs(signals) => {
             let relay = signals.as_ref().and_then(Signals::relay);
             let input = Passing::new(stream, relay, || shared.is_stopped());
-            read(input, &timeout, &shared.programs, sender)
+            read(input, stream, &shared.programs, sender)
         }
         From::LiveView => {
             let ended = Arc::new(AtomicBool::new(false));
             let input = Parts::new(stream, Arc::clone(&ended));
-            match read(input, &timeout, &shared.programs, sender)? {
+            match read(input, stream, &shared.programs, sender)? {
                 Message::Program(id, News::Ended(Ending::CutOff))
                     if !ended.load(Ordering::SeqCst) =>
                 {

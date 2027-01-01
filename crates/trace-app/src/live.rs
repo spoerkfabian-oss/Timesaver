@@ -101,15 +101,14 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
         };
         // Something that connects and stays silent must not keep others out.
         stream.set_read_timeout(Some(HEADER_TIMEOUT))?;
-        let connection = stream.try_clone()?;
         let relay = signals.as_ref().and_then(Signals::relay);
         let mut tee = Tee {
-            input: Passing::new(stream, relay, || false),
+            input: Passing::new(&stream, relay, || false),
             copy,
             error: None,
         };
         // From then on it may be silent for as long as it likes.
-        receive(&mut tee, || connection.set_read_timeout(None), out)?;
+        receive(&mut tee, || stream.set_read_timeout(None), out)?;
         if let Some((error, path)) = tee.error {
             writeln!(
                 out,
