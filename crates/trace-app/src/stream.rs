@@ -95,7 +95,7 @@ struct Shared {
     /// Nobody wants to see the rest.
     abandoned: AtomicBool,
     /// The open connections by a number of their own.
-    connections: Mutex<HashMap<u64, TcpStream>>,
+    connections: Mutex<HashMap<u64, Arc<TcpStream>>>,
     /// The id of the latest program.
     programs: AtomicU32,
     /// Tells the thread that makes pictures what the user watches. `None` once stopped, because
@@ -278,10 +278,10 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
         if connections.len() >= MAX_PROGRAMS {
             continue;
         }
-        let Ok(copy) = stream.try_clone() else {
-            continue;
-        };
-        connections.insert(number, copy);
+        // No copy made by the system: on Windows, timeouts and closing only work for the one that
+        // is used for reading.
+        let stream = Arc::new(stream);
+        connections.insert(number, Arc::clone(&stream));
         drop(connections);
         // `stop` may have closed the connections just before this one was among them.
         if shared.is_stopped() {
@@ -291,7 +291,7 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
         let (sender, from) = (sender.clone(), from.clone());
         let reading = Arc::clone(shared);
         readers.push(thread::spawn(move || {
-            let last = receive(stream, &from, &reading, &sender);
+            let last = receive(&stream, &from, &reading, &sender);
             // Under one lock: the next program must not be turned away after the window has heard
             // of the end.
             let mut connections = lock(&reading.connections);
@@ -311,13 +311,11 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
 
 /// Passes one connection on. Returns the last message, unless there is nothing to say.
 fn receive(
-    stream: TcpStream,
+    stream: &TcpStream,
     from: &From,
     shared: &Shared,
     sender: &Sender<Message>,
 ) -> Option<Message> {
-    // Not a copy of it for the timeouts: on Windows each copy has its own.
-    let stream = &stream;
     match from {
         From::Programs(signals) => {
             let relay = signals.as_ref().and_then(Signals::relay);
@@ -1188,6 +1186,23 @@ mod tests {
             dropped: 0,
             events: events.into(),
         }))
+    }
+
+    #[test]
+    fn a_program_that_measures_nothing_does_not_hold_up_the_end() {
+        let stream = start();
+        let mut writer = TraceWriter::new(Vec::new(), Compression::None).unwrap();
+        let main = trace_format::ThreadDef {
+            id: ThreadId(0),
+            name: "Main".to_owned(),
+        };
+        writer.write_threads(&[main]).unwrap();
+        let mut program = TcpStream::connect(stream.address()).unwrap();
+        program.write_all(writer.output_mut()).unwrap();
+        update(&stream, |update| !update.programs.is_empty());
+        // Returns once the connection is closed.
+        drop(stream);
+        assert_eq!(program.read(&mut [0; 16]).unwrap_or(0), 0);
     }
 
     #[test]
