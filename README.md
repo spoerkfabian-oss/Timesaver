@@ -23,8 +23,8 @@ whole suite. Or take the newest file from the [releases](https://github.com/spoe
 > the release page if you want to be sure.
 
 ## Highlights
-- **Find a stutter at once.** Red columns are frames that took too long. Click one and see what was different from a
-  usual frame.
+- **Find a stutter at once.** Red columns are frames that took too long. Click one, and a line says what took
+  longer than usual.
 
   ![A long frame compared with a typical one: loading a texture took 31 ms](docs/images/compare.png)
 - **Watch programs live.** Several at once, each recorded separately. A very long recording keeps the newest part.
@@ -45,6 +45,8 @@ There is a light look as well, and a flame graph that shows where the time goes:
 ![The flame graph of a stutter in the light look](docs/images/light.png)
 
 ## Use
+The window speaks English and German ("Settings", "Language").
+
 1. Start Timesaver and click "Load demo". Each bar is a stretch of work.
 2. Turn the mouse wheel to zoom, drag to move, and click a bar for its details.
 3. Click a red column at the top: that is a stutter. "Top 10", "Flame graph" and "Compare" explain it.

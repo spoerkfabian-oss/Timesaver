@@ -24,6 +24,7 @@ mod window_bar;
 use egui::{CentralPanel, Key, Modifiers, Panel, Response, RichText, Ui};
 use trace_client::zone;
 
+use crate::language::tr;
 use crate::state::{Action, State};
 
 /// The timeline keeps at least this height next to an open analysis panel.
@@ -111,13 +112,23 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
 
 fn welcome(state: &State, ui: &mut Ui) {
     let text = if state.loading.is_some() {
-        "Loading…"
+        tr!("Loading…", "Wird geladen …")
     } else if state.live.is_some() {
-        "Waiting for a program on this computer.\nStart yours with live profiling switched on."
+        tr!(
+            "Waiting for a program on this computer.\nStart yours with live profiling switched on.",
+            "Warte auf ein Programm auf diesem Computer.\nStarte deines mit eingeschaltetem Messen.",
+        )
     } else {
-        "New here? Press F1 for a short book that explains everything.\n\n\
-         Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one here.\n\
-         \"Live\" shows a program while it runs, \"Recordings\" what happened before a crash."
+        tr!(
+            "New here? Press F1 for a short book that explains everything.\n\n\
+             Click \"Load demo\" to see an example,\nor open a .trace file. You can also drop one \
+             here.\n\"Live\" shows a program while it runs, \"Recordings\" what happened before a \
+             crash.",
+            "Neu hier? Drücke F1 für ein kurzes Buch, das alles erklärt.\n\n\
+             Klicke auf \"Demo laden\", um ein Beispiel zu sehen,\noder öffne eine .trace-Datei. \
+             Du kannst sie auch hierher ziehen.\n\"Live\" zeigt ein Programm, während es läuft, \
+             \"Aufnahmen\", was vor einem Absturz geschah.",
+        )
     };
     ui.centered_and_justified(|ui| ui.label(RichText::new(text).heading()));
 }

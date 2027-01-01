@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::language::{tr, trf};
+
 pub(crate) use download::Progress;
 pub(crate) use steps::{Step, UpdateAction, UpdateEffect, Updates};
 
@@ -60,11 +62,18 @@ impl Kind {
     pub(crate) fn announcement(self) -> &'static str {
         match self {
             Self::Portable | Self::Setup => {
-                "Timesaver closes, installs the update and starts again."
+                tr!(
+                    "Timesaver closes, installs the update and starts again.",
+                    "Timesaver schließt sich, installiert das Update und startet neu."
+                )
             }
             Self::Deb | Self::Rpm => {
-                "Timesaver closes and asks for your password. Installing takes about a minute, \
-                 then Timesaver starts again."
+                tr!(
+                    "Timesaver closes and asks for your password. Installing takes about a minute, \
+                     then Timesaver starts again.",
+                    "Timesaver schließt sich und fragt nach deinem Passwort. Das Installieren dauert \
+                     etwa eine Minute, dann startet Timesaver neu."
+                )
             }
         }
     }
@@ -165,26 +174,35 @@ const NOTES_LENGTH: usize = 100;
 
 /// Compares the newest release with the running build. `Ok(None)` means that there is nothing new.
 fn compare(json: &str, current: u64, kind: Kind) -> Result<Option<Offer>, String> {
-    const UNREADABLE: &str = "the answer of GitHub could not be read";
-    let release: Value = serde_json::from_str(json).map_err(|_| UNREADABLE)?;
+    let unreadable = || {
+        tr!(
+            "the answer of GitHub could not be read",
+            "die Antwort von GitHub war nicht lesbar"
+        )
+    };
+    let release: Value = serde_json::from_str(json).map_err(|_| unreadable())?;
     let build = release["tag_name"]
         .as_str()
         .and_then(|tag| tag.strip_prefix("build-")?.parse().ok())
-        .ok_or(UNREADABLE)?;
+        .ok_or_else(unreadable)?;
     if build <= current {
         return Ok(None);
     }
-    let mut assets = release["assets"].as_array().ok_or(UNREADABLE)?.iter();
+    let mut assets = release["assets"].as_array().ok_or_else(unreadable)?.iter();
     let Some(asset) = assets.find(|asset| asset["name"] == kind.file_name()) else {
-        return Err(format!(
-            "build {build} is out, but has no file for this system yet"
+        return Err(trf!(
+            "build {build} is out, but has no file for this system yet",
+            "Build {build} ist da, hat aber noch keine Datei für dieses System"
         ));
     };
     let sha256 = asset["digest"]
         .as_str()
         .and_then(|digest| digest.strip_prefix("sha256:"))
         .ok_or_else(|| {
-            format!("build {build} has no checksum, so it cannot be installed safely")
+            trf!(
+                "build {build} has no checksum, so it cannot be installed safely",
+                "Build {build} hat keine Prüfsumme und lässt sich daher nicht sicher installieren"
+            )
         })?;
     let notes = release["body"].as_str().unwrap_or_default();
     Ok(Some(Offer {
@@ -200,9 +218,9 @@ fn compare(json: &str, current: u64, kind: Kind) -> Result<Option<Offer>, String
         kind,
         url: asset["browser_download_url"]
             .as_str()
-            .ok_or(UNREADABLE)?
+            .ok_or_else(unreadable)?
             .to_owned(),
-        size: asset["size"].as_u64().ok_or(UNREADABLE)?,
+        size: asset["size"].as_u64().ok_or_else(unreadable)?,
         sha256: sha256.to_ascii_lowercase(),
     }))
 }

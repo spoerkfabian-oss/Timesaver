@@ -24,8 +24,8 @@ aktualisiert alle Apps der Suite. Oder nimm die neueste Datei von der
 > Quellcode hier; wenn du sichergehen willst, vergleiche die SHA-256 auf der Release-Seite.
 
 ## Highlights
-- **Ruckler sofort finden.** Rote Säulen sind Frames, die zu lange gedauert haben. Klicke auf eine und sieh, was anders
-  war als in einem üblichen Frame.
+- **Ruckler sofort finden.** Rote Säulen sind Frames, die zu lange gedauert haben. Klicke auf eine, und eine Zeile
+  sagt, was länger dauerte als sonst.
 
   ![Ein langer Frame im Vergleich mit einem üblichen: Das Laden einer Textur dauerte 31 ms](docs/images/compare.png)
 - **Programme live beobachten.** Auch mehrere gleichzeitig, jedes getrennt aufgezeichnet. Von einer sehr langen Aufnahme
@@ -47,14 +47,15 @@ Es gibt auch ein helles Aussehen und einen Flame Graph, der zeigt, wo die Zeit b
 ![Der Flame Graph eines Rucklers im hellen Aussehen](docs/images/light.png)
 
 ## Benutzen
-Die Oberfläche ist auf Englisch.
+Das Fenster spricht zuerst Englisch. Für Deutsch: Klicke auf „Settings“, dann auf „Deutsch“.
 
-1. Starte Timesaver und klicke auf „Load demo“. Jeder Balken ist ein Stück Arbeit.
+1. Starte Timesaver und klicke auf „Demo laden“. Jeder Balken ist ein Stück Arbeit.
 2. Drehe das Mausrad zum Zoomen, ziehe zum Verschieben und klicke auf einen Balken für Details.
-3. Klicke oben auf eine rote Säule: Das ist ein Ruckler. „Top 10“, „Flame graph“ und „Compare“ erklären ihn.
+3. Klicke oben auf eine rote Säule: Das ist ein Ruckler. Die Zeile unten sagt, woran es lag.
+   „Top 10“, „Flammenbild“ und „Vergleichen“ zeigen mehr.
 4. Klicke auf „Live“ und starte ein Programm mit eingebautem Timesaver, um es beim Laufen zu beobachten.
 
-Mit F1 öffnet sich ein kurzes Buch mit Zeichnungen, das alles Schritt für Schritt erklärt (auf Englisch). Alle
+Mit F1 öffnet sich ein kurzes Buch mit Zeichnungen, das alles Schritt für Schritt erklärt. Alle
 Funktionen stehen in der [Anleitung](docs/GUIDE.md) (auf Englisch).
 
 ![Das erste Kapitel des Buchs im Fenster](docs/images/book.png)

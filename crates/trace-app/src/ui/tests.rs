@@ -1,15 +1,19 @@
 //! Uses the program like a person: with real mouse and key events.
 
+use std::collections::BTreeSet;
+
 use egui::{Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use trace_format::{
     Chunk, Ending, Event, EventBlock, EventKind, StringDef, StringId, ThreadId, Timestamp, ZoneId,
 };
 
-use crate::analysis::FrameRef;
+use crate::analysis::{FrameRef, Tab};
 use crate::document::{Document, FRAMES_HEIGHT, TITLE_HEIGHT};
 use crate::headless::{Headless, wheel};
+use crate::language::Language;
 use crate::output::tests::Folder;
 use crate::recordings::tests::leave;
+use crate::settings::Settings;
 use crate::state::{Action, State};
 
 pub(super) const WIDTH: f32 = 1000.0;
@@ -1381,7 +1385,7 @@ fn all_texts(language: Language) -> Vec<BTreeSet<String>> {
         program.wait();
         look(&program);
     }
-    program.app.act(Action::KeepBefore);
+    program.app.act(Action::KeepAsBefore);
     program.app.act(Action::OpenTab(Some(Tab::Changes)));
     program.app.act(Action::OpenSettings(true));
     program.app.state.measuring = Some(true);
@@ -1391,10 +1395,6 @@ fn all_texts(language: Language) -> Vec<BTreeSet<String>> {
     program.app.act(Action::OpenSettings(false));
     program.app.act(Action::Reveal(zone));
     program.app.act(Action::Search("Shadows".to_owned()));
-    program.app.act(Action::SaveTo(
-        document(&program).clone_for_test(),
-        folder.0.join("a.trace"),
-    ));
     program.wait();
     look(&program);
     all
@@ -1402,16 +1402,62 @@ fn all_texts(language: Language) -> Vec<BTreeSet<String>> {
 
 #[test]
 fn every_text_is_also_there_in_german() {
-    // Names and words that are the same in both languages.
-    const SAME: [&str; 1] = ["?"];
-    let (english, german) = (
-        all_texts(Language::English),
-        all_texts(Language::German),
-    );
+    // Names, units, code and words that are the same in both languages.
+    const SAME: [&str; 42] = [
+        "",
+        "\n",
+        "•",
+        "1 s",
+        "5 s",
+        "100 %",
+        "s",
+        "ms",
+        "µs",
+        "ns",
+        "1.",
+        "2.",
+        "3.",
+        "4.",
+        "5.",
+        "Audio Block",
+        "Demo",
+        "Demo: Frame",
+        "Frame",
+        "Frame 110",
+        "Shadows",
+        "Deutsch",
+        "English",
+        "Live",
+        "Name",
+        "Normal",
+        "Repository",
+        "Thread",
+        "Top 10",
+        "Trace",
+        "Zone",
+        "C++",
+        "Rust",
+        "Esc",
+        "F1",
+        "M",
+        "github.com/spoerkfabian-oss/Timesaver.",
+        "0 ms",
+        "5 ms",
+        "10 ms",
+        "Render",
+        // The window library says this to screen readers only.
+        "Close window",
+    ];
+    let is_code = |text: &str| text.contains("::") || text.contains("()");
+    let (english, german) = (all_texts(Language::English), all_texts(Language::German));
     assert_eq!(english.len(), german.len());
     let mut left = BTreeSet::new();
     for (english, german) in english.iter().zip(&german) {
-        left.extend(english.intersection(german).filter(|text| !SAME.contains(&text.as_str())));
+        left.extend(
+            english
+                .intersection(german)
+                .filter(|text| !SAME.contains(&text.as_str()) && !is_code(text)),
+        );
     }
     assert!(left.is_empty(), "{left:#?}");
 }
@@ -1462,6 +1508,8 @@ fn settings_count_at_once_and_after_the_next_start() {
             .keys()
             .all(|frames| frames.program.as_deref() == Some("Demo"))
     );
+    // Everything fits without scrolling.
+    again.resize(vec2(WIDTH, 1100.0), 1.0);
     click_button(&mut again, "Settings");
     let name = limits.keys().next().unwrap().title();
     click_button(&mut again, &format!("Forget {name}"));

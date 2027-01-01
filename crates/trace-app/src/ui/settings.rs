@@ -164,8 +164,8 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         title(
             ui,
             columns,
-            "Language / Sprache",
-            "English or German / Englisch oder Deutsch",
+            tr!("Language", "Sprache"),
+            tr!("Auf Deutsch: \"Deutsch\"", "In English: \"English\""),
         );
         ui.horizontal(|ui| {
             for (name, language) in [
@@ -218,7 +218,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
                     .max_decimals(2)
                     .suffix(" s"),
             );
-            for (name, seconds) in [("0.1 s", 0.1), ("1 s", 1.0), ("5 s", 5.0)] {
+            for (name, seconds) in [(tr!("0.1 s", "0,1 s"), 0.1), ("1 s", 1.0), ("5 s", 5.0)] {
                 ui.selectable_value(&mut new.live_seconds, seconds, name);
             }
         });
@@ -242,9 +242,9 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
                     .max_decimals(0),
             );
             for (name, height) in [
-                (tr!("Low", "Niedrig"), 160.0),
+                (tr!("Low", "Klein"), 160.0),
                 (tr!("Normal", "Normal"), 240.0),
-                (tr!("High", "Hoch"), 400.0),
+                (tr!("High", "Groß"), 400.0),
             ] {
                 ui.selectable_value(&mut new.page_height, height, name);
             }
@@ -257,7 +257,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
             tr!("Height of the bars", "Höhe der Balken"),
             tr!(
                 "Flat bars show more at once. Below 14 they have no names",
-                "Flache zeigen mehr auf einmal. Unter 14 haben sie keine Namen"
+                "Flache zeigen mehr. Unter 14 stehen keine Namen darin"
             ),
         );
         ui.horizontal(|ui| {
@@ -271,7 +271,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
             for (name, height) in [
                 (tr!("Flat", "Flach"), 12.0),
                 (tr!("Usual", "Üblich"), 20.0),
-                (tr!("Tall", "Groß"), 30.0),
+                (tr!("Tall", "Hoch"), 30.0),
             ] {
                 ui.selectable_value(&mut new.bar_height, height, name);
             }
@@ -304,10 +304,7 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         );
         ui.checkbox(
             &mut new.drawing_time,
-            tr!(
-                "Show how long drawing takes",
-                "Zeigen, wie lange das Zeichnen dauert"
-            ),
+            tr!("Show how long drawing takes", "Dauer des Zeichnens zeigen"),
         );
         ui.end_row();
 
