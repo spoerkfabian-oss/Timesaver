@@ -113,6 +113,8 @@
 - 2027-01-01: On Windows, closing a connection does not wake up a thread that reads from it, and each copy of a connection
   has timeouts of its own. So readers look five times a second whether they are still wanted. Before, a program that
   measured nothing could hold up the change between the measuring and "Live".
+- 2027-01-01: The README has the layout that all apps of the suite share (owner), with a German version. The long manual is
+  in `docs/GUIDE.md`. "(working title)" stays until the owner says that the name is final.
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.

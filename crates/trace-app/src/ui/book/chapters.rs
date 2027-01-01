@@ -253,7 +253,7 @@ pub(super) const CHAPTERS: &[Chapter] = &[
                 "Give your users a switch for the crash memory.",
             ]),
             Text(
-                "The whole guide is in the files README.md and cpp/README.md at \
+                "The whole guide is in the files docs/GUIDE.md and cpp/README.md at \
                  github.com/spoerkfabian-oss/Timesaver.",
             ),
         ],
