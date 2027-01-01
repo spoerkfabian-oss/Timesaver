@@ -87,6 +87,7 @@ Windows).
 | `markers` | named places in a recording, and their lists in `.markers.csv` files |
 | `limits` | the limits for frames and which frames are over them |
 | `language` | the language of the window; every text has its English and German version next to each other |
+| `queue` | what programs have sent and nobody has looked at yet; if too much waits, the oldest events are left out |
 | `ui/` | draws the state and returns actions; changes nothing |
 | `loading` | slow work on other threads: loading, file dialog, freeing memory |
 | `app` | connects these, without knowing about a real window |

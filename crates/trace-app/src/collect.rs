@@ -7,7 +7,6 @@ use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -18,6 +17,7 @@ use trace_format::Ending;
 
 use crate::args::DEFAULT_PORT;
 use crate::measurements::{End, Measurements, line};
+use crate::queue::Receiver;
 use crate::reports::{self, Place, Sender};
 use crate::settings;
 use crate::signals::{Signals, listen};
@@ -94,7 +94,7 @@ struct Collector {
 /// The open port and what arrives there.
 struct Receiving {
     stream: Stream,
-    messages: Receiver<Message>,
+    messages: Receiver,
     from_live_view: bool,
 }
 
@@ -271,7 +271,7 @@ impl Collector {
     fn finish(&mut self, receiving: Receiving, end: End) {
         receiving.stream.finish();
         // Ends when all connections are closed.
-        for message in &receiving.messages {
+        while let Ok(message) = receiving.messages.recv() {
             self.take(message, Some(end));
         }
         // Waits until the port is free.

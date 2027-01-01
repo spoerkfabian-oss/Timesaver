@@ -117,6 +117,9 @@
   in `docs/GUIDE.md`.
 - 2027-01-01: A limit for frames belongs to the program and the name of the frames, because most programs call them "Frame".
   Limits from before count for all programs until they are removed.
+- 2027-01-01: At most 5 million events wait for the thread that draws the live view (`queue.rs`). Then the oldest are left out
+  and count as lost. Frames and zones that reach over a block stay, so the rest is right. Slowing the programs down instead is
+  no choice, because measuring must never hold them up.
 - 2027-01-01: The window speaks English or German (`language.rs`, setting `language`). Both texts stand side by side in the
   code (`tr!`, `trf!`), so a missing one does not compile. A test opens all pages in both languages and fails on a text that is
   the same. English stays the default. Names from the measured program, the terminal commands, the reports and the names that

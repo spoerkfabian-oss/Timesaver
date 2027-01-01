@@ -13,7 +13,7 @@ use std::io::{self, BufReader, ErrorKind, Read};
 use std::mem;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -24,6 +24,7 @@ use trace_format::{Chunk, Ending, Event, EventBlock, EventKind, ReadError, Trace
 
 use crate::document::{Document, program_title};
 use crate::language::{self, problem};
+use crate::queue::{MAX_WAITING, Receiver, Sender, queue};
 use crate::recording::Spool;
 use crate::relay::{Parts, Passing};
 use crate::signals::{Signals, listen};
@@ -104,7 +105,7 @@ struct Shared {
     programs: AtomicU32,
     /// Tells the thread that makes pictures what the user watches. `None` once stopped, because
     /// that thread ends when all senders are gone.
-    watch: Mutex<Option<Sender<Message>>>,
+    watch: Mutex<Option<Sender>>,
     /// Only the newest update is kept, so that nothing piles up while the window is hidden.
     update: Mutex<Option<Update>>,
     /// Called when there is an update.
@@ -169,8 +170,8 @@ impl Stream {
         lock: Option<File>,
         from: From,
         wake: Arc<dyn Fn() + Send + Sync>,
-    ) -> io::Result<(Self, Receiver<Message>)> {
-        let (sender, messages) = channel();
+    ) -> io::Result<(Self, Receiver)> {
+        let (sender, messages) = queue(MAX_WAITING);
         let shared = Arc::new(Shared::new(listener.local_addr()?, sender.clone(), wake));
         let listening = Arc::clone(&shared);
         let accepting = thread::Builder::new()
@@ -227,7 +228,7 @@ impl Drop for Stream {
 }
 
 impl Shared {
-    fn new(address: SocketAddr, watch: Sender<Message>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+    fn new(address: SocketAddr, watch: Sender, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
             address,
             stopped: AtomicBool::new(false),
@@ -272,7 +273,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Lets programs in and gives each a thread that reads.
-fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Sender<Message>) {
+fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Sender) {
     let mut readers: Vec<JoinHandle<()>> = Vec::new();
     for (number, stream) in (0..).zip(listener.incoming()) {
         if shared.is_stopped() {
@@ -348,12 +349,7 @@ impl Read for &Connection<'_> {
 }
 
 /// Passes one connection on. Returns the last message, unless there is nothing to say.
-fn receive(
-    stream: &TcpStream,
-    from: &From,
-    shared: &Shared,
-    sender: &Sender<Message>,
-) -> Option<Message> {
+fn receive(stream: &TcpStream, from: &From, shared: &Shared, sender: &Sender) -> Option<Message> {
     stream.set_read_timeout(Some(PAUSE)).ok()?;
     let connection = &Connection {
         stream,
@@ -383,7 +379,7 @@ fn receive(
 }
 
 /// `connection` is the one that the input comes from.
-fn read(input: impl Read, connection: &Connection, sender: &Sender<Message>) -> Option<Message> {
+fn read(input: impl Read, connection: &Connection, sender: &Sender) -> Option<Message> {
     let mut reader = match TraceReader::new(BufReader::new(input)) {
         Ok(reader) => reader,
         Err(error @ ReadError::TooNew) => return Some(Message::TooNew(error)),
@@ -665,7 +661,7 @@ impl Recordings {
 }
 
 /// Collects the chunks and publishes pictures of them.
-fn make_pictures(messages: &Receiver<Message>, shared: &Shared, max_events: usize) {
+fn make_pictures(messages: &Receiver, shared: &Shared, max_events: usize) {
     let mut recordings = Recordings {
         all: Vec::new(),
         watched: None,
@@ -827,7 +823,7 @@ mod tests {
     fn finishing_shows_what_arrived_after_the_last_picture() {
         for abandoned in [false, true] {
             let stream = start();
-            let (sender, messages) = channel();
+            let (sender, messages) = queue(MAX_WAITING);
             // The first zone gets a picture at once; the next one is not due yet.
             for message in [
                 news(1, News::Connected),
@@ -936,9 +932,9 @@ mod tests {
             // Without the threads of a stream: when it fails, they would put their own last update
             // in the place of the one that is looked at here.
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-            let (sender, messages) = channel();
+            let (sender, messages) = queue(MAX_WAITING);
             let address = listener.local_addr().unwrap();
-            let shared = Shared::new(address, channel().0, Arc::new(|| {}));
+            let shared = Shared::new(address, queue(MAX_WAITING).0, Arc::new(|| {}));
             if stopped {
                 shared.stop();
             }
@@ -983,7 +979,7 @@ mod tests {
     fn each_saved_recording_holds_only_its_own_program() {
         let folder = Folder::new("live-second");
         let stream = start();
-        let (sender, messages) = channel();
+        let (sender, messages) = queue(MAX_WAITING);
         for message in [
             news(1, News::Connected),
             news(1, zone_at(1)),
@@ -1009,7 +1005,7 @@ mod tests {
         stream.finish();
         update(&stream, |update| update.status == Status::Stopped);
         stream.shared.stopped.store(false, Ordering::SeqCst);
-        let (sender, receiver) = channel();
+        let (sender, receiver) = queue(MAX_WAITING);
         messages
             .into_iter()
             .for_each(|message| sender.send(message).unwrap());
