@@ -17,7 +17,7 @@ pub const WORST_FRAMES: usize = 5;
 /// How many zone names a worst frame lists.
 const FRAME_ZONES: usize = 3;
 /// How many threads with open zones a summary lists, and how many zones of each.
-const OPEN_THREADS: usize = 5;
+const OPEN_THREADS: usize = 20;
 const OPEN_ZONES: usize = 8;
 /// Zones deeper than this are not measured. No real program needs that many.
 const MAX_DEPTH: usize = 1_000;
@@ -198,7 +198,7 @@ pub struct RunSummary {
     pub series: Vec<SeriesSummary>,
     /// The names with the most own time, at most [`TOP_ZONES`].
     pub zones: Vec<ZoneSummary>,
-    /// What was going on at the last event, the longest first.
+    /// What was going on at the last event, the step that began last first.
     pub open: Vec<OpenZones>,
     /// Events lost because a buffer was full.
     pub dropped: u64,
@@ -209,7 +209,7 @@ pub struct RunSummary {
 pub struct OpenZones {
     /// The thread.
     pub thread: String,
-    /// The names, outermost first.
+    /// The names, outermost first. If there are too many, "…" stands for some in the middle.
     pub zones: Vec<String>,
 }
 
@@ -439,20 +439,26 @@ impl Measure {
         zones.truncate(TOP_ZONES);
 
         let open = self.threads.iter().filter_map(|(id, thread)| {
-            let (_, begin) = thread.open.first()?;
+            let (_, begin) = thread.open.last()?;
             Some((*begin, *id, thread))
         });
         let mut open: Vec<_> = open.collect();
-        open.sort_by_key(|(begin, id, _)| (*begin, *id));
+        open.sort_by_key(|(begin, id, _)| (Reverse(*begin), *id));
         let open = open.into_iter().take(OPEN_THREADS);
-        let open = open.map(|(_, id, thread)| OpenZones {
-            thread: thread.name_or(id),
-            zones: thread
+        let open = open.map(|(_, id, thread)| {
+            let mut zones: Vec<_> = thread
                 .open
                 .iter()
-                .take(OPEN_ZONES)
                 .map(|(name, _)| self.text(*name))
-                .collect(),
+                .collect();
+            if zones.len() > OPEN_ZONES {
+                // The innermost ones tell the most.
+                zones.splice(1..=zones.len() - OPEN_ZONES, ["…".to_owned()]);
+            }
+            OpenZones {
+                thread: thread.name_or(id),
+                zones,
+            }
         });
 
         RunSummary {
@@ -656,11 +662,32 @@ mod tests {
             .iter()
             .map(|one| (&*one.thread, one.zones.join(" > ")))
             .collect();
-        let expected = [("Work", "Install > Download"), ("Window", "Draw")];
+        let expected = [("Window", "Draw"), ("Work", "Install > Download")];
         assert_eq!(
             open,
             expected.map(|(thread, zones)| (thread, zones.to_owned()))
         );
+    }
+
+    #[test]
+    fn the_latest_steps_stay_if_there_are_too_many() {
+        let mut measure = Measure::default();
+        let texts: Vec<_> = (0..10).map(|number| format!("Z{number}")).collect();
+        measure.add(names(&texts.iter().map(|text| &**text).collect::<Vec<_>>()));
+        let deep: Vec<_> = (0..10)
+            .map(|name| (100 + u64::from(name), begin(name)))
+            .collect();
+        measure.add(events(0, &deep));
+        for thread in 1..=OPEN_THREADS as u32 {
+            measure.add(events(thread, &[(1, begin(0))]));
+        }
+        let open = measure.summary().open;
+        assert_eq!(open.len(), OPEN_THREADS);
+        assert_eq!(open[0].thread, "Thread 0");
+        assert_eq!(open[0].zones.join(" "), "Z0 … Z3 Z4 Z5 Z6 Z7 Z8 Z9");
+        measure.add(events(0, &[(200, END), (201, END)]));
+        let zones = &measure.summary().open[0].zones;
+        assert_eq!(zones.join(" "), "Z0 Z1 Z2 Z3 Z4 Z5 Z6 Z7");
     }
 
     #[test]

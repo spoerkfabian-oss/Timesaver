@@ -103,7 +103,8 @@
 - 2026-12-31: A measured program starts the measuring itself, only from the folders of the installers: a folder that is
   written down somewhere could be changed to start another program.
 - 2027-01-01: Reports of a crash tell how long the program was connected, not when it last measured something, and the
-  zones that were still open. Both are new fields; the old ones keep their meaning.
+  zones that were still open. Both are new fields; the old ones keep their meaning. Of Timesaver itself, work from before
+  the first picture, such as opening a file from the command line, is not recorded.
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.

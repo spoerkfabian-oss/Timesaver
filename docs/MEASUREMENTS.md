@@ -46,7 +46,7 @@ Fields may be added, but never change their meaning. Times ending in `_ms` are m
 | `started` | when it connected, UTC. A program that comes back from the live view begins a new line |
 | `seconds` | from the first to the last event |
 | `connected_seconds` | how long the program was connected. Longer than `seconds` if nothing was measured at the end, for example because the program draws only when something changes. Missing in lines before 2027 |
-| `open` | after a sudden end, the zones that had begun and not ended, per `thread`: `zones`, outermost first. At most five threads, the longest first. What happened in the last moment (up to about 0.25 s) may be missing. Missing in lines before 2027 |
+| `open` | after a sudden end, the zones that had begun and not ended, per `thread`: `zones`, outermost first. At most 20 threads, the step that began last first, and of very deep ones the first and the last steps with `…` between. Steps that began before the measuring was connected are missing. What happened in the last moment (up to about 0.25 s) may be missing. Missing in lines before 2027 |
 | `end` | `running`, `clean`, `sudden` (crash or killed), `damaged`, `live_view` (a live view took over), `measuring_stopped`, `unknown` (the collector itself was killed) |
 | `lost_events` | events lost because a buffer of the program was full |
 | `frames` | per thread and series: `thread`, `series`, `count`, `time_ms`, `work_ms`, `worst` |
