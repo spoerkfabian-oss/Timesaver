@@ -872,18 +872,23 @@ impl State {
             Action::LiveUpdate(number, update) => return self.update_live(number, update),
             Action::ShowProgram(id) => return self.show_program(id),
             Action::Follow => {
-                let live = self.live.as_mut()?;
-                live.follow = Some(self.settings.live_seconds * NS_PER_SECOND);
+                let span = self.settings.live_seconds * NS_PER_SECOND;
+                let newest = self.newest().cloned();
+                match &mut self.live {
+                    // Once the program has ended, the next one must not replace what is shown.
+                    Some(live) if live.running => live.follow = Some(span),
+                    Some(_) => {}
+                    None if newest.is_none() => return None,
+                    None => {}
+                }
                 self.uncover();
-                if let Some(newer) = self.programs.newer() {
+                let newer = self.programs.newer().filter(|_| self.live.is_some());
+                if let Some(newer) = newer {
                     return self.show_program(newer);
                 }
-                let shown = self.programs.shown.and_then(|id| self.programs.get(id));
-                let latest = shown.and_then(|program| program.document.clone());
-                if let Some(latest) = latest.filter(|latest| !self.shows(latest)) {
-                    return self.grow(latest);
-                }
-                self.follow();
+                let effect = newest.and_then(|newest| self.grow(newest));
+                self.show_end(span);
+                return effect;
             }
             Action::PickSave => {
                 return self.recorded().map(Effect::PickSave);
@@ -1443,6 +1448,15 @@ impl State {
         shown.is_some_and(|shown| Arc::ptr_eq(shown, document))
     }
 
+    /// The newest version of the shown recording, if an older one is on the screen.
+    pub(crate) fn newest(&self) -> Option<&Arc<Document>> {
+        let program = self.programs.get(self.programs.shown?)?;
+        program
+            .document
+            .as_ref()
+            .filter(|newest| !self.shows(newest))
+    }
+
     /// Whether the user is looking at something that may not be in this newer version any more,
     /// because its older half was forgotten.
     fn keeps_old(&self, newer: &Document) -> bool {
@@ -1462,6 +1476,8 @@ impl State {
             self.question = Question::default();
             self.search.forget_hits();
             self.forget_analysis();
+            // It may have been kept for so long that nobody else has it any more.
+            self.garbage.push(old.clone());
         }
         // The list of series is sorted, so a new one can move the others.
         let moved = |frame: FrameRef| {
@@ -1489,8 +1505,14 @@ impl State {
 
     /// Moves the newest moment to the right edge, if the view follows it.
     fn follow(&mut self) {
-        let follow = self.live.as_ref().and_then(|live| live.follow);
-        if let (Some(span), Some(document)) = (follow, &self.document) {
+        if let Some(span) = self.live.as_ref().and_then(|live| live.follow) {
+            self.show_end(span);
+        }
+    }
+
+    /// Shows the last `span` nanoseconds.
+    fn show_end(&mut self, span: f64) {
+        if let Some(document) = &self.document {
             let ns_per_px = span / self.width.max(1.0);
             let end = document.trace.end.0 as f64;
             let view = View {
@@ -2103,6 +2125,30 @@ pub(crate) mod tests {
         // It goes on by itself while the user only watches.
         act(&mut state, Action::LiveUpdate(1, cut(1_500, 2)));
         assert_eq!(end(&state), 1_500);
+    }
+
+    #[test]
+    fn the_end_of_a_program_can_be_reached_after_the_beginning_was_forgotten() {
+        for status in [Status::Running, Status::Stopped] {
+            let mut state = with_live();
+            let stopped = matches!(status, Status::Stopped);
+            act(&mut state, Action::Move { dx: 50.0, dy: 0.0 });
+            let mut document = growing(1_500, false);
+            let mut spool = Spool::new();
+            drop(spool.forget_before(0));
+            document.recording = spool.snapshot();
+            let mut last = update(1, document, status);
+            last.programs[0].connected = false;
+            act(&mut state, Action::LiveUpdate(1, last));
+            assert_eq!(state.live.is_none(), stopped);
+            let old = state.document.clone().unwrap();
+            assert!(state.newest().is_some());
+            act(&mut state, Action::Follow);
+            let end = state.document.as_ref().unwrap().trace.end;
+            assert!(end > old.trace.end && state.newest().is_none());
+            assert!(state.view.time_at(state.width) >= end.0 as f64);
+            assert!(state.live.as_ref().is_none_or(|live| live.follow.is_none()));
+        }
     }
 
     #[test]

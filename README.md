@@ -211,7 +211,8 @@ cargo run --release -p trace-client --example live_demo
 The view follows the newest moment. Move, pin a bar or select a frame to look at something in peace;
 "Follow" goes back to the newest moment. If your program starts again meanwhile, what you look at stays
 until you click "Show new recording". "Live" never gets full: after 10 million events (a minute or two of a very busy
-game, hours of a small program) it forgets the older half and goes on. What you are looking at stays until "Follow". Your own program streams with `Session::live()` instead of
+game, hours of a small program) it forgets the older half and goes on. What you are looking at stays until
+"Follow", or "Show the end" once the program has ended. Your own program streams with `Session::live()` instead of
 `Session::start("my.trace")`.
 
 Several programs at once are recorded separately. Click "Programs" to see all of them with the frame times of
