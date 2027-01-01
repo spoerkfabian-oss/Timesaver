@@ -23,6 +23,7 @@ use trace_core::live::{FrameLine, LiveStats};
 use trace_format::{Chunk, Ending, Event, EventBlock, EventKind, ReadError, TraceReader};
 
 use crate::document::{Document, program_title};
+use crate::language::{self, problem};
 use crate::recording::Spool;
 use crate::relay::{Parts, Passing};
 use crate::signals::{Signals, listen};
@@ -151,9 +152,13 @@ impl Stream {
         let from = From::Programs(signals.cloned());
         let (stream, messages) = Self::receive(listener, lock, from, wake)?;
         let drawing = Arc::clone(&stream.shared);
+        let spoken = language::spoken();
         thread::Builder::new()
             .name("live pictures".to_owned())
-            .spawn(move || make_pictures(&messages, &drawing, MAX_EVENTS))?;
+            .spawn(move || {
+                language::speak(spoken);
+                make_pictures(&messages, &drawing, MAX_EVENTS);
+            })?;
         Ok(stream)
     }
 
@@ -700,7 +705,11 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared, max_events: usiz
             Some(Message::TooNew(error))
                 if !recordings.all.iter().any(|one| one.program.connected) =>
             {
-                fail(recordings, shared, format!("Live: {error}"));
+                fail(
+                    recordings,
+                    shared,
+                    format!("Live: {}", problem(&error.into())),
+                );
                 return;
             }
             Some(Message::TooNew(_)) | None => {}

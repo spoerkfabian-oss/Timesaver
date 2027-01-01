@@ -10,6 +10,7 @@ use trace_format::{Ending, Program, StringId, ThreadId, Timestamp, ZoneId};
 
 use crate::color;
 use crate::format::one_line;
+use crate::language::tr;
 use crate::markers::Markers;
 use crate::recording::Recording;
 
@@ -116,7 +117,7 @@ pub(crate) fn program_title(program: Option<&Program>) -> String {
     let name = program.map_or("", |program| program.name.trim());
     let build = program.map_or("", |program| program.build.trim());
     let name = if name.is_empty() {
-        "Unnamed program"
+        tr!("Unnamed program", "Programm ohne Namen")
     } else {
         name
     };

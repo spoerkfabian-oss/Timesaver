@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::{Offer, Package, Progress};
+use crate::language::{tr, trf};
 
 /// Something the user or the background work wants.
 #[derive(Debug)]
@@ -62,8 +63,14 @@ pub(crate) struct Updates {
     pub(crate) quit: bool,
 }
 
-const TRY_AGAIN: &str = "Try again with \"Help\", \"Check for updates\", or get the newest version \
-                         from https://github.com/spoerkfabian-oss/Timesaver/releases";
+fn try_again() -> &'static str {
+    tr!(
+        "Try again with \"Help\", \"Check for updates\", or get the newest version from \
+         https://github.com/spoerkfabian-oss/Timesaver/releases",
+        "Versuche es noch einmal mit \"Hilfe\", \"Nach Updates suchen\", oder hole die neueste \
+         Version von https://github.com/spoerkfabian-oss/Timesaver/releases",
+    )
+}
 
 impl Updates {
     pub(crate) fn apply(&mut self, action: UpdateAction) -> Option<UpdateEffect> {
@@ -89,10 +96,16 @@ impl Updates {
                 match result {
                     Ok(Some(offer)) => self.step = Step::Offered(offer),
                     Ok(None) if wanted => {
-                        self.notice = Some("Timesaver is up to date.".to_owned());
+                        self.notice = Some(
+                            tr!(
+                                "Timesaver is up to date.",
+                                "Timesaver ist auf dem neuesten Stand."
+                            )
+                            .to_owned(),
+                        );
                     }
                     Err(error) if wanted => {
-                        self.notice = Some(format!("No update: {error}."));
+                        self.notice = Some(trf!("No update: {error}.", "Kein Update: {error}."));
                     }
                     // Nobody asked, for example without a network.
                     Ok(None) | Err(_) => {}
@@ -100,16 +113,24 @@ impl Updates {
             }
             UpdateAction::FailedBefore(reason) => {
                 let hint = if cfg!(windows) {
-                    "Close all other Timesaver windows first"
+                    tr!(
+                        "Close all other Timesaver windows first",
+                        "Schließe zuerst alle anderen Timesaver-Fenster"
+                    )
                 } else {
-                    "The password window was closed, or the system reported an error"
+                    tr!(
+                        "The password window was closed, or the system reported an error",
+                        "Das Passwort-Fenster wurde geschlossen, oder das System meldete einen Fehler"
+                    )
                 };
                 let reason = match &*reason {
                     "" => String::new(),
                     reason => format!(" ({reason})"),
                 };
-                self.notice = Some(format!(
-                    "The last update was not installed{reason}. {hint}. {TRY_AGAIN}"
+                self.notice = Some(trf!(
+                    "The last update was not installed{reason}. {hint}. {}",
+                    "Das letzte Update wurde nicht installiert{reason}. {hint}. {}",
+                    try_again()
                 ));
             }
             UpdateAction::Download => {
@@ -153,7 +174,11 @@ impl Updates {
 
     fn fail(&mut self, error: &str) {
         self.step = Step::Idle;
-        self.notice = Some(format!("The update failed: {error}. {TRY_AGAIN}"));
+        self.notice = Some(trf!(
+            "The update failed: {error}. {}",
+            "Das Update ist misslungen: {error}. {}",
+            try_again()
+        ));
     }
 
     /// Whether a thread is at work.

@@ -1333,6 +1333,89 @@ fn a_stutter_is_explained_when_it_is_selected() {
     assert!(shows(&program, "Not longer than usual here"));
 }
 
+/// Everything that can be read on all pages that need no other program.
+fn all_texts(language: Language) -> Vec<BTreeSet<String>> {
+    let mut all = Vec::new();
+    let mut look = |program: &Headless| {
+        let texts = program.texts().into_iter().map(str::to_owned);
+        all.push(texts.collect());
+    };
+    let mut program = Headless::new(vec2(1600.0, 1000.0), 1.0);
+    program.app.act(Action::Set(Settings {
+        language,
+        ..Settings::default()
+    }));
+    program.wait();
+    look(&program);
+    for chapter in 0..11 {
+        program.app.act(Action::Read(Some(chapter)));
+        program.wait();
+        look(&program);
+    }
+    let folder = Folder::new("ui-language");
+    program.app.loader.recordings = Some(folder.0.clone());
+    program.app.act(Action::OpenRecordings);
+    program.wait();
+    look(&program);
+    program.app.act(Action::LoadDemo);
+    program.wait();
+    for index in [3, 60, 110] {
+        let frame = FrameRef { series: 0, index };
+        program.app.act(Action::SelectFrame(Some(frame)));
+        program.wait();
+        look(&program);
+    }
+    let marked = program.app.state.view.start_ns as u64;
+    program.app.act(Action::AddMarker(Some(Timestamp(marked))));
+    program.app.act(Action::SetLimit(0, Some(20_000_000)));
+    for tab in [
+        Tab::Flame,
+        Tab::Top,
+        Tab::Compare,
+        Tab::Changes,
+        Tab::Limit,
+        Tab::Markers,
+        Tab::Programs,
+    ] {
+        program.app.act(Action::OpenTab(Some(tab)));
+        program.wait();
+        look(&program);
+    }
+    program.app.act(Action::KeepBefore);
+    program.app.act(Action::OpenTab(Some(Tab::Changes)));
+    program.app.act(Action::OpenSettings(true));
+    program.app.state.measuring = Some(true);
+    program.wait();
+    look(&program);
+    let zone = render_zone(&program, "Shadows");
+    program.app.act(Action::OpenSettings(false));
+    program.app.act(Action::Reveal(zone));
+    program.app.act(Action::Search("Shadows".to_owned()));
+    program.app.act(Action::SaveTo(
+        document(&program).clone_for_test(),
+        folder.0.join("a.trace"),
+    ));
+    program.wait();
+    look(&program);
+    all
+}
+
+#[test]
+fn every_text_is_also_there_in_german() {
+    // Names and words that are the same in both languages.
+    const SAME: [&str; 1] = ["?"];
+    let (english, german) = (
+        all_texts(Language::English),
+        all_texts(Language::German),
+    );
+    assert_eq!(english.len(), german.len());
+    let mut left = BTreeSet::new();
+    for (english, german) in english.iter().zip(&german) {
+        left.extend(english.intersection(german).filter(|text| !SAME.contains(&text.as_str())));
+    }
+    assert!(left.is_empty(), "{left:#?}");
+}
+
 #[test]
 fn settings_count_at_once_and_after_the_next_start() {
     let folder = std::env::temp_dir().join(format!("timesaver-choices-{}", std::process::id()));

@@ -7,6 +7,7 @@ use egui::{
 
 use super::look;
 use crate::format::duration;
+use crate::language::{Language, tr, trf};
 use crate::reports::{Key, NEW_KEY, Wish};
 use crate::settings::{BAR_HEIGHT, LIVE_SECONDS, Look, PAGE_HEIGHT, SIZE, Settings};
 use crate::state::{Action, State};
@@ -25,7 +26,7 @@ pub(super) fn show(state: &State, ctx: &Context, actions: &mut Vec<Action>) {
     }
     let mut open = true;
     let screen = ctx.content_rect();
-    Window::new("Settings")
+    Window::new(tr!("Settings", "Einstellungen"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -62,7 +63,10 @@ fn larger(ui: &mut Ui) {
 }
 
 fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
-    ui.weak("They count at once, and also after the next start.");
+    ui.weak(tr!(
+        "They count at once, and also after the next start.",
+        "Sie gelten sofort und auch nach dem nächsten Start."
+    ));
     ui.add_space(4.0);
     let mut new = state.settings.clone();
     choices(&mut new, ui);
@@ -71,13 +75,19 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     }
     if let Some(mut on) = state.measuring {
         ui.add_space(16.0);
-        ui.strong("Measuring in the background");
-        let text = "Measure all programs, also while this window is closed";
+        ui.strong(tr!("Measuring in the background", "Messen im Hintergrund"));
+        let text = tr!(
+            "Measure all programs, also while this window is closed",
+            "Alle Programme messen, auch wenn dieses Fenster zu ist"
+        );
         if ui.checkbox(&mut on, text).changed() {
             actions.push(Action::Measure(Some(on)));
         }
         let mut own = state.settings.measure_itself;
-        let text = "Measure Timesaver itself too";
+        let text = tr!(
+            "Measure Timesaver itself too",
+            "Auch Timesaver selbst messen"
+        );
         let button = ui.add_enabled_ui(on, |ui| ui.checkbox(&mut own, text));
         if button.inner.changed() {
             actions.push(Action::Set(Settings {
@@ -85,20 +95,29 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
                 ..state.settings.clone()
             }));
         }
-        ui.weak(
+        ui.weak(tr!(
             "Keeps numbers and the worst stutters on this computer. See \"Recordings\". \
-             Creative Hub has the same switch.",
-        );
+                 Creative Hub has the same switch.",
+            "Zahlen und die schlimmsten Ruckler bleiben auf diesem Computer. Siehe \
+                 \"Aufnahmen\". Creative Hub hat denselben Schalter."
+        ));
         ui.add_space(16.0);
         reports(state, ui, actions);
     }
     ui.add_space(16.0);
     limits(state, ui, actions);
     ui.add_space(16.0);
-    let normal = Settings::default();
+    let normal = Settings {
+        // Otherwise the way back could not be read.
+        language: state.settings.language,
+        ..Settings::default()
+    };
     let button = ui.add_enabled_ui(state.settings != normal, |ui| {
-        ui.button("Back to normal")
-            .on_hover_text("Everything above except the limits")
+        ui.button(tr!("Back to normal", "Zurücksetzen"))
+            .on_hover_text(tr!(
+                "Everything above except the language and the limits",
+                "Alles hier oben, außer der Sprache und den Grenzen"
+            ))
     });
     if button.inner.clicked() {
         actions.push(Action::Set(normal));
@@ -120,13 +139,19 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         title(
             ui,
             columns,
-            "Size of everything",
-            "Also with Ctrl and + or −, Ctrl + 0 is normal",
+            tr!("Size of everything", "Größe von allem"),
+            tr!(
+                "Also with Ctrl and + or −, Ctrl + 0 is normal",
+                "Auch mit Strg und + oder −, Strg + 0 ist normal"
+            ),
         );
         let mut percent = new.size * 100.0;
         // Buttons only, because a field to drag would run away from the mouse.
         ui.horizontal(|ui| {
-            for (sign, step) in [("Smaller", -10.0), ("Larger", 10.0)] {
+            for (sign, step) in [
+                (tr!("Smaller", "Kleiner"), -10.0),
+                (tr!("Larger", "Größer"), 10.0),
+            ] {
                 if ui.button(sign).clicked() {
                     percent = ((percent + step) / 10.0).round() * 10.0;
                 }
@@ -139,14 +164,33 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         title(
             ui,
             columns,
-            "Look",
-            "Light is easier to read in bright rooms",
+            "Language / Sprache",
+            "English or German / Englisch oder Deutsch",
+        );
+        ui.horizontal(|ui| {
+            for (name, language) in [
+                ("English", Language::English),
+                ("Deutsch", Language::German),
+            ] {
+                ui.selectable_value(&mut new.language, language, name);
+            }
+        });
+        ui.end_row();
+
+        title(
+            ui,
+            columns,
+            tr!("Look", "Aussehen"),
+            tr!(
+                "Light is easier to read in bright rooms",
+                "Hell liest sich in hellen Räumen leichter"
+            ),
         );
         ui.horizontal(|ui| {
             for (name, look) in [
-                ("Dark", Look::Dark),
-                ("Light", Look::Light),
-                ("Like the system", Look::System),
+                (tr!("Dark", "Dunkel"), Look::Dark),
+                (tr!("Light", "Hell"), Look::Light),
+                (tr!("Like the system", "Wie das System"), Look::System),
             ] {
                 // On Linux, the window is not told what the system looks like.
                 if look != Look::System || cfg!(windows) {
@@ -159,8 +203,11 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         title(
             ui,
             columns,
-            "Time in the live view",
-            "How much you see while Timesaver follows a program",
+            tr!("Time in the live view", "Zeit in der Live-Ansicht"),
+            tr!(
+                "How much you see while Timesaver follows a program",
+                "So viel siehst du, während Timesaver einem Programm folgt"
+            ),
         );
         ui.horizontal(|ui| {
             number(
@@ -180,8 +227,11 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         title(
             ui,
             columns,
-            "Height of the pages at the bottom",
-            "Top 10, Flame graph, Markers and the others",
+            tr!("Height of the pages at the bottom", "Höhe der Seiten unten"),
+            tr!(
+                "Top 10, Flame graph, Markers and the others",
+                "Top 10, Flammenbild, Marken und die anderen"
+            ),
         );
         ui.horizontal(|ui| {
             number(
@@ -191,7 +241,11 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
                     .speed(1.0)
                     .max_decimals(0),
             );
-            for (name, height) in [("Low", 160.0), ("Normal", 240.0), ("High", 400.0)] {
+            for (name, height) in [
+                (tr!("Low", "Niedrig"), 160.0),
+                (tr!("Normal", "Normal"), 240.0),
+                (tr!("High", "Hoch"), 400.0),
+            ] {
                 ui.selectable_value(&mut new.page_height, height, name);
             }
         });
@@ -200,8 +254,11 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         title(
             ui,
             columns,
-            "Height of the bars",
-            "Flat bars show more at once. Below 14 they have no names",
+            tr!("Height of the bars", "Höhe der Balken"),
+            tr!(
+                "Flat bars show more at once. Below 14 they have no names",
+                "Flache zeigen mehr auf einmal. Unter 14 haben sie keine Namen"
+            ),
         );
         ui.horizontal(|ui| {
             number(
@@ -211,7 +268,11 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
                     .speed(0.2)
                     .max_decimals(0),
             );
-            for (name, height) in [("Flat", 12.0), ("Usual", 20.0), ("Tall", 30.0)] {
+            for (name, height) in [
+                (tr!("Flat", "Flach"), 12.0),
+                (tr!("Usual", "Üblich"), 20.0),
+                (tr!("Tall", "Groß"), 30.0),
+            ] {
                 ui.selectable_value(&mut new.bar_height, height, name);
             }
         });
@@ -220,28 +281,49 @@ fn choices(new: &mut Settings, ui: &mut Ui) {
         title(
             ui,
             columns,
-            "At the start",
-            "\"Help\", \"Check for updates\" always works",
+            tr!("At the start", "Beim Start"),
+            tr!(
+                "\"Help\", \"Check for updates\" always works",
+                "\"Hilfe\", \"Nach Updates suchen\" geht immer"
+            ),
         );
-        ui.checkbox(&mut new.updates, "Look for a new version");
+        ui.checkbox(
+            &mut new.updates,
+            tr!("Look for a new version", "Nach einer neuen Version suchen"),
+        );
         ui.end_row();
 
         title(
             ui,
             columns,
-            "At the top",
-            "The time that Timesaver itself needs for a picture",
+            tr!("At the top", "Ganz oben"),
+            tr!(
+                "The time that Timesaver itself needs for a picture",
+                "Die Zeit, die Timesaver selbst für ein Bild braucht"
+            ),
         );
-        ui.checkbox(&mut new.drawing_time, "Show how long drawing takes");
+        ui.checkbox(
+            &mut new.drawing_time,
+            tr!(
+                "Show how long drawing takes",
+                "Zeigen, wie lange das Zeichnen dauert"
+            ),
+        );
         ui.end_row();
 
         title(
             ui,
             columns,
-            "Title bar",
-            "Try this if the window cannot be moved or resized well",
+            tr!("Title bar", "Titelleiste"),
+            tr!(
+                "Try this if the window cannot be moved or resized well",
+                "Hilft, wenn sich das Fenster schlecht verschieben lässt"
+            ),
         );
-        ui.checkbox(&mut new.system_frame, "Use the one of the system");
+        ui.checkbox(
+            &mut new.system_frame,
+            tr!("Use the one of the system", "Die des Systems nehmen"),
+        );
         ui.end_row();
     });
 }
@@ -258,36 +340,61 @@ fn title(ui: &mut Ui, columns: usize, name: &str, help: &str) {
     }
 }
 
+/// Reads a number as people type it: also with a comma or with the unit.
+fn typed(text: &str) -> Option<f64> {
+    let text = text.trim().trim_end_matches('s').trim_end();
+    let number: f64 = text.replace(',', ".").parse().ok()?;
+    number.is_finite().then_some(number)
+}
+
 fn number(ui: &mut Ui, field: DragValue) {
-    let field = ui.add_sized([80.0, 28.0], field.update_while_editing(false));
+    let field = field.update_while_editing(false).custom_parser(typed);
+    let field = ui.add_sized([80.0, 28.0], field);
     super::keep_escape(ui, &field);
-    field.on_hover_text("Click to type a number, or drag to the side");
+    field.on_hover_text(tr!(
+        "Click to type a number, or drag to the side",
+        "Klicke, um eine Zahl zu tippen, oder ziehe zur Seite"
+    ));
 }
 
 /// Where reports about stutters and crashes go.
 fn reports(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
-    ui.strong("Send reports about stutters and crashes");
+    ui.strong(tr!(
+        "Send reports about stutters and crashes",
+        "Berichte über Ruckler und Abstürze senden"
+    ));
     if let Some(repository) = &state.reports.repository {
         ui.horizontal(|ui| {
-            ui.label("Reports go to");
+            ui.label(tr!("Reports go to", "Berichte gehen an"));
             look::short_title(ui, repository, NAME_WIDTH);
-            if ui.button("Stop sending").clicked() {
+            if ui
+                .button(tr!("Stop sending", "Nicht mehr senden"))
+                .clicked()
+            {
                 actions.push(Action::Reports(Wish::Disconnect));
             }
         });
-        ui.weak(
+        ui.weak(tr!(
             "At most one per program and day, with names and times, no files. They are also in the \
-             folder \"reports\" next to the recordings.",
-        );
+                 folder \"reports\" next to the recordings.",
+            "Höchstens einer pro Programm und Tag, mit Namen und Zeiten, ohne Dateien. Sie \
+                 liegen auch im Ordner \"reports\" neben den Aufnahmen."
+        ));
         if let Some(problem) = &state.reports.problem {
-            let text = format!("The last report was not sent: {problem}.");
+            let text = trf!(
+                "The last report was not sent: {problem}.",
+                "Der letzte Bericht wurde nicht gesendet: {problem}."
+            );
             ui.colored_label(ui.visuals().error_fg_color, text);
         }
     } else {
         connect(state, ui, actions);
     }
     if let Some(error) = &state.reports_error {
-        let text = format!("That did not work: {error}.");
+        let text = trf!(
+            "That did not work: {error}.",
+            "Das hat nicht geklappt: {error}."
+        );
         ui.colored_label(ui.visuals().error_fg_color, text);
     }
 }
@@ -295,30 +402,37 @@ fn reports(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
 /// The fields for a new connection. What is typed stays only as long as the program runs.
 fn connect(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.weak(
-        "Reports are only kept on this computer now, in the folder \"reports\" next to the \
-         recordings. To send them once a day to a private repository on GitHub, create a key for \
-         only this repository and put it in here.",
+        tr!("Reports are only kept on this computer now, in the folder \"reports\" next to the \
+             recordings. To send them once a day to a private repository on GitHub, create a key for \
+             only this repository and put it in here.", "Berichte bleiben jetzt nur auf diesem Computer, im Ordner \"reports\" neben \
+             den Aufnahmen. Um sie einmal am Tag an ein privates Repository auf GitHub zu \
+             senden, erstelle einen Schlüssel nur für dieses Repository und trage ihn hier \
+             ein."),
     );
     let id = Id::unique("connect reports");
     let (mut repository, mut key): (String, String) =
         ui.data(|data| data.get_temp(id)).unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
-        if ui.button("Create a key").on_hover_text(NEW_KEY).clicked() {
+        if ui
+            .button(tr!("Create a key", "Schlüssel erstellen"))
+            .on_hover_text(NEW_KEY)
+            .clicked()
+        {
             ui.ctx().open_url(OpenUrl::new_tab(NEW_KEY));
         }
-        ui.label("Repository");
+        ui.label(tr!("Repository", "Repository"));
         let field = TextEdit::singleline(&mut repository);
         let field = ui.add(field.hint_text("owner/name").desired_width(170.0));
         super::keep_escape(ui, &field);
-        ui.label("Key");
+        ui.label(tr!("Key", "Schlüssel"));
         let field = TextEdit::singleline(&mut key).password(true);
         let field = ui.add(field.desired_width(170.0));
         super::keep_escape(ui, &field);
         let is_ready = !state.reports_busy && !repository.is_empty() && !key.is_empty();
         let text = if state.reports_busy {
-            "Trying…"
+            tr!("Trying…", "Wird versucht …")
         } else {
-            "Connect"
+            tr!("Connect", "Verbinden")
         };
         let button = ui.add_enabled_ui(is_ready, |ui| ui.button(text));
         if button.inner.clicked() {
@@ -331,19 +445,26 @@ fn connect(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
 
 /// The limits that were set on the page "Limit". They also count for later recordings.
 fn limits(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
-    ui.strong("Limits for frames");
+    ui.strong(tr!("Limits for frames", "Grenzen für Bilder"));
     if state.limits.all().is_empty() {
-        ui.weak("There are none. Set one on the page \"Limit\" of a recording; it is kept here.");
+        ui.weak(tr!(
+            "There are none. Set one on the page \"Limit\" of a recording; it is kept here.",
+            "Es gibt keine. Setze eine auf der Seite \"Grenze\" einer Aufnahme; sie wird \
+             hier behalten."
+        ));
         return;
     }
-    ui.weak("They count for every recording of the program that is named.");
+    ui.weak(tr!(
+        "They count for every recording of the program that is named.",
+        "Sie gelten für jede Aufnahme des genannten Programms."
+    ));
     for (frames, limit) in state.limits.all() {
         let name = frames.title();
         ui.horizontal(|ui| {
             look::short_title(ui, &name, NAME_WIDTH);
             ui.label(duration(*limit));
-            let button = ui.button("Forget");
-            let label = format!("Forget {name}");
+            let button = ui.button(tr!("Forget", "Vergessen"));
+            let label = trf!("Forget {name}", "{name} vergessen");
             button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             if button.clicked() {
                 actions.push(Action::ForgetLimit(frames.clone()));

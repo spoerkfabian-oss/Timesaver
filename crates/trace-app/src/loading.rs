@@ -16,6 +16,7 @@ use trace_core::{load, load_file};
 use crate::analysis::Analysis;
 use crate::args::DEFAULT_PORT;
 use crate::document::Document;
+use crate::language::{self, problem, trf};
 use crate::markers;
 use crate::own::Workers;
 use crate::recording;
@@ -168,11 +169,17 @@ impl Loader {
                 let saved = match recording::save(&document, &path) {
                     Ok(()) => match store_with(&path, &kept) {
                         Ok(()) => Ok(Source::File(path).to_string()),
-                        Err(error) => Err(format!(
-                            "The recording was saved, but not its markers: {error:#}"
+                        Err(error) => Err(trf!(
+                            "The recording was saved, but not its markers: {}",
+                            "Die Aufnahme ist gespeichert, aber ihre Marken nicht: {}",
+                            problem(&error)
                         )),
                     },
-                    Err(error) => Err(format!("Could not save: {error:#}")),
+                    Err(error) => Err(trf!(
+                        "Could not save: {}",
+                        "Nicht gespeichert: {}",
+                        problem(&error)
+                    )),
                 };
                 Action::Saved(saved)
             }),
@@ -184,9 +191,13 @@ impl Loader {
             Effect::StoreMarkers(path, list) => self.write(move || {
                 zone!("Save the markers");
                 let stored = markers::store(&path, &list);
-                Action::MarkersStored(
-                    stored.map_err(|error| format!("The markers could not be saved: {error:#}")),
-                )
+                Action::MarkersStored(stored.map_err(|error| {
+                    trf!(
+                        "The markers could not be saved: {}",
+                        "Die Marken ließen sich nicht speichern: {}",
+                        problem(&error)
+                    )
+                }))
             }),
             Effect::StoreSettings(kept) => {
                 let file = self.settings.clone();
@@ -196,10 +207,13 @@ impl Loader {
                         let [before, now] = &*kept;
                         settings::store(&file, before, now)
                     });
-                    Action::SettingsStored(
-                        stored
-                            .map_err(|error| format!("The settings could not be saved: {error:#}")),
-                    )
+                    Action::SettingsStored(stored.map_err(|error| {
+                        trf!(
+                            "The settings could not be saved: {}",
+                            "Die Einstellungen ließen sich nicht speichern: {}",
+                            problem(&error)
+                        )
+                    }))
                 });
             }
             Effect::ListRecordings { number, delete } => {
@@ -207,10 +221,13 @@ impl Loader {
                 self.start(move || {
                     zone!("List the recordings");
                     let deleted = delete.map_or(Ok(()), |entry| recordings::delete(&entry));
-                    let problem = deleted.err().map(|error| format!("Not deleted: {error:#}"));
+                    let failed = deleted.err().map(|error| {
+                        trf!("Not deleted: {}", "Nicht gelöscht: {}", problem(&error))
+                    });
                     let list = recordings::list(folder.as_deref(), SystemTime::now());
-                    let list = list.map_err(|error| format!("Recordings: {error:#}"));
-                    Some(Action::RecordingsListed(number, list, problem))
+                    let list = list
+                        .map_err(|error| trf!("Recordings: {}", "Aufnahmen: {}", problem(&error)));
+                    Some(Action::RecordingsListed(number, list, failed))
                 });
             }
             Effect::Measure(on) => {
@@ -226,9 +243,11 @@ impl Loader {
                         };
                         let on = !signals.is_off() && switched.is_ok();
                         let problem = switched.err().map(|error| {
-                            format!(
-                                "Measuring in the background could not be switched: {error}. \
-                                 Start Timesaver again; if that does not help, install it again."
+                            trf!(
+                                    "Measuring in the background could not be switched: {error}. \
+                                     Start Timesaver again; if that does not help, install it again.",
+                                    "Das Messen im Hintergrund ließ sich nicht umschalten: {error}. Starte \
+                                     Timesaver neu; hilft das nicht, installiere es neu."
                             )
                         });
                         Action::Measuring(on, problem)
@@ -249,7 +268,7 @@ impl Loader {
                     let status = place.map_or(Ok(Reports::default()), |place| {
                         place.fulfil(wish, &github, SystemTime::now())
                     });
-                    Action::ReportsAre(status.map_err(|error| format!("{error:#}")))
+                    Action::ReportsAre(status.map_err(|error| problem(&error)))
                 };
                 if ends {
                     // Counts also if the window is closed at once.
@@ -307,12 +326,12 @@ impl Loader {
                 UpdateEffect::Download(offer, progress) => {
                     zone!("Download the update");
                     let result = installation.download(&offer, &progress, &*wake);
-                    UpdateAction::Downloaded(progress, result.map_err(|error| format!("{error:#}")))
+                    UpdateAction::Downloaded(progress, result.map_err(|error| problem(&error)))
                 }
                 UpdateEffect::Install(package) => {
                     zone!("Install the update");
                     let result = installation.install(&package);
-                    UpdateAction::Started(result.map_err(|error| format!("{error:#}")))
+                    UpdateAction::Started(result.map_err(|error| problem(&error)))
                 }
             }))
         });
@@ -332,9 +351,11 @@ impl Loader {
         match Stream::start(self.port, self.signals.as_ref(), Arc::clone(&self.wake)) {
             Ok(stream) => self.live = Some((number, stream)),
             Err(error) => {
-                let text = format!(
+                let text = trf!(
                     "Live: port {} cannot be used ({error}). Close other Timesaver windows and \
-                     \"trace-app live\", then try again.",
+                         \"trace-app live\", then try again.",
+                    "Live: Anschluss {} ist belegt ({error}). Schließe andere Timesaver-Fenster \
+                         und \"trace-app live\" und versuche es noch einmal.",
                     self.port
                 );
                 let update = Update {
@@ -406,7 +427,9 @@ impl Loader {
         let sender = self.sender.clone();
         let wake = Arc::clone(&self.wake);
         let workers = self.workers.clone();
+        let language = language::spoken();
         thread::spawn(move || {
+            language::speak(language);
             let action = match workers {
                 Some(workers) => workers.record(work),
                 None => work(),
@@ -440,7 +463,7 @@ fn store_with(trace: &Path, kept: &Kept) -> anyhow::Result<()> {
 fn open(source: &Source) -> Result<Arc<Document>, String> {
     read(source)
         .map(Arc::new)
-        .map_err(|error| format!("{source}: {error:#}"))
+        .map_err(|error| format!("{source}: {}", problem(&error)))
 }
 
 fn read(source: &Source) -> anyhow::Result<Document> {

@@ -5,6 +5,7 @@ use egui::text_edit::TextEditState;
 use egui::{Id, Key, Modifiers, TextEdit, Ui};
 
 use crate::document::Document;
+use crate::language::{tr, trf};
 use crate::state::{Action, Direction, State};
 
 const WIDTH: f32 = 110.0;
@@ -14,11 +15,13 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     let id = Id::unique("search");
     let field = TextEdit::singleline(&mut text)
         .id(id)
-        .hint_text("Search")
+        .hint_text(tr!("Search", "Suchen"))
         .desired_width(WIDTH);
-    let field = ui.add(field).on_hover_text(
+    let field = ui.add(field).on_hover_text(tr!(
         "Highlights every bar whose name contains this text. Ctrl+F; Enter and Shift+Enter jump",
-    );
+        "Hebt jeden Balken hervor, dessen Name diesen Text enthält. Strg+F; Enter und \
+             Umschalt+Enter springen"
+    ));
     let changed = field.changed();
     let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
     if pressed(Modifiers::COMMAND, Key::F) {
@@ -42,14 +45,17 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         clear = pressed(Modifiers::NONE, Key::Escape);
     }
     if !state.search.text.is_empty() {
-        for (label, direction) in [("Previous", Direction::Previous), ("Next", Direction::Next)] {
+        for (label, direction) in [
+            (tr!("Previous", "Zurück"), Direction::Previous),
+            (tr!("Next", "Weiter"), Direction::Next),
+        ] {
             if ui.button(label).clicked() {
                 jump = Some(direction);
             }
         }
         clear |= ui
-            .button("Clear")
-            .on_hover_text("Esc key in the search field")
+            .button(tr!("Clear", "Leeren"))
+            .on_hover_text(tr!("Esc key in the search field", "Taste Esc im Suchfeld"))
             .clicked();
         ui.label(result(state, document));
     }
@@ -71,14 +77,14 @@ fn result(state: &State, document: &Document) -> String {
         return String::new();
     }
     let Some(hits) = state.search.answer() else {
-        return "Searching…".to_owned();
+        return tr!("Searching…", "Wird gesucht …").to_owned();
     };
     let pinned = state.pinned;
     let position = pinned.and_then(|zone| hits.position(&document.trace, zone));
     match (hits.count(), position) {
-        (0, _) => "Nothing found".to_owned(),
-        (count, Some(position)) => format!("{} of {count}", position + 1),
-        (1, None) => "1 hit".to_owned(),
-        (count, None) => format!("{count} hits"),
+        (0, _) => tr!("Nothing found", "Nichts gefunden").to_owned(),
+        (count, Some(position)) => trf!("{} of {count}", "{} von {count}", position + 1),
+        (1, None) => tr!("1 hit", "1 Treffer").to_owned(),
+        (count, None) => trf!("{count} hits", "{count} Treffer"),
     }
 }

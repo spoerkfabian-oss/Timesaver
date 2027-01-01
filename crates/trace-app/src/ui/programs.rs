@@ -7,16 +7,23 @@ use trace_core::live::FrameLine;
 use super::look;
 use super::tables::{ROW_HEIGHT, TIME_WIDTH, add_row, cell, header, split_right};
 use crate::format::{duration, one_line};
+use crate::language::{tr, trf};
 use crate::state::{Action, State};
 use crate::stream::Program;
 
 pub(super) fn show(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        ui.strong("Programs");
-        ui.weak("Each is recorded by itself. The times are those of the last second.");
+        ui.strong(tr!("Programs", "Programme"));
+        ui.weak(tr!(
+            "Each is recorded by itself. The times are those of the last second.",
+            "Jedes wird für sich aufgenommen. Die Zeiten sind die der letzten Sekunde."
+        ));
     });
     if state.programs.list.is_empty() {
-        ui.weak("No program has connected yet.");
+        ui.weak(tr!(
+            "No program has connected yet.",
+            "Es hat sich noch kein Programm verbunden."
+        ));
         return;
     }
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -24,32 +31,62 @@ pub(super) fn show(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
     let columns = Columns::new(row);
     let (left, right) = (Align::Min, Align::Max);
     for (rect, align, title, help) in [
-        (columns.name, left, "Program", "Click a row to see it"),
+        (
+            columns.name,
+            left,
+            tr!("Program", "Programm"),
+            tr!(
+                "Click a row to see it",
+                "Klicke auf eine Zeile, um es zu sehen"
+            ),
+        ),
         (
             columns.state,
             left,
-            "State",
-            "Live while the program is connected",
+            tr!("State", "Zustand"),
+            tr!(
+                "Live while the program is connected",
+                "Live, solange das Programm verbunden ist"
+            ),
         ),
-        (columns.series, left, "Frames", "What is measured"),
+        (
+            columns.series,
+            left,
+            tr!("Frames", "Bilder"),
+            tr!("What is measured", "Was gemessen wird"),
+        ),
         (
             columns.typical,
             right,
-            "Typical",
-            "Half of them were faster (median)",
+            tr!("Typical", "Typisch"),
+            tr!(
+                "Half of them were faster (median)",
+                "Die Hälfte davon war schneller (Median)"
+            ),
         ),
-        (columns.longest, right, "Longest", "The slowest one"),
+        (
+            columns.longest,
+            right,
+            tr!("Longest", "Längstes"),
+            tr!("The slowest one", "Das langsamste"),
+        ),
         (
             columns.spikes,
             right,
-            "Spikes",
-            "How many took much longer than typical",
+            tr!("Spikes", "Ruckler"),
+            tr!(
+                "How many took much longer than typical",
+                "Wie viele viel länger als typisch dauerten"
+            ),
         ),
         (
             columns.lost,
             right,
-            "Lost",
-            "Events lost since the program connected",
+            tr!("Lost", "Verloren"),
+            tr!(
+                "Events lost since the program connected",
+                "Ereignisse, die seit dem Verbinden verloren gingen"
+            ),
         ),
     ] {
         header(ui, rect, align, title, help);
@@ -108,17 +145,22 @@ fn row_of(
         ui.painter().rect_filled(row, 0.0, color);
     }
     let (status, color) = match (&program.document, program.connected) {
-        (None, _) => ("Nothing yet", look::colors(ui).highlight),
+        (None, _) => (
+            tr!("Nothing yet", "Noch nichts"),
+            look::colors(ui).highlight,
+        ),
         (_, true) if state.live.is_some() => ("• Live", look::colors(ui).good),
-        _ => ("Ended", ui.visuals().weak_text_color()),
+        _ => (tr!("Ended", "Beendet"), ui.visuals().weak_text_color()),
     };
     let time = |of: fn(&FrameLine) -> u64| frames.map_or_else(dash, |line| duration(of(line)));
     let series = frames.map_or_else(dash, |line| one_line(&line.series));
     let (typical, longest) = (time(|line| line.median), time(|line| line.max));
     let spikes = frames.map_or(0, |line| line.spikes);
     response.widget_info(|| {
-        let text = format!(
-            "{title}: {status}, {series}, typical {typical}, longest {longest}, {spikes} spikes"
+        let text = trf!(
+            "{title}: {status}, {series}, typical {typical}, longest {longest}, {spikes} spikes",
+            "{title}: {status}, {series}, typisch {typical}, längstes {longest}, {spikes} \
+                 Ruckler"
         );
         WidgetInfo::labeled(Role::Button, true, text)
     });

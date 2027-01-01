@@ -15,6 +15,7 @@ use super::look;
 use crate::analysis::{FrameRef, Tab};
 use crate::document::Document;
 use crate::format::duration;
+use crate::language::{decimal, tr, trf};
 use crate::state::{Action, State};
 
 /// Height of the chart.
@@ -32,7 +33,7 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         document.trace.frame_series.get(position),
         document.frames.get(position),
     ) else {
-        ui.weak("No complete frames");
+        ui.weak(tr!("No complete frames", "Keine vollständigen Bilder"));
         return;
     };
     let (title, area) = {
@@ -114,19 +115,23 @@ fn draw_title(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 look::short_title(ui, name(shown), name_width);
-                ui.label(format!(
+                ui.label(trf!(
                     "typical {}, longest {}",
+                    "typisch {}, längstes {}",
                     duration(index.typical),
                     duration(index.longest.range.duration())
                 ));
                 let warning = |series: usize| {
                     let count = state.limits.too_long(series).len();
                     let limit = state.limits.of(document, series)?;
-                    (count > 0).then(|| format!("{count} over {}", duration(limit)))
+                    (count > 0).then(|| trf!("{count} over {}", "{count} über {}", duration(limit)))
                 };
                 if let Some(text) = warning(shown) {
                     let button = ui.small_button(RichText::new(text).color(look::colors(ui).bad));
-                    if button.on_hover_text("Show the list").clicked() {
+                    if button
+                        .on_hover_text(tr!("Show the list", "Liste zeigen"))
+                        .clicked()
+                    {
                         actions.push(Action::OpenTab(Some(Tab::Limit)));
                     }
                 }
@@ -143,9 +148,10 @@ fn draw_title(
                         }
                         None => RichText::new(name(position)),
                     };
-                    let button = ui
-                        .small_button(text)
-                        .on_hover_text("Show these frames, starting with the longest");
+                    let button = ui.small_button(text).on_hover_text(tr!(
+                        "Show these frames, starting with the longest",
+                        "Diese Bilder zeigen, das längste zuerst"
+                    ));
                     if button.clicked() {
                         let longest = frame_ref(position, longest);
                         actions.push(Action::SelectFrame(Some(longest)));
@@ -156,7 +162,7 @@ fn draw_title(
                     choose(ui, other);
                 }
                 if !rest.is_empty() {
-                    ui.menu_button(format!("{} more", rest.len()), |ui| {
+                    ui.menu_button(trf!("{} more", "{} weitere", rest.len()), |ui| {
                         let height = ui.text_style_height(&egui::TextStyle::Button);
                         // Lays out only the visible ones.
                         ScrollArea::vertical().max_height(300.0).show_rows(
@@ -346,13 +352,23 @@ fn show_tooltip(
         let mut text = duration(time);
         if index.typical > 0 {
             let factor = time as f64 / index.typical as f64;
-            text += &format!(", {factor:.1} × typical");
+            text += &trf!(
+                ", {} × typical",
+                ", {} × typisch",
+                decimal(format!("{factor:.1}"))
+            );
         }
         ui.label(text);
         if count > 1 {
-            ui.label(format!("The longest of {count} frames here"));
+            ui.label(trf!(
+                "The longest of {count} frames here",
+                "Das längste von {count} Bildern hier"
+            ));
         }
-        ui.label("Click to select, Shift+click to compare");
+        ui.label(tr!(
+            "Click to select, Shift+click to compare",
+            "Klick wählt es, Umschalt+Klick vergleicht"
+        ));
     });
 }
 

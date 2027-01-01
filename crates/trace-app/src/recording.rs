@@ -18,6 +18,7 @@ use trace_format::{
 };
 
 use crate::document::Document;
+use crate::language::tr;
 use crate::output;
 
 /// Collects the chunks of one recording as the bytes of a trace file.
@@ -237,12 +238,17 @@ fn follow(open: &mut BTreeMap<ThreadId, (Timestamp, Vec<StringId>)>, chunk: Chun
 /// once it is complete.
 pub(crate) fn save(document: &Document, path: &Path) -> Result<()> {
     let recording = document.recording.as_ref();
-    let recording = recording.context("there is no live recording to save")?;
+    let recording = recording.context(tr!(
+        "there is no live recording to save",
+        "es gibt keine Live-Aufnahme zum Speichern"
+    ))?;
     let ending = recording.ending.get().copied();
     let ending = ending.unwrap_or(document.trace.ending);
     output::create_file(path, true, |file| {
-        write(&file, recording, ending, document.trace.end)
-            .context("writing failed; check that there is enough free space")
+        write(&file, recording, ending, document.trace.end).context(tr!(
+            "writing failed; check that there is enough free space",
+            "das Schreiben ist misslungen; prüfe, ob genug Platz frei ist"
+        ))
     })
 }
 

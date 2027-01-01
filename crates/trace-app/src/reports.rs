@@ -16,7 +16,9 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::language::{self, problem, tr, trf};
 use crate::output;
+use crate::settings;
 
 /// The interface of GitHub.
 pub(crate) const GITHUB: &str = "https://api.github.com";
@@ -86,6 +88,8 @@ pub(crate) enum Wish {
 /// The files of a connection.
 #[derive(Clone, Debug)]
 pub(crate) struct Place {
+    /// For the language.
+    settings: PathBuf,
     /// With the repository and the key. Only the user may read it.
     connection: PathBuf,
     /// The reports on this computer.
@@ -96,6 +100,7 @@ impl Place {
     /// `settings` is the file with the settings, `recordings` the folder of the recordings.
     pub(crate) fn new(settings: &Path, recordings: &Path) -> Self {
         Self {
+            settings: settings.to_owned(),
             connection: settings.with_file_name("reports.json"),
             folder: recordings.join("reports"),
         }
@@ -139,7 +144,10 @@ impl Place {
             }
             Wish::Disconnect => match fs::remove_file(&self.connection) {
                 Err(error) if error.kind() != ErrorKind::NotFound => {
-                    return Err(error).context("the key could not be deleted");
+                    return Err(error).context(tr!(
+                        "the key could not be deleted",
+                        "der Schlüssel ließ sich nicht löschen"
+                    ));
                 }
                 _ => {}
             },
@@ -165,11 +173,15 @@ impl Place {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
-        let mut file = options
-            .open(&self.connection)
-            .context("the key could not be saved")?;
+        let mut file = options.open(&self.connection).context(tr!(
+            "the key could not be saved",
+            "der Schlüssel ließ sich nicht speichern"
+        ))?;
         file.write_all(format!("{value:#}\n").as_bytes())
-            .context("the key could not be saved")
+            .context(tr!(
+                "the key could not be saved",
+                "der Schlüssel ließ sich nicht speichern"
+            ))
     }
 }
 
@@ -197,7 +209,10 @@ fn repository(text: &str) -> Result<String> {
     };
     match text.split_once('/') {
         Some((owner, name)) if is_name(owner) && is_name(name) => Ok(text.to_owned()),
-        _ => bail!("write the repository as owner/name"),
+        _ => bail!(tr!(
+            "write the repository as owner/name",
+            "schreibe das Repository als Besitzer/Name"
+        )),
     }
 }
 
@@ -206,7 +221,10 @@ fn key(text: &str) -> Result<Key> {
     let is_key = !text.is_empty() && text.chars().all(|letter| letter.is_ascii_graphic());
     ensure!(
         is_key,
-        "the key is missing or has characters that no key has"
+        tr!(
+            "the key is missing or has characters that no key has",
+            "der Schlüssel fehlt oder hat Zeichen, die kein Schlüssel hat"
+        )
     );
     Ok(Key(text.to_owned()))
 }
@@ -250,11 +268,17 @@ impl<'a> Api<'a> {
                 request.send(body.to_string())
             }
         };
-        let mut answer = answer.context("GitHub could not be reached")?;
+        let mut answer = answer.context(tr!(
+            "GitHub could not be reached",
+            "GitHub war nicht erreichbar"
+        ))?;
         let status = answer.status().as_u16();
         let text = answer.body_mut().with_config().limit(MAX_ANSWER);
         let text = text.read_to_string();
-        let text = text.context("the answer of GitHub could not be read")?;
+        let text = text.context(tr!(
+            "the answer of GitHub could not be read",
+            "die Antwort von GitHub war nicht lesbar"
+        ))?;
         Ok((status, serde_json::from_str(&text).unwrap_or_default()))
     }
 
@@ -264,7 +288,11 @@ impl<'a> Api<'a> {
         ensure!(status == 200, refused(status));
         ensure!(
             about["private"] == true,
-            "the repository is public, so everybody could read the reports; use a private one"
+            tr!(
+                "the repository is public, so everybody could read the reports; use a private one",
+                "das Repository ist öffentlich, also könnte jeder die Berichte lesen; nimm ein \
+                 privates"
+            )
         );
         Ok(())
     }
@@ -296,15 +324,39 @@ impl<'a> Api<'a> {
 /// What the user can do about it.
 fn refused(status: u16) -> anyhow::Error {
     anyhow!(match status {
-        401 => "GitHub does not know the key; it may be wrong or too old. Create a new one".into(),
-        404 =>
+        401 => tr!(
+            "GitHub does not know the key; it may be wrong or too old. Create a new one",
+            "GitHub kennt den Schlüssel nicht; vielleicht ist er falsch oder zu alt. \
+             Erstelle einen neuen"
+        )
+        .into(),
+        404 => tr!(
             "GitHub does not find the repository; check its name, and that the key was made for \
-                this repository"
-                .into(),
-        403 => "the key may not write; it needs \"Contents: Read and write\"".into(),
-        409 => "somebody else is writing into the repository; it is tried again later".into(),
-        429 => "GitHub was asked too often; it is tried again later".into(),
-        status => format!("GitHub answered with error {status}"),
+                 this repository",
+            "GitHub findet das Repository nicht; prüfe den Namen und ob der Schlüssel für \
+                 dieses Repository gemacht ist"
+        )
+        .into(),
+        403 => tr!(
+            "the key may not write; it needs \"Contents: Read and write\"",
+            "der Schlüssel darf nicht schreiben; er braucht \"Contents: Read and write\""
+        )
+        .into(),
+        409 => tr!(
+            "somebody else is writing into the repository; it is tried again later",
+            "jemand anderes schreibt gerade in das Repository; es wird später noch einmal \
+             versucht"
+        )
+        .into(),
+        429 => tr!(
+            "GitHub was asked too often; it is tried again later",
+            "GitHub wurde zu oft gefragt; es wird später noch einmal versucht"
+        )
+        .into(),
+        status => trf!(
+            "GitHub answered with error {status}",
+            "GitHub antwortete mit Fehler {status}"
+        ),
     })
 }
 
@@ -429,7 +481,7 @@ fn send(place: &Place, github: &str, now: SystemTime) -> Result<()> {
         }
         sent.files.insert(name, (time, hash));
     }
-    sent.problem = result.err().map(|error| format!("{error:#}"));
+    sent.problem = result.err().map(|error| problem(&error));
     sent.failed = if sent.problem.is_some() { time } else { 0 };
     sent.write(&place.folder)
 }
@@ -480,6 +532,9 @@ impl Sender {
         };
         let github = self.github;
         let work = move || {
+            // The window shows what went wrong.
+            let kept = settings::read(&place.settings).unwrap_or_default();
+            language::speak(kept.settings.language);
             // What cannot be read or written now is tried again after the next look.
             let _ = send(&place, github, SystemTime::now());
         };

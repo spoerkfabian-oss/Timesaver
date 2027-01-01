@@ -9,6 +9,7 @@ use super::tables::{ROW_HEIGHT, TIME_WIDTH, add_row, cell, header, split_right};
 use crate::analysis::FrameRef;
 use crate::document::Document;
 use crate::format::duration;
+use crate::language::{tr, trf};
 use crate::state::{Action, State};
 
 const NS_PER_MS: f64 = 1e6;
@@ -20,7 +21,10 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     let series = state.shown_series();
     let frames = document.trace.frame_series.get(series);
     let (Some(frames), Some(Some(index))) = (frames, document.frames.get(series)) else {
-        ui.weak("There are no complete frames, so there is nothing to limit.");
+        ui.weak(tr!(
+            "There are no complete frames, so there is nothing to limit.",
+            "Es gibt keine vollständigen Bilder, also nichts zu begrenzen."
+        ));
         return;
     };
     let name = &document.label(frames.name).text;
@@ -28,14 +32,21 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     let too_long = state.limits.too_long(series);
     ui.horizontal(|ui| {
         let width = ui.available_width() * look::NAME_SHARE;
-        look::short_title(ui, &format!("Limit for {name}"), width);
+        look::short_title(ui, &trf!("Limit for {name}", "Grenze für {name}"), width);
         let Some(limit) = limit else {
-            let help = "Lists every frame that takes longer, also while a program runs";
-            if ui.button("Set limit").on_hover_text(help).clicked() {
+            let help = tr!(
+                "Lists every frame that takes longer, also while a program runs",
+                "Listet jedes Bild auf, das länger dauert, auch während ein Programm läuft"
+            );
+            if ui
+                .button(tr!("Set limit", "Grenze setzen"))
+                .on_hover_text(help)
+                .clicked()
+            {
                 let limit = suggestion(index.typical);
                 actions.push(Action::SetLimit(series, Some(limit)));
             }
-            ui.weak(format!("typical {}", duration(index.typical)));
+            ui.weak(trf!("typical {}", "typisch {}", duration(index.typical)));
             return;
         };
         let mut milliseconds = limit as f64 / NS_PER_MS;
@@ -49,30 +60,44 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
         let field = ui.push_id(("limit", name), |ui| ui.add(field)).inner;
         super::keep_escape(ui, &field);
         if field
-            .on_hover_text("Click to type a number, or drag to the side")
+            .on_hover_text(tr!(
+                "Click to type a number, or drag to the side",
+                "Klicke, um eine Zahl zu tippen, oder ziehe zur Seite"
+            ))
             .changed()
         {
             let limit = (milliseconds * NS_PER_MS).round() as u64;
             actions.push(Action::SetLimit(series, Some(limit)));
         }
-        let mut remove = ui.button("Remove limit");
+        let mut remove = ui.button(tr!("Remove limit", "Grenze entfernen"));
         if state.limits.is_everywhere(document, series) {
-            remove = remove.on_hover_text("Also removes the one for all programs");
+            remove = remove.on_hover_text(tr!(
+                "Also removes the one for all programs",
+                "Entfernt auch die für alle Programme"
+            ));
         }
         if remove.clicked() {
             actions.push(Action::SetLimit(series, None));
         }
         let all = frames.frames().len();
         ui.label(match too_long.len() {
-            0 => format!("None of {all} took longer"),
-            count => format!("{count} of {all} took longer"),
+            0 => trf!(
+                "None of {all} took longer",
+                "Keines von {all} dauerte länger"
+            ),
+            count => trf!(
+                "{count} of {all} took longer",
+                "{count} von {all} dauerten länger"
+            ),
         });
     });
     let Some(limit) = limit else {
-        ui.label(
+        ui.label(tr!(
             "Set how long a frame or an audio block may take. Everything that takes longer is \
-             listed here. The time counts until the next one begins.",
-        );
+                 listed here. The time counts until the next one begins.",
+            "Bestimme, wie lange ein Bild oder ein Audioblock dauern darf. Alles, was \
+                 länger dauert, steht dann hier. Die Zeit zählt, bis das nächste beginnt."
+        ));
         return;
     };
     if !too_long.is_empty() {
@@ -111,21 +136,32 @@ fn list(
         (
             columns.name,
             Align::Min,
-            "Too long",
-            "Click a row to see it",
+            tr!("Too long", "Zu lang"),
+            tr!(
+                "Click a row to see it",
+                "Klicke auf eine Zeile, um es zu sehen"
+            ),
         ),
-        (columns.start, Align::Max, "Start", "The time on the ruler"),
+        (
+            columns.start,
+            Align::Max,
+            tr!("Start", "Beginn"),
+            tr!("The time on the ruler", "Die Zeit auf dem Lineal"),
+        ),
         (
             columns.time,
             Align::Max,
-            "Duration",
-            "Until the next one began",
+            tr!("Duration", "Dauer"),
+            tr!("Until the next one began", "Bis das nächste begann"),
         ),
         (
             columns.over,
             Align::Max,
-            "Over",
-            "How much longer than the limit",
+            tr!("Over", "Darüber"),
+            tr!(
+                "How much longer than the limit",
+                "Wie viel länger als die Grenze"
+            ),
         ),
     ] {
         header(ui, rect, align, title, help);
@@ -173,7 +209,10 @@ fn row_of(
     let over = format!("+{}", duration(time.saturating_sub(limit)));
     let time = duration(time);
     response.widget_info(|| {
-        let text = format!("{name}: {time}, {over}, at {start}");
+        let text = trf!(
+            "{name}: {time}, {over}, at {start}",
+            "{name}: {time}, {over}, bei {start}"
+        );
         WidgetInfo::labeled(Role::Button, true, text)
     });
     let columns = Columns::new(row);

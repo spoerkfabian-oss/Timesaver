@@ -1,33 +1,41 @@
 //! Numbers as text for the user.
 
+use crate::language::{decimal, tr, trf};
+
 /// Nanoseconds in a unit that is easy to read.
 pub(crate) fn duration(nanoseconds: u64) -> String {
     let value = nanoseconds as f64;
     match nanoseconds {
         0..1_000 => format!("{nanoseconds} ns"),
-        1_000..1_000_000 => format!("{:.1} µs", value / 1e3),
-        1_000_000..1_000_000_000 => format!("{:.2} ms", value / 1e6),
-        _ => format!("{:.2} s", value / 1e9),
+        1_000..1_000_000 => decimal(format!("{:.1} µs", value / 1e3)),
+        1_000_000..1_000_000_000 => decimal(format!("{:.2} ms", value / 1e6)),
+        _ => decimal(format!("{:.2} s", value / 1e9)),
     }
 }
 
 /// How long ago something was, roughly.
 pub(crate) fn ago(seconds: u64) -> String {
     let (count, unit) = match seconds {
-        0..60 => return "just now".to_owned(),
-        60..3_600 => (seconds / 60, "minute"),
-        3_600..86_400 => (seconds / 3_600, "hour"),
-        _ => (seconds / 86_400, "day"),
+        0..60 => return tr!("just now", "gerade eben").to_owned(),
+        60..3_600 => (
+            seconds / 60,
+            tr!(["minute", "minutes"], ["Minute", "Minuten"]),
+        ),
+        3_600..86_400 => (
+            seconds / 3_600,
+            tr!(["hour", "hours"], ["Stunde", "Stunden"]),
+        ),
+        _ => (seconds / 86_400, tr!(["day", "days"], ["Tag", "Tagen"])),
     };
-    let more = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{more} ago")
+    let unit = if count == 1 { unit[0] } else { unit[1] };
+    trf!("{count} {unit} ago", "vor {count} {unit}")
 }
 
 /// The size of a file.
 pub(crate) fn size(bytes: u64) -> String {
     match bytes {
         0..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+        _ => decimal(format!("{:.1} MB", bytes as f64 / 1e6)),
     }
 }
 
@@ -50,9 +58,9 @@ pub(crate) fn value(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         format!("{value:.0}")
     } else if value.abs() >= 0.01 && value.abs() < 1e9 {
-        format!("{value:.2}")
+        decimal(format!("{value:.2}"))
     } else {
-        format!("{value:.2e}")
+        decimal(format!("{value:.2e}"))
     }
 }
 

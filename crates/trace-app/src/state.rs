@@ -12,6 +12,7 @@ use trace_format::{Timestamp, ZoneId};
 
 use crate::analysis::{Analysis, FrameRef, Question, Tab};
 use crate::document::Document;
+use crate::language::{tr, trf};
 use crate::limits::{self, Frames};
 use crate::loading::Source;
 use crate::markers::{MAX_MARKERS, Marker, Markers, clean_name, file_for};
@@ -789,7 +790,10 @@ impl State {
             Action::AddMarker(moment) => {
                 let range = self.place_to_mark(moment)?;
                 if !self.markers.add(range) {
-                    self.error = Some(format!("There can be only {MAX_MARKERS} markers."));
+                    self.error = Some(trf!(
+                        "There can be only {MAX_MARKERS} markers.",
+                        "Es kann nur {MAX_MARKERS} Marken geben."
+                    ));
                     return None;
                 }
                 // Whoever watches a running program wants to go on watching.
@@ -938,8 +942,9 @@ impl State {
                 None if self.saving.is_some() => {}
                 None => {
                     self.error = Some(
-                        "There is nothing to save. Only recordings can be saved: click \
-                         \"Live\" and start your program."
+                        tr!("There is nothing to save. Only recordings can be saved: click \
+                             \"Live\" and start your program.", "Es gibt nichts zu speichern. Nur Aufnahmen lassen sich speichern: Klicke auf \
+                             \"Live\" und starte dein Programm.")
                             .to_owned(),
                     );
                 }
@@ -1246,7 +1251,13 @@ impl State {
         let recording = document.recording.as_ref().map(Recording::id);
         if self.saving.is_some() || recording.is_none() {
             // Possible with two open file dialogs.
-            self.error = Some("Another recording is still being saved. Save again.".to_owned());
+            self.error = Some(
+                tr!(
+                    "Another recording is still being saved. Save again.",
+                    "Eine andere Aufnahme wird noch gespeichert. Speichere noch einmal."
+                )
+                .to_owned(),
+            );
             // Freed elsewhere: this may be the last use of it.
             return Some(Effect::Discard(document));
         }

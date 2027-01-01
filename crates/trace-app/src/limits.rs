@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use trace_format::FrameId;
 
 use crate::document::Document;
+use crate::language::trf;
 
 /// Limits in nanoseconds.
 pub(crate) type ByFrames = BTreeMap<Frames, u64>;
@@ -40,7 +41,7 @@ impl Frames {
     pub(crate) fn title(&self) -> String {
         match &self.program {
             Some(program) => format!("{program}: {}", self.name),
-            None => format!("All programs: {}", self.name),
+            None => trf!("All programs: {}", "Alle Programme: {}", self.name),
         }
     }
 }

@@ -12,6 +12,7 @@ use trace_format::{Recording, list_recordings};
 
 use crate::document::{Document, program_title};
 use crate::format::ago;
+use crate::language::{problem, tr, trf};
 use crate::markers::Markers;
 use crate::recording::Spool;
 use crate::stutters::{self, StutterFile};
@@ -101,8 +102,17 @@ impl Entry {
 
 /// All recordings in the folder, the newest first.
 pub(crate) fn list(folder: Option<&Path>, now: SystemTime) -> Result<Vec<Entry>> {
-    let folder = folder.context("the system names no folder for recordings")?;
-    let problem = || format!("the folder {} cannot be read", folder.display());
+    let folder = folder.context(tr!(
+        "the system names no folder for recordings",
+        "das System nennt keinen Ordner für Aufnahmen"
+    ))?;
+    let problem = || {
+        trf!(
+            "the folder {} cannot be read",
+            "der Ordner {} lässt sich nicht lesen",
+            folder.display()
+        )
+    };
     let recordings = list_recordings(folder).with_context(problem)?;
     let stutters = stutters::list(folder).with_context(problem)?;
     let recordings = recordings.into_iter().map(Files::Memory);
@@ -119,11 +129,18 @@ pub(crate) fn delete(entry: &Entry) -> Result<()> {
         Files::Memory(recording) => recording.delete(),
         Files::Stutter(file) => file.delete().map(|()| true),
     };
-    if !deleted.with_context(|| format!("the recording of {} is in use", entry.program))? {
-        bail!(
-            "{} is still running and writes this recording",
+    if !deleted.with_context(|| {
+        trf!(
+            "the recording of {} is in use",
+            "die Aufnahme von {} wird gerade benutzt",
             entry.program
-        );
+        )
+    })? {
+        bail!(trf!(
+            "{} is still running and writes this recording",
+            "{} läuft noch und schreibt diese Aufnahme",
+            entry.program
+        ));
     }
     Ok(())
 }
@@ -136,7 +153,10 @@ pub(crate) fn open(entry: &Entry) -> Result<Document> {
     };
     // A running program deletes old parts meanwhile, so all are opened first.
     let files: Result<Vec<_>, _> = parts.iter().map(open_part).collect();
-    let files = files.context("the files are gone or cannot be read; look at the list again")?;
+    let files = files.context(tr!(
+        "the files are gone or cannot be read; look at the list again",
+        "die Dateien sind weg oder nicht lesbar; sieh noch einmal in die Liste"
+    ))?;
     let mut spool = Spool::new();
     let mut builder = TraceBuilder::default();
     let ending = read_parts(files, |chunk| {
@@ -154,7 +174,7 @@ pub(crate) fn open(entry: &Entry) -> Result<Document> {
 
 /// Adds the markers next to the trace at `path`. That of a stutter is what the user wants to see.
 pub(crate) fn add_markers(document: &mut Document, path: &Path) {
-    document.markers = Markers::of_trace(path).map_err(|error| format!("{error:#}"));
+    document.markers = Markers::of_trace(path).map_err(|error| problem(&error));
     if stutters::is_stutter(path)
         && let Ok(markers) = &document.markers
     {

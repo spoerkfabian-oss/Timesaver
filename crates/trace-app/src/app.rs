@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use egui::{Context, ThemePreference, Ui, ViewportCommand};
 use trace_client::{counter, frame_mark, zone};
 
+use crate::language::{self, problem, trf};
 use crate::loading::{Dialogs, Loader, StartCollector};
 use crate::own::Own;
 use crate::settings::{self, Look, Settings};
@@ -54,6 +55,7 @@ impl App {
 
     fn picture(&mut self, ui: &mut Ui, cpu_seconds: Option<f32>) {
         zone!("Picture");
+        self.agree_on_language();
         while let Some(action) = self.loader.poll() {
             zone!("Take over results");
             self.act(action);
@@ -81,16 +83,24 @@ impl App {
     /// Keeps the settings in this file from now on, and takes over what it contains.
     pub(crate) fn remember(&mut self, file: PathBuf, ctx: &Context) {
         let kept = settings::read(&file).map_err(|error| {
-            format!(
-                "The settings in \"{}\" could not be read ({error:#}). All are as at the first \
-                 start; the next change renames that file.",
-                file.display()
+            trf!(
+                "The settings in \"{}\" could not be read ({}). All are as at the first \
+                     start; the next change renames that file.",
+                "Die Einstellungen in \"{}\" ließen sich nicht lesen ({}). Alle sind \
+                     wie beim ersten Start; die nächste Änderung benennt diese Datei um.",
+                file.display(),
+                problem(&error)
             )
         });
         self.loader.settings = Some(file);
         self.act(Action::Remembered(kept));
         // Before the first picture, which would flash in the other look.
         self.agree_on_look(ctx);
+    }
+
+    /// Everything on this thread, and what it starts, speaks the chosen language from now on.
+    fn agree_on_language(&self) {
+        language::speak(self.state.settings.language);
     }
 
     fn agree_on_look(&self, ctx: &Context) {
@@ -174,7 +184,10 @@ impl App {
     }
 
     pub(crate) fn act(&mut self, action: Action) {
-        if let Some(effect) = self.state.apply(action) {
+        let effect = self.state.apply(action);
+        // Before the work begins, whose messages come from other threads.
+        self.agree_on_language();
+        if let Some(effect) = effect {
             self.loader.run(effect);
         }
         while let Some(effect) = self.state.next_effect() {

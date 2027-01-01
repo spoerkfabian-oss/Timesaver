@@ -10,6 +10,7 @@ use super::look;
 use crate::analysis::{Analysis, FrameRef, ROWS};
 use crate::document::{Document, Label as Name};
 use crate::format::duration;
+use crate::language::{decimal, tr, trf};
 use crate::state::{Action, State};
 
 /// Low enough that ten rows fit into the panel.
@@ -30,7 +31,10 @@ pub(super) fn top(
     actions: &mut Vec<Action>,
 ) {
     if analysis.top.is_empty() {
-        ui.weak("Nothing was measured in this time.");
+        ui.weak(tr!(
+            "Nothing was measured in this time.",
+            "In dieser Zeit wurde nichts gemessen."
+        ));
         return;
     }
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -42,28 +46,45 @@ pub(super) fn top(
         (
             name,
             left,
-            "Name",
-            "Click a row to see the longest one in the timeline",
+            tr!("Name", "Name"),
+            tr!(
+                "Click a row to see the longest one in the timeline",
+                "Klicke auf eine Zeile, um den längsten Balken im Zeitverlauf zu sehen"
+            ),
         ),
         (
             columns.own,
             right,
-            "Own time",
-            "Own time: without the zones inside. All threads are added up",
+            tr!("Own time", "Eigene Zeit"),
+            tr!(
+                "Own time: without the zones inside. All threads are added up",
+                "Eigene Zeit: ohne die Zonen darin. Alle Threads zusammengezählt"
+            ),
         ),
         (
             columns.share,
             right,
-            "Share",
-            "How much of the own time of all names together this is",
+            tr!("Share", "Anteil"),
+            tr!(
+                "How much of the own time of all names together this is",
+                "Wie viel das von der eigenen Zeit aller Namen zusammen ist"
+            ),
         ),
         (
             columns.total,
             right,
-            "Total time",
-            "Total time: with the zones inside",
+            tr!("Total time", "Ganze Zeit"),
+            tr!(
+                "Total time: with the zones inside",
+                "Ganze Zeit: mit den Zonen darin"
+            ),
         ),
-        (columns.count, right, "Count", "How often it ran"),
+        (
+            columns.count,
+            right,
+            tr!("Count", "Anzahl"),
+            tr!("How often it ran", "Wie oft es lief"),
+        ),
     ] {
         header(ui, rect, align, title, help);
     }
@@ -81,8 +102,13 @@ pub(super) fn top(
     }
     match analysis.top.len().saturating_sub(ROWS) {
         0 => {}
-        1 => _ = ui.weak("… and 1 more name"),
-        more => _ = ui.weak(format!("… and {more} more names")),
+        1 => _ = ui.weak(tr!("… and 1 more name", "… und 1 weiterer Name")),
+        more => {
+            _ = ui.weak(trf!(
+                "… and {more} more names",
+                "… und {more} weitere Namen"
+            ))
+        }
     }
 }
 
@@ -101,12 +127,13 @@ fn top_row(
     let columns = TopColumns::new(row);
     let label = document.label(consumer.name);
     let own = duration(consumer.self_time);
-    let share = format!("{share:.1} %");
+    let share = decimal(format!("{share:.1} %"));
     let total = duration(consumer.total);
     let count = consumer.count.to_string();
     response.widget_info(|| {
-        let text = format!(
+        let text = trf!(
             "{}: own time {own}, share {share}, total time {total}, count {count}",
+            "{}: eigene Zeit {own}, Anteil {share}, ganze Zeit {total}, Anzahl {count}",
             label.text
         );
         WidgetInfo::labeled(Role::Button, true, text)
@@ -122,7 +149,11 @@ fn top_row(
     ] {
         cell(ui, rect, Align::Max, text, ui.visuals().text_color());
     }
-    response.on_hover_text_at_pointer(format!("{}\nClick to show the longest one", label.text))
+    response.on_hover_text_at_pointer(trf!(
+        "{}\nClick to show the longest one",
+        "{}\nKlicke, um den längsten zu sehen",
+        label.text
+    ))
 }
 
 /// The selected frame next to another one.
@@ -146,37 +177,66 @@ pub(super) fn compare(
         .map(|(frame, time)| format!("{} ({})", document.frame_title(frame), duration(time)));
 
     ui.horizontal(|ui| {
-        if ui.button("Swap").clicked() {
+        if ui.button(tr!("Swap", "Tauschen")).clicked() {
             actions.push(Action::SelectFrame(Some(second.0)));
             actions.push(Action::CompareWith(Some(first.0)));
         }
-        if ui.button("Stop comparing").clicked() {
+        if ui
+            .button(tr!("Stop comparing", "Vergleich beenden"))
+            .clicked()
+        {
             actions.push(Action::CompareWith(None));
         }
         let (text, color) = difference(ui, first.1, second.1);
         let word = match first.1.cmp(&second.1) {
-            std::cmp::Ordering::Less => " faster",
+            std::cmp::Ordering::Less => tr!(" faster", " schneller"),
             std::cmp::Ordering::Equal => "",
-            std::cmp::Ordering::Greater => " slower",
+            std::cmp::Ordering::Greater => tr!(" slower", " langsamer"),
         };
         ui.label(RichText::new(text + word).color(color).strong());
-        let text = format!("{} compared with {}", titles[0], titles[1]);
+        let text = trf!(
+            "{} compared with {}",
+            "{} verglichen mit {}",
+            titles[0],
+            titles[1]
+        );
         ui.add(Label::new(text).truncate());
     });
 
     if analysis.differences.is_empty() {
-        ui.weak("Nothing was measured in these two frames.");
+        ui.weak(tr!(
+            "Nothing was measured in these two frames.",
+            "In diesen beiden Bildern wurde nichts gemessen."
+        ));
         return;
     }
     ui.spacing_mut().item_spacing.y = 0.0;
     let (row, _) = add_row(ui, Sense::hover());
     let columns = CompareColumns::new(row);
-    let own_time = "Own time in this frame: without the zones inside. All threads are added up";
-    let help = "How much more (+) or less (−) time the selected frame needed";
-    header(ui, columns.name, Align::Min, "Name", "What was measured");
+    let own_time = tr!(
+        "Own time in this frame: without the zones inside. All threads are added up",
+        "Eigene Zeit in diesem Bild: ohne die Zonen darin. Alle Threads zusammengezählt"
+    );
+    let help = tr!(
+        "How much more (+) or less (−) time the selected frame needed",
+        "Wie viel mehr (+) oder weniger (−) Zeit das gewählte Bild brauchte"
+    );
+    header(
+        ui,
+        columns.name,
+        Align::Min,
+        tr!("Name", "Name"),
+        tr!("What was measured", "Was gemessen wurde"),
+    );
     header(ui, columns.first, Align::Min, &titles[0], own_time);
     header(ui, columns.second, Align::Min, &titles[1], own_time);
-    header(ui, columns.difference, Align::Max, "Difference", help);
+    header(
+        ui,
+        columns.difference,
+        Align::Max,
+        tr!("Difference", "Unterschied"),
+        help,
+    );
 
     let shown = analysis.differences.iter().take(ROWS);
     let longest = shown.clone().map(|row| row.first.max(row.second)).max();
@@ -192,7 +252,13 @@ fn compare_row(ui: &mut Ui, document: &Document, row: &Difference, scale: u64) {
     let times = [row.first, row.second].map(duration);
     let (text, color) = difference(ui, row.first, row.second);
     response.widget_info(|| {
-        let text = format!("{}: {} and {}, {text}", label.text, times[0], times[1]);
+        let text = trf!(
+            "{}: {} and {}, {text}",
+            "{}: {} und {}, {text}",
+            label.text,
+            times[0],
+            times[1]
+        );
         WidgetInfo::labeled(Role::Label, true, text)
     });
 
@@ -210,24 +276,45 @@ fn compare_row(ui: &mut Ui, document: &Document, row: &Difference, scale: u64) {
 /// Explains how to choose two frames, and offers to do it.
 fn help(selected: bool, analysis: &Analysis, ui: &mut Ui, actions: &mut Vec<Action>) {
     let Some((first, typical)) = analysis.suggestion else {
-        ui.label("Comparing needs at least two frames, and this trace does not have them.");
+        ui.label(tr!(
+            "Comparing needs at least two frames, and this trace does not have them.",
+            "Zum Vergleichen braucht es mindestens zwei Bilder. Diese Aufnahme hat sie \
+             nicht."
+        ));
         return;
     };
     ui.label(if selected {
-        "Shift+click another bar in the frame chart at the top to compare it with this frame."
+        tr!(
+            "Shift+click another bar in the frame chart at the top to compare it with this frame.",
+            "Klicke mit gedrückter Umschalttaste auf eine andere Säule ganz oben, um sie \
+             mit diesem Bild zu vergleichen."
+        )
     } else {
-        "Click a bar in the frame chart at the top to select a frame, then Shift+click another \
-         one to compare them."
+        tr!(
+            "Click a bar in the frame chart at the top to select a frame, then Shift+click another \
+             one to compare them.",
+            "Klicke auf eine Säule ganz oben, um ein Bild zu wählen. Klicke dann mit \
+             gedrückter Umschalttaste auf eine andere, um beide zu vergleichen."
+        )
     });
     ui.add_space(4.0);
     let button = if selected {
-        "Compare with a typical frame"
+        tr!(
+            "Compare with a typical frame",
+            "Mit einem typischen Bild vergleichen"
+        )
     } else {
-        "Compare the longest with a typical frame"
+        tr!(
+            "Compare the longest with a typical frame",
+            "Das längste mit einem typischen Bild vergleichen"
+        )
     };
     let button = ui.button(button);
     if button
-        .on_hover_text("Typical: about half of all frames are faster, half are slower")
+        .on_hover_text(tr!(
+            "Typical: about half of all frames are faster, half are slower",
+            "Typisch: Etwa die Hälfte aller Bilder ist schneller, die Hälfte langsamer"
+        ))
         .clicked()
     {
         if !selected {
@@ -242,7 +329,10 @@ pub(super) fn difference(ui: &Ui, first: u64, second: u64) -> (String, Color32) 
     let size = duration(first.abs_diff(second));
     match first.cmp(&second) {
         std::cmp::Ordering::Less => (format!("−{size}"), look::colors(ui).good),
-        std::cmp::Ordering::Equal => ("Same".to_owned(), ui.visuals().weak_text_color()),
+        std::cmp::Ordering::Equal => (
+            tr!("Same", "Gleich").to_owned(),
+            ui.visuals().weak_text_color(),
+        ),
         std::cmp::Ordering::Greater => (format!("+{size}"), look::colors(ui).bad),
     }
 }

@@ -11,6 +11,7 @@ use trace_core::TimeRange;
 use trace_format::Timestamp;
 
 use crate::format::duration;
+use crate::language::{tr, trf};
 use crate::output;
 
 /// Bright, so that they stand out from the muted zones.
@@ -66,11 +67,17 @@ impl Markers {
     /// Adds a marker with a name and a colour that are free. False if there are too many already.
     pub(crate) fn add(&mut self, range: TimeRange) -> bool {
         // A deleted one leaves a gap, but no two get the same name.
-        let number = |marker: &Marker| marker.name.strip_prefix("Marker ")?.parse().ok();
+        let number = |marker: &Marker| {
+            ["Marker ", "Marke "]
+                .iter()
+                .find_map(|word| marker.name.strip_prefix(word))?
+                .parse()
+                .ok()
+        };
         let highest = self.list.iter().filter_map(number).max().unwrap_or(0_u32);
         let number = highest.saturating_add(1);
         let color = PALETTE[self.count as usize % PALETTE.len()];
-        let id = self.insert(format!("Marker {number}"), range, color);
+        let id = self.insert(trf!("Marker {number}", "Marke {number}"), range, color);
         self.fresh = id.or(self.fresh);
         id.is_some()
     }
@@ -108,9 +115,12 @@ impl Markers {
         let list = match File::open(&file) {
             Err(error) if error.kind() == ErrorKind::NotFound => Self::default(),
             opened => opened.map_err(Into::into).and_then(read).with_context(|| {
-                format!(
-                    "The markers in \"{}\" could not be read and will not be changed. Repair \
+                trf!(
+                        "The markers in \"{}\" could not be read and will not be changed. Repair \
                          or rename that file, then open the recording again",
+                        "Die Marken in \"{}\" ließen sich nicht lesen und werden nicht geändert. \
+                         Repariere diese Datei oder benenne sie um und öffne die Aufnahme dann noch \
+                         einmal",
                     file.display()
                 )
             })?,
@@ -174,7 +184,9 @@ pub(crate) fn set_aside(path: &Path) -> Result<()> {
     }
     let free = (1_u32..).map(|number| path.with_extension(format!("old{number}.csv")));
     let mut free = free.filter(|name| !name.exists());
-    let name = free.next().context("there is no free name")?;
+    let name = free
+        .next()
+        .context(tr!("there is no free name", "es ist kein Name frei"))?;
     fs::rename(path, name).with_context(|| format!("\"{}\"", path.display()))
 }
 
@@ -202,9 +214,15 @@ fn text_of(list: &[Marker]) -> String {
 fn read(file: File) -> Result<Markers> {
     let mut bytes = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= MAX_FILE, "the file is too large");
+    ensure!(
+        bytes.len() as u64 <= MAX_FILE,
+        tr!("the file is too large", "die Datei ist zu groß")
+    );
     let text = String::from_utf8(bytes);
-    parse(&text.context("the text is not UTF-8; in Excel save it as \"CSV UTF-8\"")?)
+    parse(&text.context(tr!(
+        "the text is not UTF-8; in Excel save it as \"CSV UTF-8\"",
+        "der Text ist nicht UTF-8; speichere ihn in Excel als \"CSV UTF-8\""
+    ))?)
 }
 
 fn parse(text: &str) -> Result<Markers> {
@@ -218,7 +236,10 @@ fn parse(text: &str) -> Result<Markers> {
     let titles = rows.next().unwrap_or_default();
     let column = |title: &str| titles.iter().position(|text| text.trim() == title);
     let (Some(name), Some(start)) = (column(NAME), column(START)) else {
-        bail!("the columns \"{NAME}\" and \"{START}\" are missing");
+        bail!(trf!(
+            "the columns \"{NAME}\" and \"{START}\" are missing",
+            "die Spalten \"{NAME}\" und \"{START}\" fehlen"
+        ));
     };
     let (length, color) = (column(LENGTH), column(COLOR));
     let mut markers = Markers::default();
@@ -230,7 +251,13 @@ fn parse(text: &str) -> Result<Markers> {
         let number = |column: usize| {
             let text = cell(column);
             let number = text.trim_end_matches("ns").trim_end().parse::<u64>();
-            number.with_context(|| format!("row {}: \"{text}\" is not a whole number", index + 2))
+            number.with_context(|| {
+                trf!(
+                    "row {}: \"{text}\" is not a whole number",
+                    "Zeile {}: \"{text}\" ist keine ganze Zahl",
+                    index + 2
+                )
+            })
         };
         let start = number(start)?;
         let length = length.map_or(Ok(0), number)?;
@@ -242,7 +269,10 @@ fn parse(text: &str) -> Result<Markers> {
         let color = color.unwrap_or(PALETTE[0]);
         let added = markers.insert(clean_name(cell(name)), range, color);
         if added.is_none() {
-            bail!("there are more than {MAX_MARKERS} markers");
+            bail!(trf!(
+                "there are more than {MAX_MARKERS} markers",
+                "es sind mehr als {MAX_MARKERS} Marken"
+            ));
         }
     }
     Ok(markers)

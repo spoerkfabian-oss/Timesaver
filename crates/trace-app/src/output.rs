@@ -1,5 +1,6 @@
 //! Creating files without ever leaving a half-written one behind.
 
+use crate::language::{tr, trf};
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,10 @@ pub(crate) fn create_file(
     let real_path = fs::canonicalize(path);
     let path = match &real_path {
         Ok(real) if replace && !real.is_file() => {
-            bail!("\"{name}\" is not a normal file; choose another name")
+            bail!(trf!(
+                "\"{name}\" is not a normal file; choose another name",
+                "\"{name}\" ist keine normale Datei; wähle einen anderen Namen"
+            ))
         }
         Ok(real) if replace => real,
         _ => path,
@@ -39,12 +43,19 @@ pub(crate) fn create_file(
             bail!("\"{name}\" already exists; choose another name or add --force to replace it")
         }
         file => file.with_context(|| {
-            format!("\"{name}\" could not be created; check that you may write to this folder")
+            trf!(
+                "\"{name}\" could not be created; check that you may write to this folder",
+                "\"{name}\" ließ sich nicht anlegen; prüfe, ob du in diesen Ordner schreiben \
+                 darfst"
+            )
         })?,
     };
     let result = write(file).and_then(|()| {
         if replace {
-            fs::rename(&target, path).context("the old file could not be replaced")?;
+            fs::rename(&target, path).context(tr!(
+                "the old file could not be replaced",
+                "die alte Datei ließ sich nicht ersetzen"
+            ))?;
         }
         Ok(())
     });

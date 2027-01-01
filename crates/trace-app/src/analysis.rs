@@ -7,6 +7,7 @@ use trace_core::{Frame, TimeRange, Trace};
 use trace_format::{FrameId, StringId, ZoneId};
 
 use crate::document::Document;
+use crate::language::tr;
 
 /// How many names the tables show.
 pub(crate) const ROWS: usize = 10;
@@ -169,7 +170,7 @@ impl Document {
     /// The name and number of a frame, such as "Frame 12".
     pub(crate) fn frame_title(&self, frame: FrameRef) -> String {
         let series = self.trace.frame_series.get(frame.series);
-        let name = series.map_or("Frame", |series| &self.label(series.name).text);
+        let name = series.map_or(tr!("Frame", "Bild"), |series| &self.label(series.name).text);
         format!("{name} {}", frame.index)
     }
 

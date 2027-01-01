@@ -10,6 +10,7 @@ use trace_format::ZoneId;
 use crate::analysis::FrameRef;
 use crate::document::Document;
 use crate::format::duration;
+use crate::language::{decimal, tr, trf};
 use crate::state::{Action, State};
 
 /// Height of the panel about the pinned zone.
@@ -24,15 +25,22 @@ pub(super) fn summary(document: &Document, id: ZoneId) -> Vec<String> {
     if let Some(series) = document.series_for_zone(id)
         && let Some(share) = frame_share(series, zone)
     {
-        lines.push(format!(
-            "{:.1} % of {} {}",
-            share.share * 100.0,
+        lines.push(trf!(
+            "{} % of {} {}",
+            "{} % von {} {}",
+            decimal(format!("{:.1}", share.share * 100.0)),
             document.label(series.name).text,
             share.frame.id.0
         ));
     }
     if zone.unfinished {
-        lines.push("Did not end before the recording stopped".to_owned());
+        lines.push(
+            tr!(
+                "Did not end before the recording stopped",
+                "War am Ende der Aufnahme noch nicht fertig"
+            )
+            .to_owned(),
+        );
     }
     lines
 }
@@ -46,30 +54,47 @@ pub(super) fn panel(state: &State, document: &Document, ui: &mut Ui, actions: &m
         {
             return reason(document, frame, answer.as_ref(), ui, actions);
         }
-        ui.centered_and_justified(|ui| ui.weak("Click a bar to see its details"));
+        ui.centered_and_justified(|ui| {
+            ui.weak(tr!(
+                "Click a bar to see its details",
+                "Klicke auf einen Balken, um mehr über ihn zu sehen"
+            ))
+        });
         return;
     };
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if ui.button("Zoom to zone").clicked() {
+        if ui.button(tr!("Zoom to zone", "Heranzoomen")).clicked() {
             actions.push(Action::Show(TimeRange {
                 start: zone.start,
                 end: zone.end,
             }));
         }
-        if ui.button("Unpin").on_hover_text("Esc key").clicked() {
+        if ui
+            .button(tr!("Unpin", "Loslassen"))
+            .on_hover_text(tr!("Esc key", "Taste Esc"))
+            .clicked()
+        {
             actions.push(Action::Unpin);
         }
         let name = RichText::new(&document.label(zone.name).text).heading();
         ui.add(Label::new(name).truncate());
     });
     let mut facts = summary(document, id);
-    facts.push(format!("Starts at {}", duration(zone.start.0)));
+    facts.push(trf!(
+        "Starts at {}",
+        "Beginnt bei {}",
+        duration(zone.start.0)
+    ));
     if let Some(name) = document.thread_name(id.thread) {
-        facts.push(format!("Thread: {name}"));
+        facts.push(trf!("Thread: {name}", "Thread: {name}"));
     }
     if let Some(parent) = zone.parent.and_then(|parent| document.trace.zone(parent)) {
-        facts.push(format!("Inside: {}", document.label(parent.name).text));
+        facts.push(trf!(
+            "Inside: {}",
+            "In: {}",
+            document.label(parent.name).text
+        ));
     }
     ui.add(Label::new(facts.join("   |   ")).truncate());
 }
@@ -87,7 +112,7 @@ fn reason(
         .map_or(0, |frame| frame.range.duration());
     let mut title = format!("{}: {}", document.frame_title(frame), duration(time));
     if let Some(answer) = answer.filter(|answer| answer.is_longer()) {
-        title += &format!(" instead of {}", duration(answer.usual));
+        title += &trf!(" instead of {}", " statt {}", duration(answer.usual));
     }
     let causes = answer.into_iter().flat_map(|answer| &answer.causes);
     let zone = causes.clone().find_map(|cause| match cause.work {
@@ -97,28 +122,44 @@ fn reason(
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         if let Some(zone) = zone
-            && ui.button("Show the cause").clicked()
+            && ui.button(tr!("Show the cause", "Ursache zeigen")).clicked()
         {
             actions.push(Action::Reveal(zone));
         }
         ui.add(Label::new(RichText::new(title).heading()).truncate());
     });
     let text = match answer {
-        None => "There are too few normal frames around it to say what is different.".to_owned(),
+        None => tr!(
+            "There are too few normal frames around it to say what is different.",
+            "Es gibt zu wenige normale Bilder davor und danach, um zu sagen, was anders \
+             ist."
+        )
+        .to_owned(),
         Some(answer) if !answer.is_longer() => {
-            format!("Not longer than usual here ({}).", duration(answer.usual))
+            trf!(
+                "Not longer than usual here ({}).",
+                "Nicht länger als hier üblich ({}).",
+                duration(answer.usual)
+            )
         }
         Some(answer) => {
             let mut parts: Vec<_> = causes.map(|cause| sentence(document, cause)).collect();
             if parts.is_empty() {
-                parts.push("No single thing stands out.".to_owned());
+                parts.push(
+                    tr!(
+                        "No single thing stands out.",
+                        "Nichts sticht einzeln heraus."
+                    )
+                    .to_owned(),
+                );
             }
             if let Some(cause) = &answer.elsewhere {
                 let thread = document
                     .thread_name(cause.thread)
-                    .unwrap_or("another thread");
-                parts.push(format!(
+                    .unwrap_or(tr!("another thread", "einem anderen Thread"));
+                parts.push(trf!(
                     "Meanwhile on {thread}: {}",
+                    "Gleichzeitig auf {thread}: {}",
                     sentence(document, cause)
                 ));
             }
@@ -132,8 +173,10 @@ fn reason(
 fn sentence(document: &Document, cause: &Cause) -> String {
     let (time, usual) = (duration(cause.time), duration(cause.usual));
     match cause.work {
-        Work::Outside => format!(
-            "{time} instead of {usual} outside of all bars: it waited, or did something that is not measured"
+        Work::Outside => trf!(
+            "{time} instead of {usual} outside of all bars: it waited, or did something that is not measured",
+            "{time} statt {usual} außerhalb aller Balken: Es hat gewartet oder etwas \
+                 getan, das nicht gemessen wird"
         ),
         Work::Zones {
             name,
@@ -143,13 +186,21 @@ fn sentence(document: &Document, cause: &Cause) -> String {
         } => {
             let name = &document.label(name).text;
             if cause.usual == 0 {
-                format!("{name} took {time} and is usually not there")
+                trf!(
+                    "{name} took {time} and is usually not there",
+                    "{name} dauerte {time} und kommt sonst nicht vor"
+                )
             } else if usual_count > 0 && count > usual_count.saturating_mul(3) / 2 {
-                format!(
-                    "{name} ran {count} times instead of {usual_count} and took {time} instead of {usual}"
+                trf!(
+                    "{name} ran {count} times instead of {usual_count} and took {time} instead of {usual}",
+                    "{name} lief {count}-mal statt {usual_count}-mal und dauerte {time} statt \
+                         {usual}"
                 )
             } else {
-                format!("{name} took {time} instead of {usual}")
+                trf!(
+                    "{name} took {time} instead of {usual}",
+                    "{name} dauerte {time} statt {usual}"
+                )
             }
         }
     }

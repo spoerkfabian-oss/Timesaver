@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use crate::language::number_formatter;
+
 use egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Label,
     Margin, RichText, Shadow, Stroke, Style, TextStyle, Theme, Ui, vec2,
@@ -187,6 +189,7 @@ fn fonts() -> FontDefinitions {
 }
 
 fn set_style(style: &mut Style, colors: &Colors) {
+    style.number_formatter = number_formatter();
     let visuals = &mut style.visuals;
     visuals.panel_fill = colors.area;
     visuals.window_fill = colors.window[0];

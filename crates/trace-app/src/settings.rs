@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Map, Value, json};
 
+use crate::language::{Language, tr};
 use crate::limits::{ByFrames, Frames};
 use crate::output;
 
@@ -52,8 +53,25 @@ impl Look {
     }
 }
 
+impl Language {
+    const ALL: [(Self, &str); 2] = [(Self::English, "en"), (Self::German, "de")];
+
+    fn name(self) -> &'static str {
+        let mut all = Self::ALL.iter();
+        all.find(|(language, _)| *language == self)
+            .map_or("", |(_, name)| name)
+    }
+
+    fn of_name(name: &str) -> Option<Self> {
+        let mut all = Self::ALL.iter();
+        all.find(|(_, one)| *one == name)
+            .map(|(language, _)| *language)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
+    pub(crate) language: Language,
     pub(crate) look: Look,
     pub(crate) size: f32,
     pub(crate) live_seconds: f64,
@@ -72,6 +90,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::English,
             look: Look::Dark,
             size: 1.0,
             live_seconds: 1.0,
@@ -132,7 +151,10 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
     let text = match fs::metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Kept::default()),
         about => {
-            ensure!(about?.len() <= MAX_BYTES, "the file is too large");
+            ensure!(
+                about?.len() <= MAX_BYTES,
+                tr!("the file is too large", "die Datei ist zu groß")
+            );
             fs::read_to_string(path)?
         }
     };
@@ -142,7 +164,11 @@ pub(crate) fn read(path: &Path) -> Result<Kept> {
     let number = |name: &str| values.get(name).and_then(Value::as_f64);
     let switch = |name: &str| values.get(name).and_then(Value::as_bool);
     let look = values.get("look").and_then(Value::as_str);
+    let language = values.get("language").and_then(Value::as_str);
     let settings = Settings {
+        language: language
+            .and_then(Language::of_name)
+            .unwrap_or(normal.language),
         look: look.and_then(Look::of_name).unwrap_or(normal.look),
         size: number("size").map_or(normal.size, |size| size as f32),
         live_seconds: number("live_seconds").unwrap_or(normal.live_seconds),
@@ -187,6 +213,9 @@ impl Kept {
     fn merged_into(&self, before: &Self, mut file: Self) -> Self {
         let (new, old) = (&self.settings, &before.settings);
         let into = &mut file.settings;
+        if new.language != old.language {
+            into.language = new.language;
+        }
         if new.look != old.look {
             into.look = new.look;
         }
@@ -247,6 +276,7 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
     }
     let settings = &kept.settings;
     let values = json!({
+        "language": settings.language.name(),
         "look": settings.look.name(),
         "size": settings.size,
         "live_seconds": settings.live_seconds,
@@ -292,6 +322,7 @@ mod tests {
         assert_eq!(read(&path).unwrap(), Kept::default());
         let kept = Kept {
             settings: Settings {
+                language: Language::German,
                 look: Look::Light,
                 size: 1.25,
                 live_seconds: 2.5,

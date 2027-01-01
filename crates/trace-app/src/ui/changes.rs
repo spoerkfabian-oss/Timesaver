@@ -8,6 +8,7 @@ use trace_core::changes::{Change, Changes, FrameChange, Unit};
 use super::tables::{TIME_WIDTH, add_row, cell, difference, header, split_right};
 use crate::document::Document;
 use crate::format::{duration, one_line};
+use crate::language::{decimal, tr, trf};
 use crate::state::{Action, State, Work};
 
 /// How many names the table shows.
@@ -19,42 +20,55 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
     let comparison = &state.comparison;
     ui.horizontal(|ui| {
         if ui
-            .button("Open earlier recording…")
-            .on_hover_text("Compare what is shown with a file")
+            .button(tr!("Open earlier recording…", "Frühere Aufnahme öffnen…"))
+            .on_hover_text(tr!(
+                "Compare what is shown with a file",
+                "Das Gezeigte mit einer Datei vergleichen"
+            ))
             .clicked()
         {
             actions.push(Action::PickBefore);
         }
         if !state.shows_before()
             && ui
-                .button("Keep to compare")
-                .on_hover_text("Remember what is shown now, and compare the next recording with it")
+                .button(tr!("Keep to compare", "Zum Vergleichen merken"))
+                .on_hover_text(tr!(
+                    "Remember what is shown now, and compare the next recording with it",
+                    "Merkt sich das Gezeigte und vergleicht die nächste Aufnahme damit"
+                ))
                 .clicked()
         {
             actions.push(Action::KeepAsBefore);
         }
-        if comparison.before.is_some() && ui.button("Forget").clicked() {
+        if comparison.before.is_some() && ui.button(tr!("Forget", "Vergessen")).clicked() {
             actions.push(Action::ForgetBefore);
         }
         let title = match &comparison.before {
-            _ if comparison.work == Work::Loading => "Loading…".to_owned(),
-            Some(before) => format!("Before: {}", title(before)),
+            _ if comparison.work == Work::Loading => tr!("Loading…", "Wird geladen …").to_owned(),
+            Some(before) => trf!("Before: {}", "Vorher: {}", title(before)),
             None => return,
         };
         // Last, because file names can be longer than the window.
         ui.add(Label::new(RichText::new(title).strong()).truncate());
     });
     if state.shows_before() {
-        ui.label("This recording is kept. Now open or record the newer one to see what changed.");
+        ui.label(tr!(
+            "This recording is kept. Now open or record the newer one to see what changed.",
+            "Diese Aufnahme ist gemerkt. Öffne jetzt die neuere oder nimm sie auf, um zu \
+             sehen, was sich geändert hat."
+        ));
     } else if let Some(changes) = &comparison.changes {
         table(changes, document, ui, actions);
     } else if comparison.before.is_some() {
-        ui.weak("Calculating…");
+        ui.weak(tr!("Calculating…", "Wird berechnet …"));
     } else if comparison.work == Work::Nothing {
-        ui.label(
+        ui.label(tr!(
             "See what became faster or slower between two recordings of your program. Open the \
-             earlier recording, or keep this one and record again.",
-        );
+                 earlier recording, or keep this one and record again.",
+            "Sieh, was zwischen zwei Aufnahmen deines Programms schneller oder langsamer \
+                 wurde. Öffne die frühere Aufnahme, oder merke dir diese und nimm noch einmal \
+                 auf."
+        ));
     }
 }
 
@@ -69,45 +83,64 @@ fn table(changes: &Changes, document: &Document, ui: &mut Ui, actions: &mut Vec<
         frame_times(frames, ui);
     }
     if changes.names.is_empty() {
-        ui.weak("Nothing was measured in these recordings.");
+        ui.weak(tr!(
+            "Nothing was measured in these recordings.",
+            "In diesen Aufnahmen wurde nichts gemessen."
+        ));
         return;
     }
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let (row, _) = add_row(ui, Sense::hover());
         let columns = Columns::new(row);
-        let after = format!("Average own time in {}", title(document));
+        let after = trf!(
+            "Average own time in {}",
+            "Eigene Zeit im Durchschnitt in {}",
+            title(document)
+        );
         for (rect, align, title, help) in [
             (
                 columns.name,
                 Align::Min,
-                "Name",
-                "Click a row to highlight this name",
+                tr!("Name", "Name"),
+                tr!(
+                    "Click a row to highlight this name",
+                    "Klicke auf eine Zeile, um diesen Namen hervorzuheben"
+                ),
             ),
             (
                 columns.unit,
                 Align::Min,
-                "Average per",
-                "Recordings are not equally long, so the times are averages",
+                tr!("Average per", "Durchschnitt pro"),
+                tr!(
+                    "Recordings are not equally long, so the times are averages",
+                    "Aufnahmen sind nicht gleich lang, darum sind die Zeiten Durchschnitte"
+                ),
             ),
             (
                 columns.before,
                 Align::Max,
-                "Before",
-                "Own time: without the zones inside",
+                tr!("Before", "Vorher"),
+                tr!(
+                    "Own time: without the zones inside",
+                    "Eigene Zeit: ohne die Zonen darin"
+                ),
             ),
-            (columns.after, Align::Max, "After", &after),
+            (columns.after, Align::Max, tr!("After", "Nachher"), &after),
             (
                 columns.difference,
                 Align::Max,
-                "Difference",
-                "How much more (+) or less (−) time it needs now",
+                tr!("Difference", "Unterschied"),
+                tr!(
+                    "How much more (+) or less (−) time it needs now",
+                    "Wie viel mehr (+) oder weniger (−) Zeit es jetzt braucht"
+                ),
             ),
             (
                 columns.percent,
                 Align::Max,
-                "Change",
-                "Compared with before",
+                tr!("Change", "Änderung"),
+                tr!("Compared with before", "Verglichen mit vorher"),
             ),
         ] {
             header(ui, rect, align, title, help);
@@ -117,8 +150,13 @@ fn table(changes: &Changes, document: &Document, ui: &mut Ui, actions: &mut Vec<
         }
         match changes.names.len().saturating_sub(ROWS) {
             0 => {}
-            1 => _ = ui.weak("… and 1 more name"),
-            more => _ = ui.weak(format!("… and {more} more names")),
+            1 => _ = ui.weak(tr!("… and 1 more name", "… und 1 weiterer Name")),
+            more => {
+                _ = ui.weak(trf!(
+                    "… and {more} more names",
+                    "… und {more} weitere Namen"
+                ))
+            }
         }
     });
 }
@@ -127,10 +165,10 @@ fn table(changes: &Changes, document: &Document, ui: &mut Ui, actions: &mut Vec<
 fn frame_times(frames: &FrameChange, ui: &mut Ui) {
     let (before, after) = (&frames.before, &frames.after);
     ui.horizontal(|ui| {
-        ui.strong("Frame times");
+        ui.strong(tr!("Frame times", "Dauer der Bilder"));
         for (name, before, after) in [
-            ("typical", before.p50, after.p50),
-            ("longest", before.max, after.max),
+            (tr!("typical", "typisch"), before.p50, after.p50),
+            (tr!("longest", "längstes"), before.max, after.max),
         ] {
             let (text, color) = change_of(ui, before, after);
             let times = format!("{name} {} → {}", duration(before), duration(after));
@@ -152,13 +190,16 @@ fn row_of(change: &Change, ui: &mut Ui, actions: &mut Vec<Action>) {
     let name = one_line(&change.name);
     let unit = match &change.unit {
         Unit::Frame(name) => one_line(name),
-        Unit::Second => "second".to_owned(),
+        Unit::Second => tr!("second", "Sekunde").to_owned(),
     };
     let [before, after] = [change.before, change.after].map(duration);
     let (text, color) = change_of(ui, change.before, change.after);
     let percent = percent(change);
     response.widget_info(|| {
-        let text = format!("{name}: {before} before, {after} after, {text}, {percent}, per {unit}");
+        let text = trf!(
+            "{name}: {before} before, {after} after, {text}, {percent}, per {unit}",
+            "{name}: {before} vorher, {after} nachher, {text}, {percent}, pro {unit}"
+        );
         WidgetInfo::labeled(Role::Button, true, text)
     });
     let normal = ui.visuals().text_color();
@@ -180,7 +221,10 @@ fn row_of(change: &Change, ui: &mut Ui, actions: &mut Vec<Action>) {
     if response.clicked() {
         actions.push(Action::Search(change.name.clone()));
     }
-    response.on_hover_text_at_pointer(format!("{name}\nClick to highlight it in the timeline"));
+    response.on_hover_text_at_pointer(trf!(
+        "{name}\nClick to highlight it in the timeline",
+        "{name}\nKlicke, um es im Zeitverlauf hervorzuheben"
+    ));
 }
 
 /// The difference with a sign, and in which colour to show it.
@@ -196,12 +240,12 @@ fn percent(change: &Change) -> String {
     let (before, after) = (change.before as f64, change.after as f64);
     match change.after.cmp(&change.before) {
         Ordering::Equal => String::new(),
-        _ if change.before == 0 => "new".to_owned(),
-        _ if change.after == 0 => "gone".to_owned(),
+        _ if change.before == 0 => tr!("new", "neu").to_owned(),
+        _ if change.after == 0 => tr!("gone", "weg").to_owned(),
         // From here on a factor is easier to understand.
         Ordering::Greater if after >= 10.0 * before => format!("×{:.0}", after / before),
-        Ordering::Greater => format!("+{:.1} %", (after / before - 1.0) * 100.0),
-        Ordering::Less => format!("−{:.1} %", (1.0 - after / before) * 100.0),
+        Ordering::Greater => decimal(format!("+{:.1} %", (after / before - 1.0) * 100.0)),
+        Ordering::Less => decimal(format!("−{:.1} %", (1.0 - after / before) * 100.0)),
     }
 }
 

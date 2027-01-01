@@ -12,6 +12,7 @@ use egui::{
 };
 
 use super::look;
+use crate::language::tr;
 
 /// Height of the row at the top.
 const HEIGHT: f32 = 28.0;
@@ -169,11 +170,15 @@ fn buttons(ui: &mut Ui) {
     let maximized = is_maximized(ui);
     let window = ui.ctx().content_rect();
     let split = window.right() - 3.0 * BUTTON;
-    let full = if maximized { "Restore" } else { "Maximize" };
+    let full = if maximized {
+        tr!("Restore", "Verkleinern")
+    } else {
+        tr!("Maximize", "Maximieren")
+    };
     let buttons = [
         (
             Button::Minimize,
-            "Minimize",
+            tr!("Minimize", "Minimieren"),
             ViewportCommand::Minimized(true),
         ),
         (
@@ -181,7 +186,11 @@ fn buttons(ui: &mut Ui) {
             full,
             ViewportCommand::Maximized(!maximized),
         ),
-        (Button::Close, "Close", ViewportCommand::Close),
+        (
+            Button::Close,
+            tr!("Close", "Schließen"),
+            ViewportCommand::Close,
+        ),
     ];
     for (i, (kind, name, command)) in buttons.into_iter().enumerate() {
         let left = split + i as f32 * BUTTON;

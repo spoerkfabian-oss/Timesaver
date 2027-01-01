@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::language::{tr, trf};
 use crate::signals::Signals;
 
 use super::{Installation, Kind, Package};
@@ -22,10 +23,10 @@ const OTHERS_SECONDS: u32 = 15;
 impl Installation {
     /// The folder for downloads. Creates it, for this user only.
     pub(super) fn private_work_folder(&self) -> Result<&Path> {
-        let folder = self
-            .work
-            .as_deref()
-            .context("there is no folder for downloads, because HOME is not set")?;
+        let folder = self.work.as_deref().context(tr!(
+            "there is no folder for downloads, because HOME is not set",
+            "es gibt keinen Ordner zum Laden, weil HOME nicht gesetzt ist"
+        ))?;
         let create = || {
             fs::create_dir_all(folder)?;
             #[cfg(unix)]
@@ -35,7 +36,13 @@ impl Installation {
             }
             std::io::Result::Ok(())
         };
-        create().with_context(|| format!("{} cannot be used", folder.display()))?;
+        create().with_context(|| {
+            trf!(
+                "{} cannot be used",
+                "{} lässt sich nicht benutzen",
+                folder.display()
+            )
+        })?;
         Ok(folder)
     }
 
@@ -77,7 +84,10 @@ impl Installation {
         // Another window tidies up old downloads.
         ensure!(
             package.file.exists(),
-            "the downloaded file is gone; download it again"
+            tr!(
+                "the downloaded file is gone; download it again",
+                "die geladene Datei ist weg; lade sie noch einmal"
+            )
         );
         // The measuring in the background would keep the old program in use.
         let signals = Signals::of_user().filter(Signals::has_collector);
@@ -103,7 +113,10 @@ impl Installation {
             // The first error is the interesting one.
             let _ = Command::new(&self.program).arg("--collect").spawn();
         }
-        started.context("the installation could not be started")?;
+        started.context(tr!(
+            "the installation could not be started",
+            "die Installation ließ sich nicht starten"
+        ))?;
         Ok(())
     }
 
@@ -129,7 +142,10 @@ impl Installation {
             Kind::Portable | Kind::Setup => (work.join("install.ps1"), powershell()),
             Kind::Deb | Kind::Rpm => (work.join("install.sh"), Command::new("/bin/sh")),
         };
-        fs::write(&path, script).context("the installation could not be prepared")?;
+        fs::write(&path, script).context(tr!(
+            "the installation could not be prepared",
+            "die Installation ließ sich nicht vorbereiten"
+        ))?;
         command.arg(path).current_dir(work);
         Ok(command)
     }
@@ -148,7 +164,13 @@ struct Paths {
 
 fn text(path: &Path) -> Result<String> {
     let text = path.to_str();
-    let text = text.with_context(|| format!("the name of {} is unusual", path.display()))?;
+    let text = text.with_context(|| {
+        trf!(
+            "the name of {} is unusual",
+            "der Name von {} ist ungewöhnlich",
+            path.display()
+        )
+    })?;
     Ok(text.to_owned())
 }
 

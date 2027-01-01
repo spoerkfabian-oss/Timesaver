@@ -10,6 +10,7 @@ use crate::analysis::Analysis;
 use crate::color;
 use crate::document::Document;
 use crate::format::duration;
+use crate::language::{decimal, tr, trf};
 use crate::state::{Action, State};
 
 const ROW_HEIGHT: f32 = 20.0;
@@ -27,7 +28,10 @@ pub(super) fn show(
 ) {
     let flame = &analysis.flame;
     if flame.total == 0 {
-        ui.weak("Nothing was measured here.");
+        ui.weak(tr!(
+            "Nothing was measured here.",
+            "Hier wurde nichts gemessen."
+        ));
         return;
     }
     let focus = state.flame_focus.filter(|&position| {
@@ -38,8 +42,15 @@ pub(super) fn show(
     // Always there, so that the bars do not move when one is clicked.
     ui.horizontal(|ui| {
         if focus.is_none() {
-            ui.weak("Click a bar to enlarge it. Wider bars took more time.");
-        } else if ui.button("Show everything").clicked() {
+            ui.weak(tr!(
+                "Click a bar to enlarge it. Wider bars took more time.",
+                "Klicke auf einen Balken, um ihn zu vergrößern. Breitere Balken brauchten mehr \
+                 Zeit."
+            ));
+        } else if ui
+            .button(tr!("Show everything", "Alles anzeigen"))
+            .clicked()
+        {
             actions.push(Action::FocusFlame(None));
         }
     });
@@ -193,12 +204,22 @@ fn show_tooltip(ui: &Ui, response: &Response, document: &Document, flame: &Flame
     .show(|ui| {
         ui.strong(&document.label(bar.name).text);
         let share = bar.total as f64 / flame.total as f64 * 100.0;
-        ui.label(format!(
-            "{}, {share:.1} % of everything",
-            duration(bar.total)
+        ui.label(trf!(
+            "{}, {} % of everything",
+            "{}, {} % von allem",
+            duration(bar.total),
+            decimal(format!("{share:.1}"))
         ));
-        ui.label(format!("{} in itself", duration(bar.self_time)));
-        let zones = if bar.count == 1 { "zone" } else { "zones" };
+        ui.label(trf!(
+            "{} in itself",
+            "{} davon selbst",
+            duration(bar.self_time)
+        ));
+        let zones = if bar.count == 1 {
+            tr!("zone", "Zone")
+        } else {
+            tr!("zones", "Zonen")
+        };
         ui.label(format!("{} {zones}", bar.count));
     });
 }

@@ -13,6 +13,7 @@ use super::details;
 use super::look::{self, Colors, small_font};
 use crate::document::{CURVE_HEIGHT, Content, Document, FRAMES_HEIGHT, TITLE_HEIGHT};
 use crate::format::{duration, value};
+use crate::language::{tr, trf};
 use crate::markers::Marker;
 use crate::state::{Action, State};
 use crate::view::{View, ruler_step};
@@ -225,7 +226,13 @@ fn draw_thread_title(
     thread: &Thread,
     top: f32,
 ) -> f32 {
-    let lost = (thread.dropped > 0).then(|| format!("⚠ {} events lost", thread.dropped));
+    let lost = (thread.dropped > 0).then(|| {
+        trf!(
+            "⚠ {} events lost",
+            "⚠ {} Ereignisse verloren",
+            thread.dropped
+        )
+    });
     canvas.title(top, &document.thread_names[index], lost);
     let top = top + TITLE_HEIGHT as f32;
     let Some(series) = document.series_of(thread.id) else {
@@ -371,9 +378,9 @@ fn draw_counter(
         begun.then(|| index.extremes(counter, range)).flatten()
     });
     let (min, max) = (value(overall.min), value(overall.max));
-    let mut text = format!("{min} to {max}");
+    let mut text = trf!("{min} to {max}", "{min} bis {max}");
     if let Some(now) = at_pointer {
-        text = format!("{} here, {text}", value(now.max));
+        text = trf!("{} here, {text}", "hier {}, {text}", value(now.max));
     }
     canvas.title(top, &label.text, Some(text));
 
@@ -463,7 +470,10 @@ fn mark(
     }
     if !marking && on_ruler.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        let help = "Drag to measure a stretch of time. A click removes it";
+        let help = tr!(
+            "Drag to measure a stretch of time. A click removes it",
+            "Ziehe, um eine Zeitspanne zu messen. Ein Klick entfernt sie"
+        );
         on_ruler.clone().on_hover_text(help);
     }
 }
@@ -613,12 +623,19 @@ fn show_tooltip(ui: &Ui, response: &Response, document: &Document, bar: Bar) {
                 ui.label(line);
             }
         } else {
-            ui.strong(format!("{} short zones", bar.count));
+            ui.strong(trf!("{} short zones", "{} kurze Zonen", bar.count));
             if is_moment(bar) {
-                ui.label("All at the same moment, too short to measure");
+                ui.label(tr!(
+                    "All at the same moment, too short to measure",
+                    "Alle im selben Moment, zu kurz zum Messen"
+                ));
             } else {
-                ui.label(format!("Together {}", duration(bar.range.duration())));
-                ui.label("Double-click to zoom in");
+                ui.label(trf!(
+                    "Together {}",
+                    "Zusammen {}",
+                    duration(bar.range.duration())
+                ));
+                ui.label(tr!("Double-click to zoom in", "Doppelklick zoomt heran"));
             }
         }
     });

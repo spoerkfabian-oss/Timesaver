@@ -1,29 +1,45 @@
 //! The book that explains the program: chapters on the left, short texts with pictures on the right.
 
 mod chapters;
+mod chapters_de;
 mod pictures;
 
 use egui::{Align, Grid, Key, Label, Layout, Modifiers, RichText, ScrollArea, Ui};
 
-use self::chapters::{Block, CHAPTERS, Try};
+use self::chapters::{Block, Chapter, Try};
 use super::look;
+use crate::language::{tr, trf};
 use crate::state::{Action, State};
 
 const LIST_WIDTH: f32 = 170.0;
 /// Longer lines are tiring to read.
 const TEXT_WIDTH: f32 = 600.0;
 
+/// The chapters in the language of the window.
+fn chapters() -> &'static [Chapter] {
+    tr!(chapters::CHAPTERS, chapters_de::CHAPTERS)
+}
+
 pub(super) fn show(chapter: usize, state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let Some(open) = CHAPTERS.get(chapter) else {
+    let Some(open) = chapters().get(chapter) else {
         return;
     };
     let area = look::top_area(ui).outer_margin(0.0);
     area.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         ui.horizontal(|ui| {
-            ui.strong("Learn Timesaver");
-            ui.weak(format!("Chapter {} of {}", chapter + 1, CHAPTERS.len()));
-            if ui.button("Close").on_hover_text("Esc key").clicked() {
+            ui.strong(tr!("Learn Timesaver", "Timesaver lernen"));
+            ui.weak(trf!(
+                "Chapter {} of {}",
+                "Kapitel {} von {}",
+                chapter + 1,
+                chapters().len()
+            ));
+            if ui
+                .button(tr!("Close", "Schließen"))
+                .on_hover_text(tr!("Esc key", "Taste Esc"))
+                .clicked()
+            {
                 actions.push(Action::Read(None));
             }
         });
@@ -37,7 +53,7 @@ pub(super) fn show(chapter: usize, state: &State, ui: &mut Ui, actions: &mut Vec
                 .show(ui, |ui| {
                     ui.with_layout(down, |ui| {
                         ui.set_width(LIST_WIDTH);
-                        for (position, one) in CHAPTERS.iter().enumerate() {
+                        for (position, one) in chapters().iter().enumerate() {
                             let title = format!("{}  {}", position + 1, one.title);
                             if ui.selectable_label(position == chapter, title).clicked() {
                                 actions.push(Action::Read(Some(position)));
@@ -106,11 +122,23 @@ fn draw(block: &Block, state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         Block::Picture(picture) => pictures::draw(picture, ui),
         Block::Try(what) => {
             let (text, action) = match what {
-                Try::Demo => ("Show me the demo", Action::LoadDemo),
+                Try::Demo => (
+                    tr!("Show me the demo", "Zeig mir die Demo"),
+                    Action::LoadDemo,
+                ),
                 // Starting again would throw away what is being recorded.
-                Try::Live if state.live.is_some() => ("Back to the program", Action::Read(None)),
-                Try::Live => ("Watch a program now", Action::StartLive),
-                Try::Recordings => ("Look for recordings", Action::OpenRecordings),
+                Try::Live if state.live.is_some() => (
+                    tr!("Back to the program", "Zurück zum Programm"),
+                    Action::Read(None),
+                ),
+                Try::Live => (
+                    tr!("Watch a program now", "Jetzt einem Programm zusehen"),
+                    Action::StartLive,
+                ),
+                Try::Recordings => (
+                    tr!("Look for recordings", "Nach Aufnahmen sehen"),
+                    Action::OpenRecordings,
+                ),
             };
             if ui.button(text).clicked() {
                 actions.push(action);
@@ -131,9 +159,12 @@ fn point(sign: &str, text: &str, ui: &mut Ui) {
 fn turn(chapter: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         let before = chapter.checked_sub(1);
-        for (word, position) in [("Back", before), ("Next", chapter.checked_add(1))] {
+        for (word, position) in [
+            (tr!("Back", "Zurück"), before),
+            (tr!("Next", "Weiter"), chapter.checked_add(1)),
+        ] {
             let Some(position) = position else { continue };
-            if let Some(one) = CHAPTERS.get(position)
+            if let Some(one) = chapters().get(position)
                 && ui.button(format!("{word}: {}", one.title)).clicked()
             {
                 actions.push(Action::Read(Some(position)));
@@ -147,7 +178,7 @@ pub(super) fn keys(chapter: usize, ui: &Ui, actions: &mut Vec<Action>) {
     let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
     if pressed(Key::Escape) {
         actions.push(Action::Read(None));
-    } else if pressed(Key::ArrowRight) && chapter + 1 < CHAPTERS.len() {
+    } else if pressed(Key::ArrowRight) && chapter + 1 < chapters().len() {
         actions.push(Action::Read(Some(chapter + 1)));
     } else if pressed(Key::ArrowLeft) && chapter > 0 {
         actions.push(Action::Read(Some(chapter - 1)));
@@ -191,20 +222,40 @@ mod tests {
             include_str!("settings.rs"),
         ];
         let mut count = 0;
-        for text in CHAPTERS.iter().flat_map(|chapter| texts(chapter.blocks)) {
+        let all = chapters::CHAPTERS.iter().chain(chapters_de::CHAPTERS);
+        for text in all.flat_map(|chapter| texts(chapter.blocks)) {
             for name in text.split('"').skip(1).step_by(2) {
                 let found = SOURCES.iter().any(|source| {
                     // The tests at the end of a file prove nothing.
                     let source = source.split("#[cfg(test)]").next().unwrap_or("");
                     source.contains(&format!("\"{name}\""))
                         // With a number behind it.
-                        || source.contains(&format!("\"{name} ("))
+                        || source.contains(&format!("\"{name} ({{"))
                 });
                 assert!(found, "there is no \"{name}\"");
                 count += 1;
             }
         }
-        assert!(count > 20);
+        assert!(count > 40);
+    }
+
+    #[test]
+    fn the_german_book_has_the_same_parts() {
+        let parts = |chapter: &Chapter| -> Vec<_> {
+            let part = |block: &Block| match block {
+                Block::Text(_) => ("text", 1),
+                Block::Title(_) => ("title", 1),
+                Block::Steps(list) => ("steps", list.len()),
+                Block::Points(list) => ("points", list.len()),
+                Block::Table(rows) => ("table", rows.len()),
+                Block::Code(code) => ("code", code.lines().count()),
+                Block::Picture(_) => ("picture", 1),
+                Block::Try(_) => ("try", 1),
+            };
+            chapter.blocks.iter().map(part).collect()
+        };
+        let all = |book: &[Chapter]| book.iter().map(parts).collect::<Vec<_>>();
+        assert_eq!(all(chapters_de::CHAPTERS), all(chapters::CHAPTERS));
     }
 
     #[test]
@@ -246,7 +297,7 @@ mod tests {
     fn a_running_recording_survives_the_book() {
         let mut program = Headless::new(vec2(1280.0, 720.0), 1.0);
         program.app.state = crate::state::tests::with_live();
-        let live = CHAPTERS
+        let live = chapters()
             .iter()
             .position(|chapter| chapter.title == "Watch a program live");
         assert!(program.app.state.apply(Action::Read(live)).is_none());
@@ -268,7 +319,7 @@ mod tests {
         for size in [vec2(640.0, 400.0), vec2(1280.0, 720.0)] {
             let mut program = Headless::new(size, 1.0);
             program.key(Modifiers::NONE, Key::F1);
-            for (position, chapter) in CHAPTERS.iter().enumerate() {
+            for (position, chapter) in chapters().iter().enumerate() {
                 assert_eq!(program.app.state.book, Some(position));
                 let mut above = 0.0;
                 for block in chapter.blocks {
@@ -285,7 +336,7 @@ mod tests {
                 program.key(Modifiers::NONE, Key::ArrowRight);
             }
             // There is nothing after the last one.
-            assert_eq!(program.app.state.book, Some(CHAPTERS.len() - 1));
+            assert_eq!(program.app.state.book, Some(chapters().len() - 1));
         }
     }
 }

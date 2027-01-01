@@ -5,6 +5,7 @@ use egui::{Align, Button, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use super::look;
 use super::tables::{ROW_HEIGHT, TIME_WIDTH, add_row, cell, header, split_right};
 use crate::format::size;
+use crate::language::{tr, trf};
 use crate::recordings::{Entry, Reason};
 use crate::state::{Action, Recordings};
 
@@ -13,21 +14,30 @@ pub(super) fn show(page: &Recordings, ui: &mut Ui, actions: &mut Vec<Action>) {
     area.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         ui.horizontal(|ui| {
-            ui.strong("Recordings");
-            ui.weak("The last seconds before a program crashed, and the worst stutters.");
-            if ui.button("Close").on_hover_text("Esc key").clicked() {
+            ui.strong(tr!("Recordings", "Aufnahmen"));
+            ui.weak(tr!(
+                "The last seconds before a program crashed, and the worst stutters.",
+                "Die letzten Sekunden vor einem Absturz und die schlimmsten Ruckler."
+            ));
+            if ui
+                .button(tr!("Close", "Schließen"))
+                .on_hover_text(tr!("Esc key", "Taste Esc"))
+                .clicked()
+            {
                 actions.push(Action::CloseRecordings);
             }
         });
         match &page.list {
             None => {
-                ui.weak("Looking…");
+                ui.weak(tr!("Looking…", "Wird gesucht …"));
             }
             Some(list) if list.is_empty() => {
-                ui.weak(
+                ui.weak(tr!(
                     "There are none: no program with crash memory has crashed, and none has \
-                     stuttered while it was measured in the background.",
-                );
+                         stuttered while it was measured in the background.",
+                    "Es gibt keine: Kein Programm mit Absturz-Gedächtnis ist abgestürzt, und \
+                         keines hat geruckelt, während es im Hintergrund gemessen wurde."
+                ));
             }
             Some(list) => table(list, page.asking, ui, actions),
         }
@@ -37,14 +47,16 @@ pub(super) fn show(page: &Recordings, ui: &mut Ui, actions: &mut Vec<Action>) {
 fn table(list: &[Entry], asking: Option<usize>, ui: &mut Ui, actions: &mut Vec<Action>) {
     if let Some(entry) = asking.and_then(|position| list.get(position)) {
         ui.horizontal(|ui| {
-            ui.label(format!(
+            ui.label(trf!(
                 "Delete the recording of {} ({})?",
-                entry.program, entry.age
+                "Die Aufnahme von {} löschen ({})?",
+                entry.program,
+                entry.age
             ));
-            if ui.button("Delete it").clicked() {
+            if ui.button(tr!("Delete it", "Löschen")).clicked() {
                 actions.push(Action::DeleteRecording);
             }
-            if ui.button("Keep it").clicked() {
+            if ui.button(tr!("Keep it", "Behalten")).clicked() {
                 actions.push(Action::AskDelete(None));
             }
         });
@@ -54,10 +66,36 @@ fn table(list: &[Entry], asking: Option<usize>, ui: &mut Ui, actions: &mut Vec<A
     let columns = Columns::new(row);
     let (left, right) = (Align::Min, Align::Max);
     for (rect, align, title, help) in [
-        (columns.program, left, "Program", "Click a row to see it"),
-        (columns.reason, left, "Why", "Why there is a recording"),
-        (columns.age, left, "When", "When the program wrote it"),
-        (columns.size, right, "Size", "How much space it takes"),
+        (
+            columns.program,
+            left,
+            tr!("Program", "Programm"),
+            tr!(
+                "Click a row to see it",
+                "Klicke auf eine Zeile, um sie zu sehen"
+            ),
+        ),
+        (
+            columns.reason,
+            left,
+            tr!("Why", "Warum"),
+            tr!("Why there is a recording", "Warum es eine Aufnahme gibt"),
+        ),
+        (
+            columns.age,
+            left,
+            tr!("When", "Wann"),
+            tr!(
+                "When the program wrote it",
+                "Wann das Programm sie geschrieben hat"
+            ),
+        ),
+        (
+            columns.size,
+            right,
+            tr!("Size", "Größe"),
+            tr!("How much space it takes", "Wie viel Platz sie braucht"),
+        ),
     ] {
         header(ui, rect, align, title, help);
     }
@@ -89,12 +127,15 @@ fn row_of(position: usize, entry: &Entry, ui: &mut Ui, actions: &mut Vec<Action>
     let stutter;
     let (reason, color) = match entry.reason {
         Reason::Stutter(milliseconds) => {
-            stutter = format!("Stuttered, {milliseconds} ms");
+            stutter = trf!("Stuttered, {milliseconds} ms", "Ruckler, {milliseconds} ms");
             (&*stutter, look::colors(ui).bad)
         }
-        Reason::Running => ("Still running", look::colors(ui).good),
-        Reason::Saved => ("Kept by the program", normal),
-        Reason::Crash => ("Crashed or was killed", look::colors(ui).bad),
+        Reason::Running => (tr!("Still running", "Läuft noch"), look::colors(ui).good),
+        Reason::Saved => (tr!("Kept by the program", "Vom Programm behalten"), normal),
+        Reason::Crash => (
+            tr!("Crashed or was killed", "Abgestürzt oder abgebrochen"),
+            look::colors(ui).bad,
+        ),
     };
     let size = size(entry.bytes());
     response.widget_info(|| {
@@ -112,7 +153,7 @@ fn row_of(position: usize, entry: &Entry, ui: &mut Ui, actions: &mut Vec<Action>
         cell(ui, rect, align, text, color);
     }
     let deletable = entry.reason != Reason::Running;
-    let button = Button::new("Delete").small();
+    let button = Button::new(tr!("Delete", "Löschen…")).small();
     let button = ui.add_enabled_ui(deletable, |ui| ui.put(columns.delete, button));
     if button.inner.clicked() {
         actions.push(Action::AskDelete(Some(position)));

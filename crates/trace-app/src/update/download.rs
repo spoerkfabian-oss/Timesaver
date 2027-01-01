@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
 use super::{Installation, Offer, Package, compare};
+use crate::language::{problem, tr};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// For the short answer about the newest release.
@@ -54,13 +55,16 @@ fn agent(url: &str) -> ureq::Agent {
 impl Installation {
     /// Looks for a newer build.
     pub(crate) fn check(&self) -> Result<Option<Offer>, String> {
-        let current = self
-            .build
-            .ok_or("this copy was built by hand and has no build number")?;
-        let kind = self
-            .kind
-            .ok_or("this copy cannot update itself; only installed .deb and .rpm packages can")?;
-        let json = self.ask().map_err(|error| format!("{error:#}"))?;
+        let current = self.build.ok_or(tr!(
+            "this copy was built by hand and has no build number",
+            "diese Kopie wurde von Hand gebaut und hat keine Build-Nummer"
+        ))?;
+        let kind = self.kind.ok_or(tr!(
+            "this copy cannot update itself; only installed .deb and .rpm packages can",
+            "diese Kopie kann sich nicht selbst aktualisieren; das können nur installierte \
+                 .deb- und .rpm-Pakete"
+        ))?;
+        let json = self.ask().map_err(|error| problem(&error))?;
         compare(&json, current, kind)
     }
 
@@ -74,15 +78,29 @@ impl Installation {
             .call();
         let mut answer = match answer {
             Ok(answer) => answer,
-            Err(ureq::Error::StatusCode(404)) => bail!("nothing has been published yet"),
+            Err(ureq::Error::StatusCode(404)) => bail!(tr!(
+                "nothing has been published yet",
+                "es wurde noch nichts veröffentlicht"
+            )),
             Err(ureq::Error::StatusCode(403 | 429)) => {
-                bail!("GitHub was asked too often from this network; try again in an hour")
+                bail!(tr!(
+                    "GitHub was asked too often from this network; try again in an hour",
+                    "GitHub wurde aus diesem Netz zu oft gefragt; versuche es in einer Stunde noch \
+                     einmal"
+                ))
             }
-            Err(error) => return Err(error).context("GitHub could not be reached"),
+            Err(error) => {
+                return Err(error).context(tr!(
+                    "GitHub could not be reached",
+                    "GitHub war nicht erreichbar"
+                ));
+            }
         };
         let body = answer.body_mut().with_config().limit(MAX_ANSWER);
-        body.read_to_string()
-            .context("the answer of GitHub could not be read")
+        body.read_to_string().context(tr!(
+            "the answer of GitHub could not be read",
+            "die Antwort von GitHub war nicht lesbar"
+        ))
     }
 
     /// Downloads and checks the file of an offer. Calls `wake` when there is progress to show.
@@ -94,15 +112,22 @@ impl Installation {
     ) -> Result<Package> {
         let folder = self.private_work_folder()?;
         let folder = folder.join(format!("build-{}", offer.build));
-        fs::create_dir_all(&folder).context("the download could not be saved")?;
+        fs::create_dir_all(&folder).context(tr!(
+            "the download could not be saved",
+            "das Geladene ließ sich nicht speichern"
+        ))?;
         // Another window may download too, and a cancelled download may still wait for the network.
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let part = folder.join(format!("{}-{number}.part", std::process::id()));
         let result = fetch(&self.newest, offer, &part, progress, wake);
         let file = folder.join(offer.kind.file_name());
-        let result = result
-            .and_then(|()| fs::rename(&part, &file).context("the download could not be saved"));
+        let result = result.and_then(|()| {
+            fs::rename(&part, &file).context(tr!(
+                "the download could not be saved",
+                "das Geladene ließ sich nicht speichern"
+            ))
+        });
         if let Err(error) = result {
             // It may not exist.
             let _ = fs::remove_file(&part);
@@ -122,23 +147,31 @@ fn fetch(
     progress: &Progress,
     wake: &dyn Fn(),
 ) -> Result<()> {
-    const BROKEN: &str = "the download broke off";
-    const UNSAVED: &str = "the download could not be saved; is the disk full?";
-    let answer = agent(newest).get(&offer.url).call().context(BROKEN)?;
+    let broken = || tr!("the download broke off", "das Laden brach ab");
+    let unsaved = || {
+        tr!(
+            "the download could not be saved; is the disk full?",
+            "das Geladene ließ sich nicht speichern; ist der Datenträger voll?",
+        )
+    };
+    let answer = agent(newest).get(&offer.url).call().with_context(broken)?;
     // One byte more shows that the file is too long.
     let mut input = answer.into_body().into_reader().take(offer.size + 1);
-    let mut file = File::create(path).context(UNSAVED)?;
+    let mut file = File::create(path).with_context(unsaved)?;
     let mut hash = Sha256::new();
     let mut block = vec![0; BLOCK];
     let (mut done, mut shown) = (0, 0);
     loop {
-        ensure!(!progress.cancelled(), "it was cancelled");
-        let count = input.read(&mut block).context(BROKEN)?;
+        ensure!(
+            !progress.cancelled(),
+            tr!("it was cancelled", "es wurde abgebrochen")
+        );
+        let count = input.read(&mut block).with_context(broken)?;
         if count == 0 {
             break;
         }
         hash.update(&block[..count]);
-        file.write_all(&block[..count]).context(UNSAVED)?;
+        file.write_all(&block[..count]).with_context(unsaved)?;
         done += count as u64;
         progress.done.store(done, Ordering::Relaxed);
         if (done - shown) * 100 > offer.size {
@@ -146,7 +179,7 @@ fn fetch(
             wake();
         }
     }
-    file.sync_all().context(UNSAVED)?;
+    file.sync_all().with_context(unsaved)?;
     let found: String = hash
         .finalize()
         .iter()
@@ -154,7 +187,10 @@ fn fetch(
         .collect();
     ensure!(
         done == offer.size && found == offer.sha256,
-        "the downloaded file is damaged (its checksum is wrong)"
+        tr!(
+            "the downloaded file is damaged (its checksum is wrong)",
+            "die geladene Datei ist beschädigt (ihre Prüfsumme stimmt nicht)"
+        )
     );
     Ok(())
 }

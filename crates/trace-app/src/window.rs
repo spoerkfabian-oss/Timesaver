@@ -9,6 +9,7 @@ use egui::vec2;
 use crate::app::App;
 use crate::args::DEFAULT_PORT;
 use crate::collect;
+use crate::language::tr;
 use crate::loading::Dialogs;
 use crate::settings;
 use crate::signals::Signals;
@@ -87,23 +88,23 @@ fn icon() -> Result<egui::IconData> {
 
 fn pick_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter("Traces", &["trace"])
-        .add_filter("All files", &["*"])
+        .add_filter(tr!("Traces", "Aufnahmen"), &["trace"])
+        .add_filter(tr!("All files", "Alle Dateien"), &["*"])
         .pick_file()
 }
 
 fn pick_save() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter("Traces", &["trace"])
-        .set_file_name("recording.trace")
+        .add_filter(tr!("Traces", "Aufnahmen"), &["trace"])
+        .set_file_name(tr!("recording.trace", "Aufnahme.trace"))
         .save_file()
         .map(|path| with_ending(path, "trace", Path::exists))
 }
 
 fn pick_list() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter("Tables", &["csv"])
-        .set_file_name("markers.csv")
+        .add_filter(tr!("Tables", "Tabellen"), &["csv"])
+        .set_file_name(tr!("markers.csv", "Marken.csv"))
         .save_file()
         .map(|path| with_ending(path, "csv", Path::exists))
 }
