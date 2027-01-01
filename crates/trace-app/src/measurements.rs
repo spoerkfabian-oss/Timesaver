@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -63,8 +63,9 @@ impl End {
     }
 }
 
-/// Everything about one run as a line of the file.
-pub(crate) fn line(run: &RunSummary, started: SystemTime, end: End) -> Value {
+/// Everything about one run as a line of the file. `connected` is how long the program was
+/// connected, which is longer than `run` if it did not measure anything at its end.
+pub(crate) fn line(run: &RunSummary, started: SystemTime, connected: Duration, end: End) -> Value {
     let program = run.program.as_ref();
     let frames = run.series.iter().take(MAX_SERIES).map(|series| {
         let worst = series.worst.iter().map(|frame| {
@@ -95,12 +96,20 @@ pub(crate) fn line(run: &RunSummary, started: SystemTime, end: End) -> Value {
             "longest_ms": ms(zone.longest),
         })
     });
+    // At a normal end nothing was going on, and during a run it changes all the time.
+    let open = run.open.iter().filter(|_| end == End::Sudden);
+    let open = open.map(|one| {
+        let zones = one.zones.iter().map(|name| clean(name));
+        json!({"thread": clean(&one.thread), "zones": zones.collect::<Vec<_>>()})
+    });
     json!({
         "program": program.map_or_else(String::new, |program| clean(&program.name)),
         "build": program.map_or_else(String::new, |program| clean(&program.build)),
         "started": utc(started),
         "seconds": seconds(run.length),
+        "connected_seconds": seconds(u64::try_from(connected.as_nanos()).unwrap_or(u64::MAX)),
         "end": end.name(),
+        "open": open.collect::<Vec<_>>(),
         "lost_events": run.dropped,
         "frames": frames.collect::<Vec<_>>(),
         "zones": zones.collect::<Vec<_>>(),
@@ -268,8 +277,13 @@ impl Measurements {
             );
         }
         for run in sudden {
-            let (start, seconds) = (text(&run["started"]), number(&run["seconds"]));
+            let (start, seconds) = (text(&run["started"]), lasted(run));
             let _ = writeln!(out, "- started {start}, ended after {seconds:.1} s");
+            for open in list(&run["open"]) {
+                let zones: Vec<_> = list(&open["zones"]).iter().map(text).collect();
+                let thread = text(&open["thread"]);
+                let _ = writeln!(out, "  - {thread} was doing: {}", zones.join(" > "));
+            }
         }
         let is_wanted = |file: &stutters::StutterFile| {
             file.program.as_ref().map_or("", |program| &*program.name) == name
@@ -287,6 +301,11 @@ impl Measurements {
 
 fn number(value: &Value) -> f64 {
     value.as_f64().unwrap_or_default()
+}
+
+/// How many seconds a run took. Older lines only know the time up to the last event.
+fn lasted(run: &Value) -> f64 {
+    number(&run["connected_seconds"]).max(number(&run["seconds"]))
 }
 
 fn text(value: &Value) -> &str {
@@ -378,7 +397,7 @@ fn program(out: &mut String, name: &str, build: &str, runs: &[&Value]) {
         build if build.starts_with("build") => format!(", {build}"),
         build => format!(", build {build}"),
     };
-    let minutes = runs.iter().map(|run| number(&run["seconds"])).sum::<f64>() / 60.0;
+    let minutes = runs.iter().map(|run| lasted(run)).sum::<f64>() / 60.0;
     let sudden = runs.iter().filter(|run| run["end"] == End::Sudden.name());
     let lost: f64 = runs.iter().map(|run| number(&run["lost_events"])).sum();
     let last = runs.last().map_or("", |run| text(&run["started"]));
@@ -483,13 +502,15 @@ fn program(out: &mut String, name: &str, build: &str, runs: &[&Value]) {
 mod tests {
     use std::time::Duration;
 
-    use trace_core::measure::{SeriesSummary, WorstFrame, ZoneSummary};
+    use trace_core::measure::{OpenZones, SeriesSummary, WorstFrame, ZoneSummary};
     use trace_format::Program;
 
     use super::*;
     use crate::output::tests::Folder;
 
     const MS: u64 = 1_000_000;
+    /// A bit longer than the time that was measured.
+    const CONNECTED: Duration = Duration::from_millis(1_802_500);
 
     fn run(program: &str, build: &str, work: u64) -> RunSummary {
         let durations = |ms: u64| Durations {
@@ -524,6 +545,10 @@ mod tests {
                 count: 100,
                 longest: 5 * MS,
             }],
+            open: vec![OpenZones {
+                thread: "Work".to_owned(),
+                zones: vec!["Install".to_owned(), "Down|load".to_owned()],
+            }],
             dropped: 7,
         }
     }
@@ -550,19 +575,28 @@ mod tests {
     fn a_report_is_about_one_program_and_its_newest_build() {
         let folder = Folder::new("measured-report");
         let mut file = Measurements::open(&folder.0);
-        file.add(line(&run("Game", "7", 2), at(0), End::Sudden));
-        file.add(line(&run("Game", "8", 2), at(60), End::Clean));
-        file.add(line(&run("Other", "1", 2), at(60), End::Sudden));
+        file.add(line(&run("Game", "7", 2), at(0), CONNECTED, End::Sudden));
+        file.add(line(&run("Game", "8", 2), at(60), CONNECTED, End::Clean));
+        file.add(line(&run("Other", "1", 2), at(60), CONNECTED, End::Sudden));
         let report = file.report("Game", &[], at(120));
         assert!(report.contains("## Game, build 8"), "{report}");
         for other in ["Other", "build 7", "## Ended suddenly", "## Recordings"] {
             assert!(!report.contains(other), "{other}: {report}");
         }
         assert!(stutters::tests::leave(&folder.0, "8", 85, at(0)));
-        let running = line(&run("Game", "8", 2), at(90), End::Sudden);
+        let running = line(&run("Game", "8", 2), at(90), CONNECTED, End::Sudden);
         let report = file.report("Game", std::slice::from_ref(&running), at(120));
-        let end = "- started 1970-01-01T00:01:30Z, ended after 1800.0 s";
+        let end = "- started 1970-01-01T00:01:30Z, ended after 1802.5 s\n  \
+                   - Work was doing: Install > Down/load\n";
         assert!(report.contains(end), "{report}");
+        // A line from before there was anything else than "seconds".
+        let mut older = running.clone();
+        for field in ["connected_seconds", "open"] {
+            older.as_object_mut().unwrap().remove(field);
+        }
+        let report = file.report("Game", &[older], at(120));
+        assert!(report.contains("ended after 1800.0 s\n"), "{report}");
+        assert!(!report.contains("was doing"), "{report}");
         // That one is of "My: Game".
         assert!(!report.contains("-85ms-"), "{report}");
         let other = file.report("Nobody", &[], at(120));
@@ -582,8 +616,8 @@ mod tests {
         let name = "\n- My__Game-stutter-1970-01-01_00-00-00-UTC-85ms-8.5x.trace\n";
         assert!(text("summary.md").contains(name));
 
-        file.add(line(&run("Game", "7", 2), at(0), End::Sudden));
-        let running = line(&run("Game", "7", 4), at(60), End::Running);
+        file.add(line(&run("Game", "7", 2), at(0), CONNECTED, End::Sudden));
+        let running = line(&run("Game", "7", 4), at(60), CONNECTED, End::Running);
         file.write(&[running], at(120)).unwrap();
         assert_eq!(text("measurements.jsonl").lines().count(), 2);
 
@@ -595,11 +629,11 @@ mod tests {
         assert_eq!(again.ended[0]["zones"][0]["name"], "Reverb/ ");
 
         // An older build is left out of the short text.
-        again.add(line(&run("Synth", "1", 1), at(200), End::Clean));
-        again.add(line(&run("Synth", "2", 3), at(300), End::Clean));
+        again.add(line(&run("Synth", "1", 1), at(200), CONNECTED, End::Clean));
+        again.add(line(&run("Synth", "2", 3), at(300), CONNECTED, End::Clean));
         again.write(&[], at(400)).unwrap();
         let summary = text("summary.md");
-        let game = summary.find("## Game, build 7\n\n2 run(s), 60.0 minutes, 1 ended suddenly");
+        let game = summary.find("## Game, build 7\n\n2 run(s), 60.1 minutes, 1 ended suddenly");
         let synth = summary.find("## Synth, build 2\n\n1 run(s)");
         assert!(synth.unwrap() < game.unwrap(), "{summary}");
         assert!(!summary.contains("build 1"), "{summary}");
@@ -621,9 +655,9 @@ mod tests {
         // Without zones, there is no work.
         let mut newest = run("Game", "8", 2);
         newest.series[0].work = None;
-        file.add(line(&newest, at(200), End::Clean));
-        file.add(line(&run("Synth", "1", 2), at(100), End::Clean));
-        let running = line(&run("Game", "7", 2), at(0), End::Running);
+        file.add(line(&newest, at(200), CONNECTED, End::Clean));
+        file.add(line(&run("Synth", "1", 2), at(100), CONNECTED, End::Clean));
+        let running = line(&run("Game", "7", 2), at(0), CONNECTED, End::Running);
         file.write(&[running], at(300)).unwrap();
         let summary = fs::read_to_string(folder.0.join("summary.md")).unwrap();
         let game = summary.find("## Game, build 8\n\n1 run(s)").unwrap();
@@ -644,7 +678,12 @@ mod tests {
         let mut file = Measurements::open(&folder.0);
         assert!(file.ended.is_empty());
         for number in 0..MAX_RUNS + 10 {
-            file.add(line(&run("Game", "7", 2), at(number as u64), End::Clean));
+            file.add(line(
+                &run("Game", "7", 2),
+                at(number as u64),
+                CONNECTED,
+                End::Clean,
+            ));
         }
         file.write(&[], at(0)).unwrap();
         let kept = Measurements::open(&folder.0).ended;
@@ -654,7 +693,7 @@ mod tests {
         let mut large = run("Game", "7", 2);
         large.zones = vec![large.zones[0].clone(); 200];
         for _ in 0..MAX_RUNS {
-            file.add(line(&large, at(0), End::Clean));
+            file.add(line(&large, at(0), CONNECTED, End::Clean));
         }
         file.write(&[], at(0)).unwrap();
         assert!(fs::metadata(&path).unwrap().len() <= MAX_BYTES as u64);

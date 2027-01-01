@@ -44,6 +44,7 @@ impl App {
         let is_on = self.state.measuring == Some(true) && self.state.settings.measure_itself;
         let wanted = is_on && self.state.live.is_none();
         self.own.agree(wanted);
+        self.loader.workers = self.own.workers();
         self.picture(ui, cpu_seconds);
         if let Some(seconds) = cpu_seconds {
             counter!("Whole picture ms", f64::from(seconds) * 1e3);

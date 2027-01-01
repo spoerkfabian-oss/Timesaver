@@ -19,7 +19,8 @@ They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` o
 - `summary.md`: the newest build of every program, to paste into a chat.
 - `NAME-stutter-DATE_TIME-UTC-85ms-5.2x.trace`: a short recording of one of the worst stutters, see below. The
   `.markers.csv` next to it marks the place.
-- `reports/Program-NAME.md`: a report about the newest build of a program, written after each new stutter or sudden end.
+- `reports/Program-NAME.md`: a report about the newest build of a program, written after each new stutter or sudden end. A sudden
+  end names the steps that were still going on.
 - `reports/sent.json`: what was sent when, and the last error.
 - `collect.off`: while this file exists, nothing is measured. The switches in Timesaver ("Settings") and Creative Hub
   create and delete it, and the one who creates it also calls `--collect-stop`.
@@ -44,6 +45,8 @@ Fields may be added, but never change their meaning. Times ending in `_ms` are m
 | `program`, `build` | what the program calls itself; empty if it does not tell |
 | `started` | when it connected, UTC. A program that comes back from the live view begins a new line |
 | `seconds` | from the first to the last event |
+| `connected_seconds` | how long the program was connected. Longer than `seconds` if nothing was measured at the end, for example because the program draws only when something changes. Missing in lines before 2027 |
+| `open` | after a sudden end, the zones that had begun and not ended, per `thread`: `zones`, outermost first. At most 20 threads, the step that began last first, and of very deep ones the first and the last steps with `…` between. Steps that began before the measuring was connected are missing. What happened in the last moment (up to about 0.25 s) may be missing. Missing in lines before 2027 |
 | `end` | `running`, `clean`, `sudden` (crash or killed), `damaged`, `live_view` (a live view took over), `measuring_stopped`, `unknown` (the collector itself was killed) |
 | `lost_events` | events lost because a buffer of the program was full |
 | `frames` | per thread and series: `thread`, `series`, `count`, `time_ms`, `work_ms`, `worst` |

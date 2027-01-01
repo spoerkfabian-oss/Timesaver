@@ -102,6 +102,9 @@
   without a keyring.
 - 2026-12-31: A measured program starts the measuring itself, only from the folders of the installers: a folder that is
   written down somewhere could be changed to start another program.
+- 2027-01-01: Reports of a crash tell how long the program was connected, not when it last measured something, and the
+  zones that were still open. Both are new fields; the old ones keep their meaning. Of Timesaver itself, work from before
+  the first picture, such as opening a file from the command line, is not recorded.
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.
@@ -160,6 +163,6 @@
   Recordings of stutters: the owner wanted the files to be easy to get, and the measuring to begin with Timesaver or a
   program, not with the computer. The name of a file has everything that decides which ones stay, so there is no second
   list. The first 100 frames do not count.
-  Timesaver measures itself only if the user switches it on, because the owner wants that. Only the thread of the window
-  is recorded; the time of the graphics driver is a counter. It pauses while its own live view runs, which would
+  Timesaver measures itself only if the user switches it on, because the owner wants that. Since 2027-01-01 slow
+  work (opening, saving, updating) is recorded too, not only the thread of the window; the time of the graphics driver is a counter. It pauses while its own live view runs, which would
   otherwise watch itself.

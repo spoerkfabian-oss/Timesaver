@@ -93,7 +93,8 @@ starts the measuring, if Timesaver is installed. Nothing starts with the compute
 - **Stutters**: the seconds around the five worst ones of each program are kept. Click "Recordings" and then a row with
   "Stuttered"; a marker shows the place. "Compare", "Top 10" and the rest work as always.
 - **Numbers**: `summary.md` in the folder of the recordings is a short text to paste into a chat.
-- **Reports**: after a stutter or a crash, a text about the program is in the folder `reports` next to them.
+- **Reports**: after a stutter or a crash, a text about the program is in the folder `reports` next to them. After a crash it also
+  says what the program was doing, for example "Work was doing: Install > Download".
 - **Off**: "Settings", "Measuring in the background".
 - **Timesaver itself**: is only measured if you switch it on there, and not while "Live" runs.
 
