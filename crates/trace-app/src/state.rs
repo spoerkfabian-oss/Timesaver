@@ -2125,6 +2125,8 @@ pub(crate) mod tests {
         act(&mut state, Action::SetLimit(0, Some(5)));
         assert_eq!(of_program(&mut state, "Sound"), Some(3));
         assert_eq!(of_program(&mut state, " Game "), Some(5));
+        let shown = state.document.as_ref().unwrap();
+        assert!(state.limits.is_everywhere(shown, 0));
         // Removing one must not bring back the other.
         act(&mut state, Action::SetLimit(0, None));
         assert_eq!(of_program(&mut state, "Game"), None);

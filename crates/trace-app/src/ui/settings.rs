@@ -336,7 +336,7 @@ fn limits(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.weak("There are none. Set one on the page \"Limit\" of a recording; it is kept here.");
         return;
     }
-    ui.weak("They count for every recording of the program.");
+    ui.weak("They count for every recording of the program that is named.");
     for (frames, limit) in state.limits.all() {
         let name = frames.title();
         ui.horizontal(|ui| {

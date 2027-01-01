@@ -55,7 +55,11 @@ pub(super) fn show(state: &State, document: &Document, ui: &mut Ui, actions: &mu
             let limit = (milliseconds * NS_PER_MS).round() as u64;
             actions.push(Action::SetLimit(series, Some(limit)));
         }
-        if ui.button("Remove limit").clicked() {
+        let mut remove = ui.button("Remove limit");
+        if state.limits.is_everywhere(document, series) {
+            remove = remove.on_hover_text("Also removes the one for all programs");
+        }
+        if remove.clicked() {
             actions.push(Action::SetLimit(series, None));
         }
         let all = frames.frames().len();

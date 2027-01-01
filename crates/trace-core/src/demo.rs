@@ -6,8 +6,8 @@
 use std::io::Write;
 
 use trace_format::{
-    Color, Compression, Event, EventKind, StringDef, StringId, ThreadDef, ThreadId, Timestamp,
-    TraceWriter, WriteError,
+    Color, Compression, Event, EventKind, Program, StringDef, StringId, ThreadDef, ThreadId,
+    Timestamp, TraceWriter, WriteError,
 };
 
 /// The most frames a demo can have (ten minutes).
@@ -203,6 +203,10 @@ pub fn write_demo<W: Write>(output: W, config: DemoConfig) -> Result<W, WriteErr
         ("Audio Thread", audio),
     ];
     let mut writer = TraceWriter::new(output, Compression::Lz4)?;
+    writer.write_program(&Program {
+        name: "Demo".to_owned(),
+        build: String::new(),
+    })?;
     writer.write_strings(&name_table())?;
     let mut end = 0;
     for (id, (name, track)) in (0..).map(ThreadId).zip(tracks) {

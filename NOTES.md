@@ -132,6 +132,7 @@
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
 - A session that ends within milliseconds of connecting can leave the viewer a connection without data. The window
   ignores it; `trace-app live --once` then ends with an empty result.
+- A version up to `build-28` that saves its settings forgets the limits of single programs, because it does not know them.
 - The live view in the window keeps at most 10 million events, to protect the memory. A busy program fills that within
   minutes; then the older half is forgotten. "Save…" only has what is left.
 - The save dialog of the system has not been tried on a real computer yet, only a made-up one in tests.

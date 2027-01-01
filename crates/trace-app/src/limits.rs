@@ -104,6 +104,12 @@ impl Limits {
         limit.or_else(|| self.all.get(&frames.anywhere())).copied()
     }
 
+    /// Whether there is a limit for these frames in all programs.
+    pub(crate) fn is_everywhere(&self, document: &Document, series: usize) -> bool {
+        let frames = Frames::of(document, series);
+        frames.is_some_and(|frames| self.all.contains_key(&frames.anywhere()))
+    }
+
     /// The frames of a series that are over its limit, in order.
     pub(crate) fn too_long(&self, series: usize) -> &[FrameId] {
         self.too_long.get(series).map_or(&[], Vec::as_slice)
