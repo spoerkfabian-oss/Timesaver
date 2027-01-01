@@ -70,7 +70,8 @@ A test with a counting allocator proves rule 1. It must run in every `cargo test
 - Performance questions are answered by measuring, in tests marked `#[ignore]`.
 
 ## Documentation
-- Keep README / ARCHITECTURE / ROADMAP / NOTES current, in the same commit as the code.
+- `README.de.md` has the same content as `README.md`, in German. `docs/GUIDE.md` is the manual.
+- Keep README / GUIDE / ARCHITECTURE / ROADMAP / NOTES current, in the same commit as the code.
   Every non-code folder has a short `README.md`.
 - Documentation and comments in English, short sentences. Answers to the owner in German, in
   plain words ("Klicke auf …, dann siehst du …").
