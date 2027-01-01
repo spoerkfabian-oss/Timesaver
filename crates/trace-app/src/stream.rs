@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read};
 use std::mem;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -23,14 +23,15 @@ use trace_format::{Chunk, Ending, Event, EventBlock, EventKind, ReadError, Trace
 
 use crate::document::{Document, program_title};
 use crate::recording::Spool;
+use crate::relay::{Parts, Passing};
 use crate::signals::{Signals, listen};
 
 /// The shortest time between two pictures.
 const INTERVAL: Duration = Duration::from_millis(250);
 /// After a picture, rest this many times as long as it took. Long traces take longer.
 const REST: u32 = 4;
-/// All recordings together have at most this many events: a few copies are in memory at the same
-/// time.
+/// The recordings that go on have at most this many events together, because a few copies are in
+/// memory at the same time. Then the older half of the longest one is forgotten.
 const MAX_EVENTS: usize = 10_000_000;
 /// More programs at the same time are turned away and try again by themselves. As many that have
 /// ended are kept.
@@ -121,6 +122,19 @@ pub(crate) enum News {
     Connected,
     Chunk(Chunk),
     Ended(Ending),
+    /// The live view that passed it on is gone, and the program may go on. Only the measuring in
+    /// the background gets this.
+    Left,
+}
+
+/// Who connects to the port.
+#[derive(Clone, Debug)]
+pub(crate) enum From {
+    /// Programs. What they send is passed on to the measuring in the background, if it is known
+    /// where to find it.
+    Programs(Option<Signals>),
+    /// A live view that passes on what it gets from programs.
+    LiveView,
 }
 
 impl Stream {
@@ -131,7 +145,8 @@ impl Stream {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<Self> {
         let (listener, lock) = listen(port, signals)?;
-        let (stream, messages) = Self::receive(listener, lock, wake)?;
+        let from = From::Programs(signals.cloned());
+        let (stream, messages) = Self::receive(listener, lock, from, wake)?;
         let drawing = Arc::clone(&stream.shared);
         thread::Builder::new()
             .name("live pictures".to_owned())
@@ -144,6 +159,7 @@ impl Stream {
     pub(crate) fn receive(
         listener: TcpListener,
         lock: Option<File>,
+        from: From,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<(Self, Receiver<Message>)> {
         let (sender, messages) = channel();
@@ -152,7 +168,7 @@ impl Stream {
         let accepting = thread::Builder::new()
             .name("live accept".to_owned())
             .spawn(move || {
-                accept(&listener, &listening, &sender);
+                accept(&listener, &listening, &from, &sender);
                 drop(listener);
                 drop(lock);
             })?;
@@ -248,7 +264,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Lets programs in and gives each a thread that reads.
-fn accept(listener: &TcpListener, shared: &Arc<Shared>, sender: &Sender<Message>) {
+fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Sender<Message>) {
     let mut readers: Vec<JoinHandle<()>> = Vec::new();
     for (number, stream) in (0..).zip(listener.incoming()) {
         if shared.is_stopped() {
@@ -272,10 +288,10 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, sender: &Sender<Message>
             lock(&shared.connections).remove(&number);
             break;
         }
-        let sender = sender.clone();
+        let (sender, from) = (sender.clone(), from.clone());
         let reading = Arc::clone(shared);
         readers.push(thread::spawn(move || {
-            let last = read(stream, &reading.programs, &sender);
+            let last = receive(stream, &from, &reading, &sender);
             // Under one lock: the next program must not be turned away after the window has heard
             // of the end.
             let mut connections = lock(&reading.connections);
@@ -294,18 +310,51 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, sender: &Sender<Message>
 }
 
 /// Passes one connection on. Returns the last message, unless there is nothing to say.
-fn read(stream: TcpStream, programs: &AtomicU32, sender: &Sender<Message>) -> Option<Message> {
-    // Something that connects and stays silent must not keep others out.
-    stream.set_read_timeout(Some(HEADER_TIMEOUT)).ok()?;
+fn receive(
+    stream: TcpStream,
+    from: &From,
+    shared: &Shared,
+    sender: &Sender<Message>,
+) -> Option<Message> {
     let timeout = stream.try_clone().ok()?;
-    let mut reader = match TraceReader::new(BufReader::new(stream)) {
+    match from {
+        From::Programs(signals) => {
+            let relay = signals.as_ref().and_then(Signals::relay);
+            let input = Passing::new(stream, relay, || shared.is_stopped());
+            read(input, &timeout, &shared.programs, sender)
+        }
+        From::LiveView => {
+            let ended = Arc::new(AtomicBool::new(false));
+            let input = Parts::new(stream, Arc::clone(&ended));
+            match read(input, &timeout, &shared.programs, sender)? {
+                Message::Program(id, News::Ended(Ending::CutOff))
+                    if !ended.load(Ordering::SeqCst) =>
+                {
+                    Some(Message::Program(id, News::Left))
+                }
+                last => Some(last),
+            }
+        }
+    }
+}
+
+/// `connection` is the one that the input comes from.
+fn read(
+    input: impl Read,
+    connection: &TcpStream,
+    programs: &AtomicU32,
+    sender: &Sender<Message>,
+) -> Option<Message> {
+    // Something that connects and stays silent must not keep others out.
+    connection.set_read_timeout(Some(HEADER_TIMEOUT)).ok()?;
+    let mut reader = match TraceReader::new(BufReader::new(input)) {
         Ok(reader) => reader,
         Err(error @ ReadError::TooNew) => return Some(Message::TooNew(error)),
         // Some other program that tried this port.
         Err(_) => return None,
     };
     // From now on it may be silent for as long as it likes.
-    timeout.set_read_timeout(None).ok()?;
+    connection.set_read_timeout(None).ok()?;
     let id = programs.fetch_add(1, Ordering::SeqCst) + 1;
     sender.send(Message::Program(id, News::Connected)).ok()?;
     let ending = loop {
@@ -359,9 +408,8 @@ impl Recording {
         }
     }
 
-    /// Takes the next chunk. Says whether the window should hear of it now, or fails if the
-    /// recording is full.
-    fn add(&mut self, chunk: Chunk) -> Result<bool, trace_core::TooLarge> {
+    /// Takes the next chunk. Says whether the window should hear of it now.
+    fn add(&mut self, chunk: Chunk) -> bool {
         let mut news = false;
         if let Chunk::Program(program) = &chunk {
             self.program.name.clone_from(&program.name);
@@ -378,8 +426,14 @@ impl Recording {
             news = true;
         }
         self.spool.add(&chunk);
-        self.builder.add(chunk)?;
-        Ok(news)
+        // It has never more events than a live view may have, and that is far from too many.
+        let _ = self.builder.add(chunk);
+        news
+    }
+
+    /// Forgets the older half of the recording.
+    fn forget_half(&mut self) {
+        (self.builder, self.events) = self.spool.forget_before(self.events / 2);
     }
 
     /// The program is gone. Makes the last picture.
@@ -436,17 +490,16 @@ impl Recordings {
             .find(|recording| recording.program.id == id)
     }
 
-    /// Takes in news of one program. Says whether the window should hear of it now, or fails if
-    /// there is no more space.
-    fn take(&mut self, id: u32, news: News, stopped: bool) -> Result<bool, trace_core::TooLarge> {
+    /// Takes in news of one program. Says whether the window should hear of it now.
+    fn take(&mut self, id: u32, news: News, stopped: bool) -> bool {
         match news {
             News::Connected => {
                 self.all.push(Recording::new(id));
-                Ok(true)
+                true
             }
             News::Chunk(chunk) => {
                 let Some(recording) = self.get(id) else {
-                    return Ok(false);
+                    return false;
                 };
                 let empty = recording.events == 0;
                 let news = recording.add(chunk);
@@ -455,12 +508,14 @@ impl Recordings {
                 if empty && recording.events > 0 {
                     self.forget_earlier(id);
                 }
-                while self.events() > self.max_events {
-                    self.forget_oldest()?;
-                }
+                self.make_room();
                 news
             }
-            News::Ended(ending) => {
+            News::Ended(_) | News::Left => {
+                let ending = match news {
+                    News::Ended(ending) => ending,
+                    _ => Ending::CutOff,
+                };
                 // Not the program's fault.
                 let ending = match ending {
                     Ending::CutOff if stopped => Ending::Clean,
@@ -475,9 +530,9 @@ impl Recordings {
                     .retain(|one| one.program.connected || one.program.document.is_some());
                 let ended = self.all.iter().filter(|one| !one.program.connected);
                 if ended.count() > MAX_PROGRAMS {
-                    self.forget_oldest()?;
+                    self.forget_oldest();
                 }
-                Ok(true)
+                true
             }
         }
     }
@@ -500,13 +555,28 @@ impl Recordings {
             .retain(|old| old.program.connected || old.program.name != name);
     }
 
-    /// Makes space by forgetting a program that has ended, but not the one the user sees.
-    fn forget_oldest(&mut self) -> Result<(), trace_core::TooLarge> {
+    /// Forgets programs that have ended, and then the older half of the longest recording that
+    /// goes on. One that has ended and is on the screen stays as it is, besides the others.
+    fn make_room(&mut self) {
+        while self.events() > self.max_events && self.forget_oldest() {}
+        let running = || self.all.iter().filter(|one| one.program.connected);
+        if running().map(|one| one.events).sum::<usize>() > self.max_events {
+            let running = self.all.iter_mut().filter(|one| one.program.connected);
+            if let Some(longest) = running.max_by_key(|one| one.events) {
+                longest.forget_half();
+            }
+        }
+    }
+
+    /// Forgets a program that has ended, but not the one the user sees. Says whether there was one.
+    fn forget_oldest(&mut self) -> bool {
         let watched = self.watched;
         let ended = |one: &Recording| !one.program.connected && Some(one.program.id) != watched;
         let oldest = self.all.iter().position(ended);
-        self.all.remove(oldest.ok_or(trace_core::TooLarge)?);
-        Ok(())
+        if let Some(oldest) = oldest {
+            self.all.remove(oldest);
+        }
+        oldest.is_some()
     }
 
     /// Whether this program gets a new picture when it is time.
@@ -591,15 +661,8 @@ fn make_pictures(messages: &Receiver<Message>, shared: &Shared, max_events: usiz
         match message {
             Some(Message::Watch(id)) => recordings.watched = Some(id),
             Some(Message::Program(id, news)) => {
-                match recordings.take(id, news, shared.is_stopped()) {
-                    Ok(true) => shared.publish(recordings.update(None)),
-                    Ok(false) => {}
-                    Err(_) => {
-                        let text = "The live recording is full, so it was stopped. Click \"Live\" to \
-                                    start a new one.";
-                        fail(recordings, shared, text.to_owned());
-                        return;
-                    }
+                if recordings.take(id, news, shared.is_stopped()) {
+                    shared.publish(recordings.update(None));
                 }
             }
             // One program that does not fit must not end the recording of the others.
@@ -1027,7 +1090,8 @@ mod tests {
     }
 
     #[test]
-    fn a_full_live_view_forgets_old_programs_and_then_stops() {
+    fn a_full_live_view_forgets_the_oldest_and_goes_on() {
+        let folder = Folder::new("live-full");
         let mut messages = Vec::new();
         for (id, name) in [(1, "A"), (2, "B")] {
             messages.extend(begins(id, name, ""));
@@ -1036,11 +1100,14 @@ mod tests {
         messages.push(Message::Watch(1));
         messages.extend(begins(3, "C", ""));
         // Two events each, and space for four.
-        messages.push(news(3, zone_at(1)));
-        messages.push(news(3, zone_at(2)));
+        messages.extend((1..=100).map(|time| news(3, zone_at(time * 10))));
+        messages.push(ends(3));
         let last = after(messages, 4);
         assert_eq!(list(&last), [("A", 1, false), ("C", 2, false)]);
-        assert!(matches!(last.status, Status::Failed(text) if text.contains("full")));
+        assert_eq!(last.status, Status::Stopped);
+        let newest = last.programs[1].document.as_ref().unwrap();
+        assert!(newest.trace.start.0 >= 990 && newest.cuts() > 1);
+        assert_eq!(saved(&folder, newest).threads, newest.trace.threads);
     }
 
     #[test]

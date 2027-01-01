@@ -17,6 +17,7 @@ use trace_format::{Chunk, Ending, ReadError, TraceReader};
 use crate::args::DEFAULT_PORT;
 use crate::document::program_title;
 use crate::format::duration;
+use crate::relay::Passing;
 use crate::signals::{Signals, listen};
 use crate::stream::HEADER_TIMEOUT;
 
@@ -46,14 +47,15 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
         );
     }
     // The collector in the background only has the usual port.
-    let signals = (options.port == DEFAULT_PORT).then(Signals::of_user);
-    let (listener, _lock) =
-        listen(options.port, signals.flatten().as_ref()).with_context(|| {
-            format!(
-                "port {} is in use; is another trace-app live running? Choose another with --port",
-                options.port
-            )
-        })?;
+    let signals = (options.port == DEFAULT_PORT)
+        .then(Signals::of_user)
+        .flatten();
+    let (listener, _lock) = listen(options.port, signals.as_ref()).with_context(|| {
+        format!(
+            "port {} is in use; is another trace-app live running? Choose another with --port",
+            options.port
+        )
+    })?;
     let port = listener.local_addr()?.port();
     writeln!(
         out,
@@ -100,8 +102,9 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
         // Something that connects and stays silent must not keep others out.
         stream.set_read_timeout(Some(HEADER_TIMEOUT))?;
         let connection = stream.try_clone()?;
+        let relay = signals.as_ref().and_then(Signals::relay);
         let mut tee = Tee {
-            input: stream,
+            input: Passing::new(stream, relay, || false),
             copy,
             error: None,
         };

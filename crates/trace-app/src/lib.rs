@@ -23,6 +23,7 @@ mod own;
 mod raster;
 mod recording;
 mod recordings;
+mod relay;
 mod remote;
 mod report;
 mod reports;

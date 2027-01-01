@@ -252,6 +252,16 @@ pub(crate) struct Search {
 }
 
 impl Search {
+    /// The hits were those of another trace, also those that are on their way.
+    fn forget_hits(&mut self) {
+        *self = Self {
+            text: mem::take(&mut self.text),
+            number: self.number + 1,
+            ..Self::default()
+        };
+        self.outdated = !self.query().is_empty();
+    }
+
     /// Spaces around the text do not count.
     fn query(&self) -> &str {
         self.text.trim()
@@ -868,6 +878,11 @@ impl State {
                 if let Some(newer) = self.programs.newer() {
                     return self.show_program(newer);
                 }
+                let shown = self.programs.shown.and_then(|id| self.programs.get(id));
+                let latest = shown.and_then(|program| program.document.clone());
+                if let Some(latest) = latest.filter(|latest| !self.shows(latest)) {
+                    return self.grow(latest);
+                }
                 self.follow();
             }
             Action::PickSave => {
@@ -1343,12 +1358,7 @@ impl State {
         self.scroll = 0.0;
         self.pinned = None;
         // The text stays. An answer that is still on its way is about the old trace.
-        self.search = Search {
-            outdated: !self.search.query().is_empty(),
-            text: mem::take(&mut self.search.text),
-            number: self.search.number + 1,
-            ..Search::default()
-        };
+        self.search.forget_hits();
         self.forget_analysis();
         self.question = Question::default();
         self.series = None;
@@ -1392,7 +1402,9 @@ impl State {
         let shown = self.programs.shown.and_then(|id| self.programs.get(id));
         let effect = match shown.and_then(|program| program.document.clone()) {
             _ if new && undisturbed => self.show_program(latest),
-            Some(document) if !self.shows(&document) => self.grow(document),
+            Some(document) if !self.shows(&document) && !self.keeps_old(&document) => {
+                self.grow(document)
+            }
             _ => None,
         };
         match update.status {
@@ -1431,11 +1443,26 @@ impl State {
         shown.is_some_and(|shown| Arc::ptr_eq(shown, document))
     }
 
+    /// Whether the user is looking at something that may not be in this newer version any more,
+    /// because its older half was forgotten.
+    fn keeps_old(&self, newer: &Document) -> bool {
+        let follows = self.live.as_ref().is_some_and(|live| live.follow.is_some());
+        let shown = self.document.as_ref();
+        !follows && shown.is_some_and(|shown| shown.cuts() != newer.cuts())
+    }
+
     /// Replaces the trace by a longer version of itself. Everything the user has chosen stays.
     /// The old version is freed by the live view.
     fn grow(&mut self, document: Arc<Document>) -> Option<Effect> {
         let old = self.document.replace(Arc::clone(&document))?;
         self.limits.update(&document);
+        if old.cuts() != document.cuts() {
+            // Zones and frames have other positions now.
+            self.pinned = None;
+            self.question = Question::default();
+            self.search.forget_hits();
+            self.forget_analysis();
+        }
         // The list of series is sorted, so a new one can move the others.
         let moved = |frame: FrameRef| {
             let series = document.same_series(&old, frame.series)?;
@@ -2049,6 +2076,33 @@ pub(crate) mod tests {
         // Exactly the limit is not too long.
         act(&mut state, Action::SetLimit(0, Some(10_000_000)));
         assert_eq!(count(&state, 0), 0);
+    }
+
+    #[test]
+    fn what_the_user_looks_at_stays_when_the_live_view_forgets_its_beginning() {
+        let mut state = with_live();
+        let cut = |frames, cuts| {
+            let mut document = growing(frames, false);
+            let mut spool = Spool::new();
+            (0..cuts).for_each(|_| drop(spool.forget_before(0)));
+            document.recording = spool.snapshot();
+            update(1, document, Status::Running)
+        };
+        let end = |state: &State| state.document.as_ref().unwrap().trace.end.0 / 10_000_000;
+        act(&mut state, Action::LiveUpdate(1, cut(1_100, 0)));
+        act(&mut state, Action::Pin(ZONE));
+        act(&mut state, Action::Move { dx: 50.0, dy: 0.0 });
+        act(&mut state, Action::LiveUpdate(1, cut(1_200, 0)));
+        assert_eq!((end(&state), state.pinned), (1_200, Some(ZONE)));
+        for frames in [1_300, 1_400] {
+            act(&mut state, Action::LiveUpdate(1, cut(frames, 1)));
+            assert_eq!((end(&state), state.pinned), (1_200, Some(ZONE)));
+        }
+        act(&mut state, Action::Follow);
+        assert_eq!((end(&state), state.pinned), (1_400, None));
+        // It goes on by itself while the user only watches.
+        act(&mut state, Action::LiveUpdate(1, cut(1_500, 2)));
+        assert_eq!(end(&state), 1_500);
     }
 
     #[test]

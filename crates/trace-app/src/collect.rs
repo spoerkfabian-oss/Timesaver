@@ -21,7 +21,7 @@ use crate::measurements::{End, Measurements, line};
 use crate::reports::{self, Place, Sender};
 use crate::settings;
 use crate::signals::{Signals, listen};
-use crate::stream::{Message, News, Stream};
+use crate::stream::{From, Message, News, Stream};
 use crate::stutters::Recent;
 
 /// How often the collector looks whether a live view wants the port or it should end.
@@ -95,13 +95,32 @@ struct Collector {
 struct Receiving {
     stream: Stream,
     messages: Receiver<Message>,
+    from_live_view: bool,
 }
 
 impl Receiving {
     fn start(port: u16, lock: File) -> io::Result<Self> {
         let (listener, _) = listen(port, None)?;
-        let (stream, messages) = Stream::receive(listener, Some(lock), Arc::new(|| {}))?;
-        Ok(Self { stream, messages })
+        let (stream, messages) =
+            Stream::receive(listener, Some(lock), From::Programs(None), Arc::new(|| {}))?;
+        Ok(Self {
+            stream,
+            messages,
+            from_live_view: false,
+        })
+    }
+
+    /// Takes in what a live view passes on, and tells it where.
+    fn relay(signals: &Signals) -> io::Result<Self> {
+        let (listener, _) = listen(0, None)?;
+        let port = listener.local_addr()?.port();
+        let (stream, messages) = Stream::receive(listener, None, From::LiveView, Arc::new(|| {}))?;
+        signals.set_relay(Some(port))?;
+        Ok(Self {
+            stream,
+            messages,
+            from_live_view: true,
+        })
     }
 }
 
@@ -116,6 +135,8 @@ fn collect(signals: &Signals, port: u16, mut sender: Sender) -> Result<()> {
         return Ok(());
     };
     signals.forget_stop();
+    // That of a collector that was killed.
+    let _ = signals.set_relay(None);
     let mut collector = Collector::new(folder.to_owned());
     let mut receiving: Option<Receiving> = None;
     let end = loop {
@@ -123,10 +144,21 @@ fn collect(signals: &Signals, port: u16, mut sender: Sender) -> Result<()> {
             break End::Stopped;
         }
         if signals.live_is_wanted() {
+            if receiving.as_ref().is_none_or(|one| !one.from_live_view) {
+                // The live view must know the way before it gets the port. If there is none, it
+                // is tried again; until then nothing is measured.
+                let relay = Receiving::relay(signals).ok();
+                if let Some(receiving) = receiving.take() {
+                    collector.finish(receiving, End::LiveView);
+                }
+                receiving = relay;
+            }
+        } else if receiving.as_ref().is_none_or(|one| one.from_live_view) {
             if let Some(receiving) = receiving.take() {
+                // A file that stays leads nowhere, which a live view notices.
+                let _ = signals.set_relay(None);
                 collector.finish(receiving, End::LiveView);
             }
-        } else if receiving.is_none() {
             // Something else may have the port. Then it is tried again.
             receiving = signals
                 .claim_port()
@@ -141,6 +173,7 @@ fn collect(signals: &Signals, port: u16, mut sender: Sender) -> Result<()> {
     if let Some(receiving) = receiving.take() {
         collector.finish(receiving, end);
     }
+    let _ = signals.set_relay(None);
     signals.forget_stop();
     Ok(())
 }
@@ -210,12 +243,14 @@ impl Collector {
                     }
                 }
             }
-            News::Ended(ending) => {
-                let end = match (ending, stopping) {
-                    (Ending::Clean, _) => End::Clean,
+            News::Ended(_) | News::Left => {
+                let end = match (news, stopping) {
+                    (News::Ended(Ending::Clean), _) => End::Clean,
                     (_, Some(end)) => end,
-                    (Ending::CutOff, None) => End::Sudden,
-                    (Ending::Damaged, None) => End::Damaged,
+                    (News::Ended(Ending::CutOff), None) => End::Sudden,
+                    (News::Ended(Ending::Damaged), None) => End::Damaged,
+                    // It goes on and comes back.
+                    _ => End::LiveView,
                 };
                 if let Some(mut run) = self.runs.remove(&id)
                     && !run.measure.is_empty()
@@ -275,10 +310,14 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+    use std::io::Write;
+    use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 
     use trace_client::{Config, Session, frame_mark, zone};
-    use trace_format::{Chunk, Event, EventBlock, EventKind, StringId, ThreadId, Timestamp};
+    use trace_format::{
+        Chunk, Compression, Event, EventBlock, EventKind, StringId, ThreadDef, ThreadId, Timestamp,
+        TraceWriter,
+    };
 
     use super::*;
     use crate::output::tests::Folder;
@@ -414,16 +453,49 @@ mod tests {
             // Not too much of it.
             thread::park_timeout(Duration::from_millis(1));
         }
+        // Measured all the same.
+        while !second.handle().is_connected() {
+            thread::yield_now();
+        }
+        work();
+        wait_for(&signals, &["clean", "live_view", "running"]);
+        // A program that ends beside the live view, and one that crashes.
+        program(port).finish().unwrap();
+        wait_for(&signals, &["clean", "live_view", "clean", "running"]);
+        let bytes = {
+            let mut writer = TraceWriter::new(Vec::new(), Compression::None).unwrap();
+            let events = [1, 2, 3].map(|time| Event {
+                time: Timestamp(time),
+                kind: EventKind::FrameMark { name: StringId(0) },
+            });
+            let main = ThreadDef {
+                id: ThreadId(0),
+                name: "Main".to_owned(),
+            };
+            writer.write_threads(&[main]).unwrap();
+            writer.write_events(ThreadId(0), 0, &events).unwrap();
+            std::mem::take(writer.output_mut())
+        };
+        let mut crashes = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        crashes.write_all(&bytes).unwrap();
+        drop(crashes);
+        let so_far = ["clean", "live_view", "clean", "sudden", "running"];
+        wait_for(&signals, &so_far);
         drop(live);
+        // The program goes on without the live view.
+        let so_far = ["clean", "live_view", "clean", "sudden", "live_view"];
+        wait_for(&signals, &so_far);
         second.finish().unwrap();
 
         let third = program(port);
-        wait_for(&signals, &["clean", "live_view", "running"]);
+        let so_far = [&so_far[..], &["running"]].concat();
+        wait_for(&signals, &so_far);
         assert!(signals.stop_collector().unwrap());
         collecting.join().unwrap().unwrap();
         assert!(!signals.stop_is_wanted());
-        let expected = ["clean", "live_view", "measuring_stopped"];
+        let expected = [&so_far[..5], &["measuring_stopped"]].concat();
         assert_eq!(ends(&signals), expected);
+        assert!(signals.relay().is_none());
         third.finish().unwrap();
         assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
     }

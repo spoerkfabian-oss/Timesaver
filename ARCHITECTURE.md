@@ -96,6 +96,7 @@ Windows).
 | `reports` | keeps reports about stutters and crashes, and sends them to a private repository |
 | `own` | the recording of the window itself, if the user wants it |
 | `stutters` | keeps short recordings of the worst stutters for `collect` |
+| `relay` | how a live view passes on what it receives to `collect` |
 | `signals` | how windows and `collect` share the port, with locks on files |
 | `settings` | what the user has chosen, and the file that keeps it |
 | `ui/book` | the book that explains the program: texts in `chapters`, drawings in `pictures` |

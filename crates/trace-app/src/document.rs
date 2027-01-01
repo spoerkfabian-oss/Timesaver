@@ -124,6 +124,14 @@ pub(crate) fn program_title(program: Option<&Program>) -> String {
 }
 
 impl Document {
+    /// How many times the older half of this recording was forgotten. Positions of zones and
+    /// frames are only the same in versions with the same number.
+    pub(crate) fn cuts(&self) -> u32 {
+        self.recording
+            .as_ref()
+            .map_or(0, |recording| recording.cuts)
+    }
+
     pub(crate) fn new(title: String, trace: Trace) -> Self {
         let lanes: Vec<_> = trace.threads.iter().map(Lanes::new).collect();
         let mut first_series = HashMap::new();

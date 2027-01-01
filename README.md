@@ -98,7 +98,7 @@ starts the measuring, if Timesaver is installed. Nothing starts with the compute
 - **Off**: "Settings", "Measuring in the background".
 - **Timesaver itself**: is only measured if you switch it on there, and not while "Live" runs.
 
-"Live" still works; the measuring pauses meanwhile. `timesaver --collect` starts it by hand and `--collect-stop` ends
+"Live" works beside it: nothing is missed meanwhile. `timesaver --collect` starts it by hand and `--collect-stop` ends
 it. See `docs/MEASUREMENTS.md`.
 
 ### Send reports
@@ -210,7 +210,8 @@ cargo run --release -p trace-client --example live_demo
 
 The view follows the newest moment. Move, pin a bar or select a frame to look at something in peace;
 "Follow" goes back to the newest moment. If your program starts again meanwhile, what you look at stays
-until you click "Show new recording". Your own program streams with `Session::live()` instead of
+until you click "Show new recording". "Live" never gets full: after 10 million events (a minute or two of a very busy
+game, hours of a small program) it forgets the older half and goes on. What you are looking at stays until "Follow". Your own program streams with `Session::live()` instead of
 `Session::start("my.trace")`.
 
 Several programs at once are recorded separately. Click "Programs" to see all of them with the frame times of

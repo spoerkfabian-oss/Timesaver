@@ -80,8 +80,10 @@
 - 2026-12-24: The live view records up to 16 programs at the same time, each by itself. A program that starts again
   replaces its own ended recording (same name). The view changes by itself only when the shown program has ended and
   a new one starts; other running programs never take over.
-- 2026-12-24: The 10 million events are shared by all programs. Before the live view stops, it forgets ended
-  programs that are not shown, oldest first.
+- 2027-01-01: The 10 million events are shared by all running programs. When they are full, the live view forgets ended
+  programs that are not on the screen, and then the older half of the longest recording. Half of it, because zones and
+  frames get new positions each time. Whoever looks at something keeps the old version until "Follow". Before, the live
+  view stopped (owner: it must not get full). Forgetting 5 million events takes 0.2 s.
 - 2026-12-24: `trace-app live` still takes one program at a time, because its text would mix.
 - 2026-12-26: Crash memory (owner): always on in the owner's programs, with a switch to turn it off. C++ gets it too,
   after Rust. Finished and checked points go to `main` without asking.
@@ -105,6 +107,9 @@
 - 2027-01-01: Reports of a crash tell how long the program was connected, not when it last measured something, and the
   zones that were still open. Both are new fields; the old ones keep their meaning. Of Timesaver itself, work from before
   the first picture, such as opening a file from the command line, is not recorded.
+- 2027-01-01: The measuring goes on beside "Live" (owner). The live view passes the bytes on over a connection of its own.
+  The collector does not keep the port for itself, because then a live view would need it to run, and old programs
+  would have no way to reach a window without it.
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.
@@ -120,8 +125,8 @@
 - A session that ends within milliseconds of connecting can leave the viewer a connection without data. The window
   ignores it; `trace-app live --once` then ends with an empty result.
 - A limit for frames counts for all programs whose frames have the same name.
-- The live view in the window stops after 10 million events (hours for a small program, much less for a busy one), to
-  protect the memory. "Live" starts a new recording.
+- The live view in the window keeps at most 10 million events, to protect the memory. A busy program fills that within
+  minutes; then the older half is forgotten. "Save…" only has what is left.
 - The save dialog of the system has not been tried on a real computer yet, only a made-up one in tests.
 - A Rust program on Linux may hand files that it has open to the measuring that it starts, if it did not mark them as its
   own. Rust itself always does; C++ programs close them.

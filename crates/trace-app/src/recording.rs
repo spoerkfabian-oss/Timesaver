@@ -3,14 +3,19 @@
 //! The chunks are encoded again as they arrive. The copy is small because it is compressed, and
 //! nothing is written to disk until the user asks for it.
 
+use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::mem;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
-use trace_format::{Chunk, Compression, Ending, Timestamp, TraceWriter, WriteError};
+use trace_core::TraceBuilder;
+use trace_format::{
+    Chunk, Compression, Ending, Event, EventBlock, EventKind, StringId, ThreadId, Timestamp,
+    TraceReader, TraceWriter, WriteError,
+};
 
 use crate::document::Document;
 use crate::output;
@@ -22,6 +27,10 @@ pub(crate) struct Spool {
     writer: Option<TraceWriter<Vec<u8>>>,
     /// The header and then one or more chunks each.
     chunks: Vec<Arc<[u8]>>,
+    /// For each of `chunks` how many events it has.
+    events: Vec<usize>,
+    /// How many times the older half was forgotten.
+    cuts: u32,
     ending: Arc<OnceLock<Ending>>,
 }
 
@@ -29,6 +38,8 @@ pub(crate) struct Spool {
 #[derive(Clone, Debug)]
 pub(crate) struct Recording {
     chunks: Vec<Arc<[u8]>>,
+    /// With another number, zones and frames have other positions than before.
+    pub(crate) cuts: u32,
     /// Shared with the spool, because it may become known after this moment.
     ending: Arc<OnceLock<Ending>>,
 }
@@ -54,10 +65,12 @@ impl Spool {
         let mut spool = Self {
             writer: TraceWriter::new(Vec::new(), Compression::Lz4).ok(),
             chunks: Vec::new(),
+            events: Vec::new(),
+            cuts: 0,
             ending: Arc::default(),
         };
         // The header.
-        spool.keep(Ok(()));
+        spool.keep(Ok(()), 0);
         spool
     }
 
@@ -73,22 +86,28 @@ impl Spool {
             Chunk::Program(program) => writer.write_program(program),
             Chunk::End(_) => return,
         };
-        self.keep(written);
+        let events = match chunk {
+            Chunk::Events(block) => block.events.len(),
+            _ => 0,
+        };
+        self.keep(written, events);
     }
 
     /// Moves what the writer has written into the list.
-    fn keep(&mut self, written: Result<(), WriteError>) {
+    fn keep(&mut self, written: Result<(), WriteError>, events: usize) {
         match (written, &mut self.writer) {
             (Ok(()), Some(writer)) => {
                 let bytes = mem::take(writer.output_mut());
                 if !bytes.is_empty() {
                     self.chunks.push(bytes.into());
+                    self.events.push(events);
                 }
             }
             // A recording with a gap must not be saved as if it were complete.
             _ => {
                 self.writer = None;
                 self.chunks = Vec::new();
+                self.events = Vec::new();
             }
         }
     }
@@ -98,14 +117,119 @@ impl Spool {
         self.writer.as_ref()?;
         Some(Recording {
             chunks: self.chunks.clone(),
+            cuts: self.cuts,
             ending: Arc::clone(&self.ending),
         })
+    }
+
+    /// Forgets the oldest events until at most this many are left. Names and threads stay, and zones
+    /// that go on over the cut begin there. Returns what is left, and how many events that is.
+    pub(crate) fn forget_before(&mut self, wanted: usize) -> (TraceBuilder, usize) {
+        let mut left: usize = self.events.iter().sum();
+        let mut open: BTreeMap<ThreadId, (Timestamp, Vec<StringId>)> = BTreeMap::new();
+        let header = self.chunks.first().cloned().unwrap_or_default();
+        let old = mem::take(&mut self.chunks).into_iter();
+        let mut kept = Vec::new();
+        for (bytes, events) in old.zip(mem::take(&mut self.events)) {
+            let chunks = read(&header, &bytes);
+            if events > 0 && left > wanted {
+                left -= events;
+                chunks
+                    .into_iter()
+                    .for_each(|chunk| follow(&mut open, chunk));
+            } else {
+                kept.push((bytes, events, chunks));
+            }
+        }
+        let times = kept.iter().flat_map(|(.., chunks)| chunks);
+        let times = times.filter_map(|chunk| match chunk {
+            Chunk::Events(block) => block.events.first(),
+            _ => None,
+        });
+        let cut = times.map(|event| event.time).min().unwrap_or_default();
+
+        let mut builder = TraceBuilder::default();
+        for (bytes, events, chunks) in kept {
+            if events > 0 {
+                // Only before the first events.
+                left += self.begin_again(&mut builder, mem::take(&mut open), cut);
+            }
+            self.chunks.push(bytes);
+            self.events.push(events);
+            for chunk in chunks {
+                // Less than before, so never too much.
+                let _ = builder.add(chunk);
+            }
+        }
+        self.cuts += 1;
+        (builder, left)
+    }
+
+    /// Begins zones at the cut, or after the last event of their thread. Returns how many.
+    fn begin_again(
+        &mut self,
+        builder: &mut TraceBuilder,
+        open: BTreeMap<ThreadId, (Timestamp, Vec<StringId>)>,
+        cut: Timestamp,
+    ) -> usize {
+        let mut count = 0;
+        for (thread, (last, names)) in open {
+            let events = names.into_iter().map(|name| Event {
+                time: last.max(cut),
+                kind: EventKind::ZoneBegin { name },
+            });
+            let events: Vec<_> = events.collect();
+            if events.is_empty() {
+                continue;
+            }
+            count += events.len();
+            let chunk = Chunk::Events(EventBlock {
+                thread,
+                dropped: 0,
+                events,
+            });
+            self.add(&chunk);
+            let _ = builder.add(chunk);
+        }
+        count
     }
 
     /// Says how the recording ended. This also reaches the snapshots taken before.
     pub(crate) fn end(&self, ending: Ending) {
         // A recording ends only once.
         let _ = self.ending.set(ending);
+    }
+}
+
+/// The chunks in some bytes of a trace after its header. They were just written, so they are fine.
+fn read(header: &[u8], bytes: &[u8]) -> Vec<Chunk> {
+    let mut chunks = Vec::new();
+    if bytes == header {
+        return chunks;
+    }
+    if let Ok(mut reader) = TraceReader::new(header.chain(bytes)) {
+        while let Ok(Some(chunk)) = reader.next_chunk() {
+            chunks.push(chunk);
+        }
+    }
+    chunks
+}
+
+/// Keeps track of the zones that are open.
+fn follow(open: &mut BTreeMap<ThreadId, (Timestamp, Vec<StringId>)>, chunk: Chunk) {
+    let Chunk::Events(block) = chunk else {
+        return;
+    };
+    let (last, names) = open.entry(block.thread).or_default();
+    for event in block.events {
+        *last = (*last).max(event.time);
+        match event.kind {
+            EventKind::ZoneBegin { name } => names.push(name),
+            EventKind::ZoneEnd => {
+                names.pop();
+            }
+            EventKind::FrameMark { .. } | EventKind::Counter { .. } => {}
+        }
     }
 }
 
@@ -213,6 +337,67 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn forgetting_the_oldest_keeps_names_and_open_zones() {
+        let folder = Folder::new("recording-cut");
+        let path = folder.0.join("a.trace");
+        let mut spool = Spool::new();
+        let strings = [(1, "Outer"), (2, "Inner")].map(|(id, text)| trace_format::StringDef {
+            id: StringId(id),
+            text: text.to_owned(),
+            color: None,
+        });
+        spool.add(&Chunk::Strings(strings.into()));
+        let events = |thread, events: &[(u64, EventKind)]| {
+            let events = events.iter().map(|&(time, kind)| Event {
+                time: Timestamp(time),
+                kind,
+            });
+            Chunk::Events(EventBlock {
+                thread: ThreadId(thread),
+                dropped: 0,
+                events: events.collect(),
+            })
+        };
+        let begin = |name| EventKind::ZoneBegin {
+            name: StringId(name),
+        };
+        let end = EventKind::ZoneEnd;
+        spool.add(&events(0, &[(10, begin(1)), (11, begin(2)), (12, end)]));
+        // This one hangs.
+        spool.add(&events(1, &[(13, begin(2))]));
+        spool.add(&events(0, &[(30, begin(2)), (31, end)]));
+        // Arrives later than events after it.
+        spool.add(&events(1, &[(20, end)]));
+        spool.add(&events(0, &[(40, end)]));
+        let (builder, left) = spool.forget_before(4);
+        assert_eq!(left, 6);
+        let document = document(&spool, &builder);
+        assert_eq!(document.cuts(), 1);
+        let found = |trace: &trace_core::Trace| {
+            let zones = trace.threads.iter().flat_map(|thread| &thread.zones);
+            let zones = zones.map(|zone| {
+                let name = trace.name(zone.name).text.clone();
+                (name, zone.start.0, zone.end.0, zone.depth)
+            });
+            zones.collect::<Vec<_>>()
+        };
+        let expected = [
+            ("Outer".to_owned(), 20, 40, 0),
+            ("Inner".to_owned(), 30, 31, 1),
+            ("Inner".to_owned(), 20, 20, 0),
+        ];
+        assert_eq!(found(&document.trace), expected);
+        // A file has the same.
+        save(&document, &path).unwrap();
+        assert_eq!(found(&load_file(&path).unwrap()), expected);
+        // Again, and everything that comes after it.
+        let (_, left) = spool.forget_before(0);
+        assert_eq!(left, 0);
+        spool.add(&events(0, &[(50, begin(1)), (51, end)]));
+        assert_eq!(spool.forget_before(2).1, 2);
+    }
+
+    #[test]
     fn a_file_is_replaced_and_a_failure_leaves_nothing_behind() {
         let folder = Folder::new("recording-files");
         let path = folder.0.join("a.trace");
@@ -263,5 +448,18 @@ pub(crate) mod tests {
             times[50].0,
             times[50].1
         );
+    }
+
+    /// Run with `cargo test --release -p trace-app --lib forgetting_half -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn forgetting_half_of_ten_million_events() {
+        let mut spool = Spool::new();
+        for block in 0..5_000 {
+            spool.add(&zones(block * 1_000_000_000, 1_000));
+        }
+        let start = std::time::Instant::now();
+        let (_builder, left) = spool.forget_before(5_000_000);
+        println!("{left} events left after {:?}", start.elapsed());
     }
 }
