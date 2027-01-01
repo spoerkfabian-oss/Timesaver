@@ -1337,6 +1337,20 @@ fn a_stutter_is_explained_when_it_is_selected() {
     assert!(shows(&program, "Not longer than usual here"));
 }
 
+#[test]
+fn the_settings_stay_in_place_when_the_language_changes() {
+    let mut program = Headless::new(vec2(1600.0, 1000.0), 1.0);
+    click_button(&mut program, "Settings");
+    let title = |program: &Headless| program.button("English").unwrap();
+    let before = title(&program);
+    program.drag(before - vec2(250.0, 115.0), before - vec2(450.0, 75.0));
+    let moved = title(&program);
+    assert!(moved.x < before.x - 100.0, "{before} {moved}");
+    click_button(&mut program, "Deutsch");
+    assert!((title(&program).y - moved.y).abs() < 1.0);
+    assert!((title(&program).x - moved.x).abs() < 60.0);
+}
+
 /// Everything that can be read on all pages that need no other program.
 fn all_texts(language: Language) -> Vec<BTreeSet<String>> {
     let mut all = Vec::new();

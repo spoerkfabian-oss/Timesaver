@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::language::tr;
 use crate::relay::Relay;
 
 /// How long the collector may take to let go of the port or to end.
@@ -183,7 +184,10 @@ impl Signals {
         while self.has_collector() {
             if start.elapsed() > PATIENCE {
                 self.forget_stop();
-                let text = "the measuring in the background does not end";
+                let text = tr!(
+                    "the measuring in the background does not end",
+                    "das Messen im Hintergrund hört nicht auf"
+                );
                 return Err(io::Error::new(ErrorKind::TimedOut, text));
             }
             thread::sleep(PAUSE);

@@ -27,6 +27,8 @@ pub(super) fn show(state: &State, ctx: &Context, actions: &mut Vec<Action>) {
     let mut open = true;
     let screen = ctx.content_rect();
     Window::new(tr!("Settings", "Einstellungen"))
+        // Not the title, which changes with the language.
+        .id(Id::unique("settings window"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)

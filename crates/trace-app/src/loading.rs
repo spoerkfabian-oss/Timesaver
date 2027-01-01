@@ -244,10 +244,11 @@ impl Loader {
                         let on = !signals.is_off() && switched.is_ok();
                         let problem = switched.err().map(|error| {
                             trf!(
-                                    "Measuring in the background could not be switched: {error}. \
+                                    "Measuring in the background could not be switched: {}. \
                                      Start Timesaver again; if that does not help, install it again.",
-                                    "Das Messen im Hintergrund ließ sich nicht umschalten: {error}. Starte \
-                                     Timesaver neu; hilft das nicht, installiere es neu."
+                                    "Das Messen im Hintergrund ließ sich nicht umschalten: {}. Starte \
+                                     Timesaver neu; hilft das nicht, installiere es neu.",
+ problem(&error.into())
                             )
                         });
                         Action::Measuring(on, problem)
@@ -352,11 +353,12 @@ impl Loader {
             Ok(stream) => self.live = Some((number, stream)),
             Err(error) => {
                 let text = trf!(
-                    "Live: port {} cannot be used ({error}). Close other Timesaver windows and \
+                    "Live: port {} cannot be used ({}). Close other Timesaver windows and \
                          \"trace-app live\", then try again.",
-                    "Live: Anschluss {} ist belegt ({error}). Schließe andere Timesaver-Fenster \
+                    "Live: Anschluss {} ist belegt ({}). Schließe andere Timesaver-Fenster \
                          und \"trace-app live\" und versuche es noch einmal.",
-                    self.port
+                    self.port,
+                    problem(&error.into())
                 );
                 let update = Update {
                     status: Status::Failed(text),
