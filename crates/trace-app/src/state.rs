@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use trace_core::TimeRange;
 use trace_core::changes::Changes;
+use trace_core::explain::Explanation;
 use trace_core::search::Hits;
 use trace_format::{Timestamp, ZoneId};
 
@@ -133,6 +134,8 @@ pub(crate) enum Action {
     Compared(u64, Box<Changes>),
     /// Open a page of the analysis panel, or close the panel.
     OpenTab(Option<Tab>),
+    /// Why a frame took so long, unless there is too little to compare with.
+    Explained(u64, Option<Explanation>),
     /// The analysis with this number is ready.
     Analysed(u64, Box<Analysis>),
     /// Show only this bar of the flame graph (its position) and what is inside it, or everything.
@@ -188,6 +191,8 @@ pub(crate) enum Effect {
     StopLive,
     /// The live view should make new pictures of this program.
     Watch(u32),
+    /// Tell why this frame took so long.
+    Explain(u64, Arc<Document>, FrameRef),
     /// Answer a question about a trace.
     Analyse(u64, Arc<Document>, Question),
     PickBefore,
@@ -338,6 +343,31 @@ pub(crate) struct Live {
     pub(crate) stopping: bool,
 }
 
+/// Why the selected frame took so long.
+#[derive(Debug, Default)]
+pub(crate) struct Reason {
+    /// The frame that was asked about.
+    frame: Option<FrameRef>,
+    /// Changes with every question, so that late answers are known.
+    number: u64,
+    /// `None` until it is calculated. `Some(None)` if there is too little to compare with.
+    pub(crate) answer: Option<Option<Explanation>>,
+}
+
+impl Reason {
+    fn forget(&mut self) {
+        *self = Self {
+            number: self.number + 1,
+            ..Self::default()
+        };
+    }
+
+    /// Whether an answer is on its way.
+    pub(crate) fn is_calculating(&self) -> bool {
+        self.frame.is_some() && self.answer.is_none()
+    }
+}
+
 /// The programs of the latest live view. They stay after it has ended.
 #[derive(Debug, Default)]
 pub(crate) struct Programs {
@@ -410,6 +440,8 @@ pub(crate) struct State {
     pub(crate) tab: Option<Tab>,
     /// The answer to `question`. Only calculated while a page is open.
     pub(crate) analysis: Option<Box<Analysis>>,
+    /// Why the selected frame took so long.
+    pub(crate) reason: Reason,
     /// The enlarged bar of the flame graph.
     pub(crate) flame_focus: Option<usize>,
     /// The live view, while it is on.
@@ -491,6 +523,7 @@ impl Default for State {
             limits: limits::Limits::default(),
             tab: None,
             analysis: None,
+            reason: Reason::default(),
             flame_focus: None,
             request: 0,
             analysis_number: 0,
@@ -724,6 +757,8 @@ impl State {
             Action::StopMarking => self.marking = None,
             Action::SelectFrame(frame) => {
                 if let Some(frame) = frame {
+                    // The place at the bottom now tells about the frame.
+                    self.pinned = None;
                     self.choose_series(frame.series);
                 }
                 let range =
@@ -836,6 +871,11 @@ impl State {
                     self.choose_series(self.shown_series());
                 }
                 return self.ask(self.question);
+            }
+            Action::Explained(number, explanation) => {
+                if number == self.reason.number {
+                    self.reason.answer = Some(explanation);
+                }
             }
             Action::Analysed(number, analysis) if number == self.analysis_number => {
                 self.calculating = false;
@@ -1045,9 +1085,22 @@ impl State {
         let garbage = self.garbage.pop().map(Effect::Discard);
         garbage
             .or_else(|| self.next_search())
+            .or_else(|| self.next_reason())
             .or_else(|| self.next_comparison())
             .or_else(|| self.next_settings())
             .or_else(|| self.next_reports())
+    }
+
+    /// Asks about the selected frame if that is a new one.
+    fn next_reason(&mut self) -> Option<Effect> {
+        let frame = self.question.frame;
+        if frame == self.reason.frame {
+            return None;
+        }
+        self.reason.forget();
+        self.reason.frame = frame;
+        let document = Arc::clone(self.document.as_ref()?);
+        Some(Effect::Explain(self.reason.number, document, frame?))
     }
 
     /// One wish after the other.
@@ -1365,8 +1418,14 @@ impl State {
         self.search.forget_hits();
         self.forget_analysis();
         self.question = Question::default();
+        self.reason.forget();
         self.series = None;
         self.find_series();
+        let document = self.document.as_ref();
+        if let Some(frame) = document.and_then(|document| document.frame_in_focus()) {
+            self.series = Some(frame.series);
+            self.question.frame = Some(frame);
+        }
         self.marking = None;
         // Recording again and looking at the changes at once is what that page is for.
         // The same goes for the limit, which stays.
@@ -1480,6 +1539,7 @@ impl State {
             // Zones and frames have other positions now.
             self.pinned = None;
             self.question = Question::default();
+            self.reason.forget();
             self.search.forget_hits();
             self.forget_analysis();
             // It may have been kept for so long that nobody else has it any more.
@@ -1498,6 +1558,10 @@ impl State {
         let series = self.series;
         self.series = series.and_then(|series| document.same_series(&old, series));
         self.find_series();
+        if self.reason.answer == Some(None) {
+            // By now there may be enough frames to compare with.
+            self.reason.forget();
+        }
         self.outdated = true;
         self.search.outdated = !self.search.query().is_empty();
         self.comparison.outdated = true;

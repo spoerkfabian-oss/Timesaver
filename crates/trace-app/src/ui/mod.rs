@@ -58,7 +58,7 @@ pub(crate) fn show(state: &State, ui: &mut Ui, cpu_seconds: Option<f32>) -> Vec<
             .show_separator_line(false)
             .show(ui, |ui| {
                 zone!("Details");
-                details::panel(document, state.pinned, ui, &mut actions)
+                details::panel(state, document, ui, &mut actions)
             });
         free -= details::HEIGHT;
         if !document.trace.frame_series.is_empty() {

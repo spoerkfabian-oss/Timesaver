@@ -5,6 +5,7 @@ use trace_format::{
     Chunk, Ending, Event, EventBlock, EventKind, StringDef, StringId, ThreadId, Timestamp, ZoneId,
 };
 
+use crate::analysis::FrameRef;
 use crate::document::{Document, FRAMES_HEIGHT, TITLE_HEIGHT};
 use crate::headless::{Headless, wheel};
 use crate::output::tests::Folder;
@@ -970,6 +971,12 @@ fn a_stutter_is_found_and_its_place_is_marked() {
     click_button(&mut program, &row);
     program.wait();
     assert_eq!(document(&program).title, "My: Game 7");
+    // The stutter is already selected, so it is explained.
+    let frame = state(&program).question.frame.unwrap();
+    assert_eq!(
+        document(&program).frame(frame).map(|frame| frame.range),
+        document(&program).focus
+    );
     // Whoever wants to keep it for longer.
     assert!(program.button("Save…").is_some());
     // It fills the middle half of the timeline.
@@ -1288,6 +1295,42 @@ fn closing_the_window_while_saving_loses_no_marker() {
     drop(program);
     let list = std::fs::read_to_string(folder.0.join("a.markers.csv"));
     assert!(list.unwrap().contains("Marker 1"));
+}
+
+#[test]
+fn a_stutter_is_explained_when_it_is_selected() {
+    let mut program = with_demo();
+    let frame = |index| Action::SelectFrame(Some(FrameRef { series: 0, index }));
+    program.app.act(frame(60));
+    program.wait();
+    assert!(shows(&program, "Frame 60: "));
+    assert!(shows(&program, "Load Texture took "));
+    assert!(shows(&program, " and is usually not there"));
+    click_button(&mut program, "Show the cause");
+    let zone = state(&program).pinned.unwrap();
+    let (_, zone) = document(&program).zone(zone).unwrap();
+    assert_eq!(document(&program).label(zone.name).text, "Load Texture");
+    assert!(shows(&program, "Zoom to zone"));
+
+    // Another frame takes the place of the bar.
+    program.app.act(frame(110));
+    program.wait();
+    assert!(shows(&program, "Wait for Physics took "));
+    assert!(shows(
+        &program,
+        "Meanwhile on Physics Thread: Narrow Phase took "
+    ));
+    program.app.act(frame(3));
+    program.wait();
+    assert!(shows(&program, "That is usual here"));
+    assert!(program.button("Show the cause").is_none());
+    // The same frame of another recording is asked about again.
+    program.app.act(Action::LoadDemo);
+    program.wait();
+    assert!(shows(&program, "Click a bar to see its details"));
+    program.app.act(frame(3));
+    program.wait();
+    assert!(shows(&program, "That is usual here"));
 }
 
 #[test]

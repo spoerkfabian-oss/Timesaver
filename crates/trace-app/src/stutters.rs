@@ -463,7 +463,11 @@ pub(crate) mod tests {
     /// Leaves a recording of a stutter with this much work behind.
     pub(crate) fn leave(folder: &Path, build: &str, work: u64, now: SystemTime) -> bool {
         let mut recent = running(build, 5_000);
-        recent.stuttered(stutter(4_000, work));
+        recent.stuttered(Stutter {
+            // The next mark.
+            end: Timestamp(4_100 * MS),
+            ..stutter(4_000, work)
+        });
         recent.save(folder, true, now).unwrap()
     }
 

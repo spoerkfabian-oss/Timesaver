@@ -156,6 +156,7 @@ impl App {
         while self.state.loading.is_some()
             || self.state.listing()
             || self.state.analysing()
+            || self.state.reason.is_calculating()
             || self.state.searching()
             || self.state.comparison.work != Work::Nothing
             || self.state.saving.is_some()

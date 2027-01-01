@@ -123,6 +123,10 @@ impl Loader {
                     Some(Action::Loaded(request, open(&source)))
                 });
             }
+            Effect::Explain(number, document, frame) => self.start(move || {
+                zone!("Explain a frame");
+                Some(Action::Explained(number, document.explain(frame)))
+            }),
             Effect::Analyse(number, document, question) => self.start(move || {
                 zone!("Analyse");
                 let analysis = Analysis::new(&document, question);

@@ -1,5 +1,6 @@
 //! What the analysis panel shows. Calculated on another thread, because it can take a while.
 
+use trace_core::explain::{Explanation, explain};
 use trace_core::flame::Flame;
 use trace_core::stats::{Consumer, Difference, compare, frame_stats, longest_frame, top_consumers};
 use trace_core::{Frame, TimeRange, Trace};
@@ -145,6 +146,24 @@ impl Document {
         Some(Frame {
             id: FrameId(frame.index as u32),
             range: TimeRange { start, end },
+        })
+    }
+
+    /// Why this frame took so long, if there are enough others to compare with.
+    pub(crate) fn explain(&self, frame: FrameRef) -> Option<Explanation> {
+        let series = self.trace.frame_series.get(frame.series)?;
+        let index = self.frames.get(frame.series)?.as_ref()?;
+        explain(&self.trace, series, index, self.frame(frame)?)
+    }
+
+    /// The frame that is exactly what this recording was kept for.
+    pub(crate) fn frame_in_focus(&self) -> Option<FrameRef> {
+        let focus = self.focus?;
+        let mut all = self.trace.frame_series.iter().enumerate();
+        all.find_map(|(series, one)| {
+            let index = one.marks.binary_search(&focus.start).ok()?;
+            let frame = FrameRef { series, index };
+            (self.frame(frame)?.range == focus).then_some(frame)
         })
     }
 
