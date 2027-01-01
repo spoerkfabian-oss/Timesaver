@@ -117,7 +117,7 @@
   in `docs/GUIDE.md`.
 - 2027-01-01: A limit for frames belongs to the program and the name of the frames, because most programs call them "Frame".
   Limits from before count for all programs until they are removed.
-- 2027-01-01: Why a frame took long (`trace_core::explain`) is found by comparing it with the 31 nearest normal frames, not
+- 2027-01-01: Why a frame took long (`trace_core::explain`) is found by comparing it with the normal ones among the 32 nearest frames, not
   with the whole recording: a menu and a game have other normal frames. Only own time counts, so the cause is the innermost
   zone. Other threads are only named if they did much more than the longer time explains.
 - 2027-01-01: "Timesaver" is the final name (owner), so "(working title)" is gone.

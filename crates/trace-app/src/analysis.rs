@@ -152,8 +152,7 @@ impl Document {
     /// Why this frame took so long, if there are enough others to compare with.
     pub(crate) fn explain(&self, frame: FrameRef) -> Option<Explanation> {
         let series = self.trace.frame_series.get(frame.series)?;
-        let index = self.frames.get(frame.series)?.as_ref()?;
-        explain(&self.trace, series, index, self.frame(frame)?)
+        explain(&self.trace, series, self.frame(frame)?)
     }
 
     /// The frame that is exactly what this recording was kept for.

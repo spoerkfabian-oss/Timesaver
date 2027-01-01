@@ -4,11 +4,11 @@ use std::collections::HashMap;
 
 use trace_format::{StringId, ThreadId, ZoneId};
 
-use crate::frames::{FrameIndex, is_spike};
+use crate::frames::is_spike;
 use crate::{Frame, FrameSeries, Thread, TimeRange, Trace};
 
-/// So many normal frames around a frame tell what is usual.
-const NEIGHBOURS: usize = 31;
+/// So many frames before and after a frame tell what is usual.
+const NEIGHBOURS: usize = 16;
 /// With fewer nobody knows what is usual.
 const FEWEST: usize = 3;
 /// How many causes are given.
@@ -76,15 +76,10 @@ impl Cause {
     }
 }
 
-/// Compares a frame with the normal ones around it. `index` must be that of the series. `None` if
-/// there are not enough of them.
-pub fn explain(
-    trace: &Trace,
-    series: &FrameSeries,
-    index: &FrameIndex,
-    frame: Frame,
-) -> Option<Explanation> {
-    let mut frames = neighbours(series, index, frame);
+/// Compares a frame of the series with the normal ones around it. `None` if there are not enough
+/// of them.
+pub fn explain(trace: &Trace, series: &FrameSeries, frame: Frame) -> Option<Explanation> {
+    let mut frames = neighbours(series, frame);
     if frames.len() < FEWEST {
         return None;
     }
@@ -128,31 +123,26 @@ pub fn explain(
     Some(explanation)
 }
 
-/// The nearest frames before and after this one that are no stutters themselves, in order.
-fn neighbours(series: &FrameSeries, index: &FrameIndex, frame: Frame) -> Vec<TimeRange> {
-    let normal = |position: usize| {
-        let range = TimeRange {
+/// The nearest frames before and after this one that are no stutters themselves, in order. What is
+/// normal is told by the frames nearby: those of a menu say nothing about the game after it.
+fn neighbours(series: &FrameSeries, frame: Frame) -> Vec<TimeRange> {
+    let count = series.frames().len();
+    let here = (frame.id.0 as usize).min(count);
+    let from = here.saturating_sub(NEIGHBOURS);
+    let to = here.saturating_add(NEIGHBOURS + 1).min(count);
+    let mut near: Vec<_> = (from..to)
+        .filter(|position| *position != here)
+        .map(|position| TimeRange {
             start: series.marks[position],
             end: series.marks[position + 1],
-        };
+        })
+        .collect();
+    let typical = median(near.iter().map(|range| range.duration()).collect());
+    near.retain(|range| {
         let duration = range.duration();
-        let is_normal = duration >= index.typical / 2 && !is_spike(duration, index.typical);
-        is_normal.then_some(range)
-    };
-    let here = frame.id.0 as usize;
-    let count = series.frames().len();
-    let mut before = (0..here.min(count)).rev().filter_map(normal);
-    let mut after = (here.saturating_add(1)..count).filter_map(normal);
-    let mut found = Vec::new();
-    while found.len() < NEIGHBOURS {
-        let pair = [before.next(), after.next()];
-        if pair == [None, None] {
-            break;
-        }
-        found.extend(pair.into_iter().flatten());
-    }
-    found.sort_by_key(|range| range.start);
-    found
+        duration >= typical / 2 && !is_spike(duration, typical)
+    });
+    near
 }
 
 /// What the zones with one name did in each of the frames.
@@ -183,7 +173,7 @@ fn causes(trace: &Trace, thread: &Thread, frames: &[TimeRange], position: usize)
                     frames: vec![(0, 0); frames.len()],
                     longest: None,
                 });
-            sums.frames[at].0 += time;
+            sums.frames[at].0 = sums.frames[at].0.saturating_add(time);
             sums.frames[at].1 += u64::from(zone.start >= range.start);
             if at == position && sums.longest.is_none_or(|(_, longest)| time > longest) {
                 let id = ZoneId {
@@ -258,7 +248,7 @@ mod tests {
     fn why(trace: &Trace, number: u32) -> Option<Explanation> {
         let series = &trace.frame_series[0];
         let frame = series.frames().nth(number as usize).unwrap();
-        explain(trace, series, &FrameIndex::new(series)?, frame)
+        explain(trace, series, frame)
     }
 
     fn name<'a>(trace: &'a Trace, cause: &Cause) -> &'a str {
@@ -301,16 +291,19 @@ mod tests {
     /// Frames of 10 ms with a zone of 4 ms. In each of them happens what `special` says instead:
     /// zones as begin and end in milliseconds, and the length of the frame.
     fn frames(count: u64, special: (u64, &[(u64, u64)], u64)) -> Trace {
+        let normal: (&[_], _) = (&[(0, 4)], 10);
+        let frame = |number| match number == special.0 {
+            true => (special.1, special.2),
+            false => normal,
+        };
+        frames_of((0..count).map(frame))
+    }
+
+    fn frames_of<'a>(all: impl Iterator<Item = (&'a [(u64, u64)], u64)>) -> Trace {
         const MS: u64 = 1_000_000;
         let mut events = vec![(0, EventKind::FrameMark { name: StringId(1) })];
         let mut start = 0;
-        for number in 0..count {
-            let normal: (&[_], _) = (&[(0, 4)], 10);
-            let (zones, length) = if number == special.0 {
-                (special.1, special.2)
-            } else {
-                normal
-            };
+        for (zones, length) in all {
             for (begin, end) in zones {
                 let name = StringId(2);
                 events.push((start + begin, EventKind::ZoneBegin { name }));
@@ -368,6 +361,21 @@ mod tests {
     }
 
     #[test]
+    fn frames_are_compared_with_those_nearby() {
+        let menu = (0..600).map(|_| (&[(0, 1)][..], 2));
+        let game = (0..300).map(|_| (&[(0, 20)][..], 33));
+        let stutter = || [(&[(0, 7)][..], 8)].into_iter();
+        let trace = frames_of(menu.clone().chain(stutter()).chain(menu).chain(game));
+        assert!(!why(&trace, 1_400).unwrap().is_longer());
+        let explanation = why(&trace, 600).unwrap();
+        assert_eq!(
+            (explanation.duration, explanation.usual),
+            (8_000_000, 2_000_000)
+        );
+        assert_eq!(explanation.causes.len(), 1);
+    }
+
+    #[test]
     fn without_normal_frames_around_it_nothing_is_said() {
         let trace = frames(3, (1, &[(0, 20)], 30));
         assert_eq!(why(&trace, 1), None);
@@ -376,6 +384,6 @@ mod tests {
         let series = &trace.frame_series[0];
         let mut frame = series.frames().next().unwrap();
         frame.id = FrameId(u32::MAX);
-        explain(&trace, series, &FrameIndex::new(series).unwrap(), frame);
+        explain(&trace, series, frame);
     }
 }

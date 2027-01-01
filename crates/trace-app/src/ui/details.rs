@@ -106,12 +106,12 @@ fn reason(
     let text = match answer {
         None => "There are too few normal frames around it to say what is different.".to_owned(),
         Some(answer) if !answer.is_longer() => {
-            format!("That is usual here ({}).", duration(answer.usual))
+            format!("Not longer than usual here ({}).", duration(answer.usual))
         }
         Some(answer) => {
             let mut parts: Vec<_> = causes.map(|cause| sentence(document, cause)).collect();
             if parts.is_empty() {
-                parts.push("Everything took a little longer.".to_owned());
+                parts.push("No single thing stands out.".to_owned());
             }
             if let Some(cause) = &answer.elsewhere {
                 let thread = document
@@ -144,7 +144,7 @@ fn sentence(document: &Document, cause: &Cause) -> String {
             let name = &document.label(name).text;
             if cause.usual == 0 {
                 format!("{name} took {time} and is usually not there")
-            } else if count > usual_count.saturating_mul(3) / 2 {
+            } else if usual_count > 0 && count > usual_count.saturating_mul(3) / 2 {
                 format!(
                     "{name} ran {count} times instead of {usual_count} and took {time} instead of {usual}"
                 )

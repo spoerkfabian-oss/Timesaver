@@ -1322,7 +1322,7 @@ fn a_stutter_is_explained_when_it_is_selected() {
     ));
     program.app.act(frame(3));
     program.wait();
-    assert!(shows(&program, "That is usual here"));
+    assert!(shows(&program, "Not longer than usual here"));
     assert!(program.button("Show the cause").is_none());
     // The same frame of another recording is asked about again.
     program.app.act(Action::LoadDemo);
@@ -1330,7 +1330,7 @@ fn a_stutter_is_explained_when_it_is_selected() {
     assert!(shows(&program, "Click a bar to see its details"));
     program.app.act(frame(3));
     program.wait();
-    assert!(shows(&program, "That is usual here"));
+    assert!(shows(&program, "Not longer than usual here"));
 }
 
 #[test]
