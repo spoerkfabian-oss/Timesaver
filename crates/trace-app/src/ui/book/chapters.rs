@@ -94,7 +94,8 @@ pub(super) const CHAPTERS: &[Chapter] = &[
             Show(&pictures::STUTTER),
             Steps(&[
                 "Click a red column. The timeline jumps to that frame.",
-                "Look for the bar that is wider than in other frames.",
+                "Read the line at the bottom. It says what took longer than in the frames around it.",
+                "Click \"Show the cause\" to see that bar.",
                 "Click \"Top 10\" to see which work took the most time in this frame.",
                 "Hold Shift and click a normal column. Then \"Compare\" shows what was different.",
             ]),

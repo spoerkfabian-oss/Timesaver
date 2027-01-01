@@ -41,6 +41,7 @@ Click "Load demo". Each bar is a stretch of work; red bars are deliberate stutte
 | Drag on the ruler, or anywhere with the right mouse button | measure a stretch of time; "Top 10" and "Flame graph" then show only that. A click on the ruler or Esc removes it |
 | Double-click a bar | zoom to it (dimmed bars are several short ones) |
 | Click a column in the chart at the top | jump to that frame and select it; spikes are red, or with a limit what is over it |
+| Read the line at the bottom after that | why this frame took longer than the normal ones around it; "Show the cause" goes to that bar |
 | Shift + click a column | compare that frame with the selected one |
 | "Flame graph", "Top 10", "Compare" | analyse the selected frame, or the whole trace |
 | "Before/After" | see what became faster or slower since an earlier recording, see below |

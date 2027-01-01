@@ -88,3 +88,4 @@ Chosen by the owner on 2026-12-26.
 - [x] Reports about stutters and crashes, on this computer and in a private repository
 - [x] A report after a crash says what the program was doing, and Timesaver records its own slow work
 - [x] "Live" never gets full, and the measuring in the background goes on beside it
+- [x] A selected frame says why it took so long
