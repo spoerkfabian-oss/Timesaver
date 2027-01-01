@@ -14,6 +14,7 @@ use trace_format::{ThreadId, Timestamp, WriteError};
 
 use crate::adopted::ThreadToken;
 use crate::drain::{Drainer, NewThread, Once, Sink};
+use crate::measuring;
 use crate::memory::Memory;
 use crate::program;
 use crate::recorder::{
@@ -35,6 +36,9 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(1);
 struct Viewer {
     address: SocketAddr,
     attempt: Option<Attempt>,
+    /// Whether to start the measuring in the background if nobody listens. Only at the
+    /// first attempt: whoever ends it later wants that.
+    starts_measuring: bool,
 }
 
 /// A connection attempt that is under way.
@@ -45,7 +49,7 @@ struct Attempt {
 
 impl Attempt {
     /// Wakes the current thread as soon as there is an answer.
-    fn begin(address: SocketAddr) -> io::Result<Self> {
+    fn begin(address: SocketAddr, starts_measuring: bool) -> io::Result<Self> {
         let done = Arc::new(AtomicBool::new(false));
         let is_done = Arc::clone(&done);
         let waiting = thread::current();
@@ -53,6 +57,9 @@ impl Attempt {
             .name("trace-connect".to_owned())
             .spawn(move || {
                 let stream = connect(address);
+                if stream.is_err() && starts_measuring {
+                    measuring::start();
+                }
                 is_done.store(true, Ordering::Release);
                 waiting.unpark();
                 stream
@@ -89,10 +96,12 @@ impl Sink for Viewer {
         if self.has_answer()
             && let Some(attempt) = self.attempt.take()
         {
+            // Also if somebody listens: it may end soon because it is being updated.
+            self.starts_measuring = false;
             return attempt.answer();
         }
         if self.attempt.is_none() {
-            self.attempt = Some(Attempt::begin(self.address)?);
+            self.attempt = Some(Attempt::begin(self.address, self.starts_measuring)?);
         }
         Err(io::ErrorKind::WouldBlock.into())
     }
@@ -167,12 +176,17 @@ impl Session {
 
     /// Streams to a viewer on this computer (`trace-app live`) at [`DEFAULT_PORT`].
     ///
+    /// If nobody listens and Timesaver is installed, this starts its measuring in the background,
+    /// unless the user has switched that off.
+    ///
     /// See [`connect`](Self::connect).
     pub fn live() -> Result<Self, WriteError> {
-        Self::connect(
-            SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)),
-            Config::default(),
-        )
+        let viewer = Viewer {
+            address: SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)),
+            attempt: None,
+            starts_measuring: true,
+        };
+        Self::spawn(viewer, Config::default())
     }
 
     /// Streams to a viewer listening at `address`.
@@ -186,6 +200,7 @@ impl Session {
         let viewer = Viewer {
             address,
             attempt: None,
+            starts_measuring: false,
         };
         Self::spawn(viewer, config)
     }
@@ -342,6 +357,7 @@ mod tests {
         let mut viewer = Viewer {
             address,
             attempt: None,
+            starts_measuring: false,
         };
         let begun = viewer.open().unwrap_err();
         assert_eq!(begun.kind(), io::ErrorKind::WouldBlock);
@@ -352,5 +368,14 @@ mod tests {
         let stream = viewer.open().unwrap();
         assert_eq!(stream.peer_addr().unwrap(), address);
         assert!(!viewer.has_answer());
+
+        // Nobody starts the measuring again that was there and has been ended.
+        viewer.starts_measuring = true;
+        assert!(viewer.open().is_err());
+        while !viewer.has_answer() {
+            thread::park();
+        }
+        viewer.open().unwrap();
+        assert!(!viewer.starts_measuring);
     }
 }

@@ -16,6 +16,7 @@ use crate::loading::Source;
 use crate::markers::{MAX_MARKERS, Marker, Markers, clean_name, file_for};
 use crate::recording::{Recording, RecordingId};
 use crate::recordings::Entry;
+use crate::reports::{self, Wish};
 use crate::settings::{self, Settings};
 use crate::stream::{Program, Status, Update};
 use crate::update::{UpdateAction, UpdateEffect, Updates};
@@ -41,6 +42,10 @@ pub(crate) enum Action {
     Measure(Option<bool>),
     /// Whether there is measuring in the background now, and an error text.
     Measuring(bool, Option<String>),
+    /// Connect the reports with a repository, end that, or see how it is.
+    Reports(Wish),
+    /// How sending reports is set up now, or why a wish could not be fulfilled.
+    ReportsAre(Result<reports::Status, String>),
     /// Change the settings.
     Set(Settings),
     /// The settings of the last time have been read, or an error text.
@@ -203,6 +208,8 @@ pub(crate) enum Effect {
     PickSave(Arc<Document>),
     /// Save a recording with its markers.
     Save(Arc<Document>, PathBuf, Kept),
+    /// Do something with the connection for the reports.
+    Reports(Wish),
     /// Write what has changed in the settings: how they were before, and now.
     StoreSettings(Box<[settings::Kept; 2]>),
     PickList(Vec<Marker>),
@@ -406,6 +413,13 @@ pub(crate) struct State {
     pub(crate) measuring: Option<bool>,
     /// How many times the measuring is being switched.
     pub(crate) switching: usize,
+    /// How sending reports is set up, as far as this window knows.
+    pub(crate) reports: reports::Status,
+    /// Why the last wish about it could not be fulfilled.
+    pub(crate) reports_error: Option<String>,
+    /// What to do next with it.
+    reports_wish: Option<Wish>,
+    pub(crate) reports_busy: bool,
     /// The settings have changed since they were last written.
     settings_changed: bool,
     /// The settings as this window knows them from the file.
@@ -476,6 +490,10 @@ impl Default for State {
             settings_open: false,
             measuring: None,
             switching: 0,
+            reports: reports::Status::default(),
+            reports_error: None,
+            reports_wish: None,
+            reports_busy: false,
             settings_changed: false,
             settings_in_file: settings::Kept::default(),
             settings_storing: None,
@@ -525,6 +543,8 @@ impl State {
                 self.settings_open = open;
                 // Creative Hub has a switch for it too.
                 if open && self.measuring.is_some() {
+                    // The collector may have failed to send something.
+                    self.reports_wish.get_or_insert(Wish::Look);
                     return self.apply(Action::Measure(None));
                 }
             }
@@ -537,6 +557,17 @@ impl State {
                 self.switching = self.switching.saturating_sub(1);
                 self.measuring = Some(on);
                 self.error = problem.or(self.error.take());
+            }
+            Action::Reports(wish) => {
+                self.reports_error = None;
+                self.reports_wish = Some(wish);
+            }
+            Action::ReportsAre(result) => {
+                self.reports_busy = false;
+                match result {
+                    Ok(status) => self.reports = status,
+                    Err(error) => self.reports_error = Some(error),
+                }
             }
             Action::Set(settings) => {
                 let settings = settings.within_limits();
@@ -997,6 +1028,17 @@ impl State {
             .or_else(|| self.next_search())
             .or_else(|| self.next_comparison())
             .or_else(|| self.next_settings())
+            .or_else(|| self.next_reports())
+    }
+
+    /// One wish after the other.
+    fn next_reports(&mut self) -> Option<Effect> {
+        if self.reports_busy {
+            return None;
+        }
+        let wish = self.reports_wish.take()?;
+        self.reports_busy = true;
+        Some(Effect::Reports(wish))
     }
 
     /// Writes the settings when the last time is done, so that dragging a number does not write a

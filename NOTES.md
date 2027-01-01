@@ -96,6 +96,12 @@
   times like `1500000 ns`, because Excel rounds long numbers when it saves a list. Not tried with a real Excel yet.
 - 2026-12-26: Old releases are deleted, but their tags stay, because programs name them in `Cargo.toml`.
 - 2026-12-26: A trace without a proper end opens at its last frames.
+- 2026-12-31: Reports go to a private repository (owner), at most one per program and day, and stay on the computer too.
+  Only text is sent: recordings would make the repository large. The key is a fine-grained one for a single repository,
+  because it cannot do more than write there. It is in a file without encryption, like that of GitHub's own `gh`
+  without a keyring.
+- 2026-12-31: A measured program starts the measuring itself, only from the folders of the installers: a folder that is
+  written down somewhere could be changed to start another program.
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.
@@ -114,6 +120,11 @@
 - The live view in the window stops after 10 million events (hours for a small program, much less for a busy one), to
   protect the memory. "Live" starts a new recording.
 - The save dialog of the system has not been tried on a real computer yet, only a made-up one in tests.
+- A Rust program on Linux may hand files that it has open to the measuring that it starts, if it did not mark them as its
+  own. Rust itself always does; C++ programs close them.
+- A Rust program on Windows that is started from a console or an editor does not start the measuring, because that would keep
+  the output of the program open. After a double click it does.
+- Sending reports has only been tried with a made-up GitHub, not with a real key.
 
 ## Phase log
 - **Phase 0** (2026-12-23): project setup, rules, agents, CI.
@@ -148,8 +159,7 @@
   under 10 ms of work in 6 s. An update ends the collector first and starts it again, because Windows cannot replace a running program.
   Recordings of stutters: the owner wanted the files to be easy to get, and the measuring to begin with Timesaver or a
   program, not with the computer. The name of a file has everything that decides which ones stay, so there is no second
-  list. The first 100 frames do not count. Known: a program opened directly, without Timesaver or Creative Hub having
-  run, is not measured.
+  list. The first 100 frames do not count.
   Timesaver measures itself only if the user switches it on, because the owner wants that. Only the thread of the window
   is recorded; the time of the graphics driver is a counter. It pauses while its own live view runs, which would
   otherwise watch itself.

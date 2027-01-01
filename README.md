@@ -88,16 +88,27 @@ buttons on the right hide, enlarge and close the window. Pull at an edge to chan
 well on your computer, switch on "Use the one of the system" in the settings.
 
 ### Measure in the background
-While you use Timesaver, or start programs from Creative Hub, all programs with Timesaver built in are measured, also
-after you close the window. Nothing starts with the computer.
+All programs with Timesaver built in are measured, also while its window is closed. The first program that starts also
+starts the measuring, if Timesaver is installed. Nothing starts with the computer.
 - **Stutters**: the seconds around the five worst ones of each program are kept. Click "Recordings" and then a row with
   "Stuttered"; a marker shows the place. "Compare", "Top 10" and the rest work as always.
 - **Numbers**: `summary.md` in the folder of the recordings is a short text to paste into a chat.
+- **Reports**: after a stutter or a crash, a text about the program is in the folder `reports` next to them.
 - **Off**: "Settings", "Measuring in the background".
 - **Timesaver itself**: is only measured if you switch it on there, and not while "Live" runs.
 
 "Live" still works; the measuring pauses meanwhile. `timesaver --collect` starts it by hand and `--collect-stop` ends
 it. See `docs/MEASUREMENTS.md`.
+
+### Send reports
+Timesaver can put these reports into a private repository on GitHub, at most one per program and day:
+1. Click "Settings", then "Create a key". GitHub opens in the browser.
+2. Choose "Only select repositories" and your repository, then "Generate token", and copy the key.
+3. Back in Timesaver, type the repository as `owner/name`, paste the key and click "Connect".
+
+A public repository is refused. Reports have names of zones, frames, threads and programs, and times; no files. They are in the folder
+`Reports` of the repository. The key is kept in `reports.json` next to the settings, readable for your user
+only, but not encrypted. It lasts a year. "Stop sending" deletes it here; delete it on GitHub too if you do not need it any more.
 
 ### Mark places
 Move the mouse to a place and press M, then type a name and press Enter. If you have measured a stretch of time,

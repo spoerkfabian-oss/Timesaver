@@ -88,6 +88,9 @@ A program that ends without `finish` ends normally. Its trace is cut off but can
 
 ## Live
 
+If nobody listens there and Timesaver is installed, `start_live` starts its measuring in the background, unless the
+user has switched that off.
+
 `start_live(port = 47800)` connects to `trace-app live` on 127.0.0.1 only. It never fails because
 no viewer is there: the background thread tries once a second (at most 0.2 s each time), and
 threads record only while a viewer is connected. A viewer that goes away costs the program

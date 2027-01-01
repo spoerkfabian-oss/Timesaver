@@ -89,7 +89,8 @@ void set_program(const char* name, const char* build = "");
 /// created or a session is already running.
 /// `path` is UTF-8 on every system.
 bool start_file(const char* path, const Config& config = Config{});
-/// Streams to a viewer at 127.0.0.1:`port`. False only if a session is already running or the
+/// Streams to a viewer at 127.0.0.1:`port`. If nobody listens at the usual port and Timesaver is
+/// installed, this starts its measuring in the background, unless the user has switched that off. False only if a session is already running or the
 /// network cannot be used at all.
 bool start_live(std::uint16_t port = kDefaultPort, const Config& config = Config{});
 /// Stops recording on all threads and writes the rest. Waits for the background thread, never
@@ -285,8 +286,10 @@ public:
 #        include <netinet/in.h>
 #        include <netinet/tcp.h>
 #        include <poll.h>
+#        include <spawn.h>
 #        include <sys/file.h>
 #        include <sys/socket.h>
+#        include <sys/wait.h>
 #        include <unistd.h>
 #    endif
 
@@ -803,15 +806,79 @@ inline std::unique_ptr<Output> ConnectViewer(std::uint16_t port)
     return std::make_unique<SocketOutput>(s);
 }
 
+/// The folder where the viewer looks, or nothing if the system does not name one.
+inline std::filesystem::path RecordingsFolder();
+
+/// Starts the measuring in the background if Timesaver is installed and the user has not switched it
+/// off. If it runs already, the second one ends at once. Without it, the program is just not measured.
+inline void StartMeasuring()
+{
+    namespace fs = std::filesystem;
+    const fs::path  recordings = RecordingsFolder();
+    std::error_code error;
+    if (recordings.empty() || fs::exists(recordings / "collect.off", error))
+        return;
+#    if defined(_WIN32)
+    const fs::path folder  = recordings.parent_path() / "Timesaver";
+    const fs::path program = folder / "timesaver.exe";
+    if (!fs::is_regular_file(program, error))
+        return;
+    std::wstring        command = L"\"" + program.wstring() + L"\" --collect";
+    STARTUPINFOW        start{};
+    PROCESS_INFORMATION process{};
+    start.cb = sizeof(start);
+    if (CreateProcessW(program.c_str(), &command[0], nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr,
+                       folder.c_str(), &start, &process)) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+#    else
+    if (!fs::is_regular_file("/opt/timesaver/timesaver", error))
+        return;
+    // The shell ends at once, so the measured program does not have to look after a child.
+    char  shell[]     = "/bin/sh";
+    char  option[]    = "-c";
+    char  script[]    = "cd / && /opt/timesaver/timesaver --collect </dev/null >/dev/null 2>&1 &";
+    char* arguments[] = {shell, option, script, nullptr};
+    // Ctrl+C in the terminal of the measured program does not end it.
+    posix_spawnattr_t attributes;
+    if (posix_spawnattr_init(&attributes) != 0)
+        return;
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        posix_spawnattr_destroy(&attributes);
+        return;
+    }
+    // Files and sockets of the measured program must not stay open after its end.
+    for (fs::directory_iterator entry("/proc/self/fd", error), end; !error && entry != end; entry.increment(error)) {
+        const int file = std::atoi(entry->path().filename().c_str());
+        if (file > 2)
+            posix_spawn_file_actions_addclose(&actions, file);
+    }
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&attributes, 0);
+    pid_t process = 0;
+    if (posix_spawn(&process, shell, &actions, &attributes, arguments, ::environ) == 0) {
+        while (waitpid(process, nullptr, 0) < 0 && errno == EINTR) {
+        }
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+#    endif
+}
+
 /// A connection attempt on a thread of its own: on Windows it takes 0.2 s if nobody listens, and the
 /// buffers would overflow meanwhile.
 class Attempt {
 public:
     /// `wake` is called as soon as there is an answer. Throws if there can be no thread.
-    Attempt(std::uint16_t port, std::function<void()> wake)
-        : m_thread([this, port, wake = std::move(wake)] {
+    /// `measure`: starts the measuring in the background if nobody listens.
+    Attempt(std::uint16_t port, bool measure, std::function<void()> wake)
+        : m_thread([this, port, measure, wake = std::move(wake)] {
               try {
                   m_result = ConnectViewer(port);
+                  if (m_result == nullptr && measure)
+                      StartMeasuring();
               } catch (...) {
                   m_result = nullptr;
               }
@@ -1064,7 +1131,6 @@ inline void PruneRecordings(const std::filesystem::path& folder)
     }
 }
 
-/// The folder where the viewer looks, or nothing if the system does not name one.
 inline std::filesystem::path RecordingsFolder()
 {
     namespace fs = std::filesystem;
@@ -1512,7 +1578,7 @@ private:
         if (!answered) {
             if (m_attempt == nullptr) {
                 try {
-                    m_attempt = std::make_unique<Attempt>(m_port, m_wake);
+                    m_attempt = std::make_unique<Attempt>(m_port, m_startsMeasuring, m_wake);
                 } catch (const std::system_error&) {
                     // No thread now; the next time may be better.
                 }
@@ -1521,6 +1587,8 @@ private:
         }
         std::unique_ptr<Output> output = m_attempt->Take();
         m_attempt.reset();
+        // Only at the first attempt: whoever ends it later wants that, such as an update.
+        m_startsMeasuring = false;
         if (output == nullptr)
             return;
         auto encoder = std::make_unique<Encoder>(*output);
@@ -1709,6 +1777,8 @@ private:
 
     const Program                           m_program;
     const std::uint16_t                     m_port;
+    /// Whether to start the measuring in the background if nobody listens.
+    bool                                    m_startsMeasuring = m_port == kDefaultPort;
     const bool                              m_live;
     const std::function<void()>             m_wake;
     std::unique_ptr<Output>                 m_output;

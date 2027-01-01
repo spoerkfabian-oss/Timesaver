@@ -1,7 +1,7 @@
 //! Measuring in the background: takes in what running programs send, without a window, and keeps
 //! a short line about every run in a file. A live view gets the port while it needs it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
@@ -18,6 +18,8 @@ use trace_format::Ending;
 
 use crate::args::DEFAULT_PORT;
 use crate::measurements::{End, Measurements, line};
+use crate::reports::{self, Place, Sender};
+use crate::settings;
 use crate::signals::{Signals, listen};
 use crate::stream::{Message, News, Stream};
 use crate::stutters::Recent;
@@ -30,7 +32,9 @@ const WRITE: Duration = Duration::from_secs(60);
 /// Measures until [`stop`] is called. Returns at once if another process of this user does it, or
 /// if the user has switched it off.
 pub fn run() -> Result<()> {
-    collect(&signals()?, DEFAULT_PORT)
+    let signals = signals()?;
+    let place = settings::file().map(|file| Place::new(&file, signals.folder()));
+    collect(&signals, DEFAULT_PORT, Sender::new(place))
 }
 
 /// Ends the measuring in the background and waits until everything is written.
@@ -79,6 +83,8 @@ struct Collector {
     runs: BTreeMap<u32, Run>,
     file: Measurements,
     folder: PathBuf,
+    /// Programs with a new stutter or crash that is in no report yet.
+    problems: BTreeSet<String>,
     /// Whether something was measured that is not in the file.
     changed: bool,
     written: Instant,
@@ -98,7 +104,7 @@ impl Receiving {
     }
 }
 
-fn collect(signals: &Signals, port: u16) -> Result<()> {
+fn collect(signals: &Signals, port: u16, mut sender: Sender) -> Result<()> {
     if signals.is_off() {
         return Ok(());
     }
@@ -109,13 +115,7 @@ fn collect(signals: &Signals, port: u16) -> Result<()> {
         return Ok(());
     };
     signals.forget_stop();
-    let mut collector = Collector {
-        runs: BTreeMap::new(),
-        file: Measurements::open(folder),
-        folder: folder.to_owned(),
-        changed: false,
-        written: Instant::now(),
-    };
+    let mut collector = Collector::new(folder.to_owned());
     let mut receiving: Option<Receiving> = None;
     let end = loop {
         if signals.stop_is_wanted() || signals.is_off() {
@@ -135,6 +135,7 @@ fn collect(signals: &Signals, port: u16) -> Result<()> {
         if collector.changed && collector.written.elapsed() >= WRITE {
             collector.write();
         }
+        sender.look();
     };
     if let Some(receiving) = receiving.take() {
         collector.finish(receiving, end);
@@ -144,6 +145,17 @@ fn collect(signals: &Signals, port: u16) -> Result<()> {
 }
 
 impl Collector {
+    fn new(folder: PathBuf) -> Self {
+        Self {
+            runs: BTreeMap::new(),
+            file: Measurements::open(&folder),
+            folder,
+            problems: BTreeSet::new(),
+            changed: false,
+            written: Instant::now(),
+        }
+    }
+
     /// Takes in what arrives during this time.
     fn take_for(&mut self, time: Duration, receiving: Option<&Receiving>) {
         let end = Instant::now() + time;
@@ -185,9 +197,13 @@ impl Collector {
                         run.recent.stuttered(stutter);
                     }
                     let saved = run.recent.save(&self.folder, false, SystemTime::now());
+                    let saved = saved.unwrap_or(false);
+                    if saved {
+                        self.problems.insert(run.program());
+                    }
                     self.changed = true;
                     // So that a program is in the file soon after it has started.
-                    if new && !run.measure.is_empty() || saved.unwrap_or(false) {
+                    if new && !run.measure.is_empty() || saved {
                         self.write();
                     }
                 }
@@ -203,7 +219,10 @@ impl Collector {
                     && !run.measure.is_empty()
                 {
                     // Without the recording there are still the numbers.
-                    let _ = run.recent.save(&self.folder, true, SystemTime::now());
+                    let saved = run.recent.save(&self.folder, true, SystemTime::now());
+                    if saved.unwrap_or(false) || end == End::Sudden {
+                        self.problems.insert(run.program());
+                    }
                     self.file.add(run.line(end));
                     self.write();
                 }
@@ -227,12 +246,24 @@ impl Collector {
         let running = self.runs.values().filter(|run| !run.measure.is_empty());
         let running: Vec<Value> = running.map(|run| run.line(End::Running)).collect();
         // If the disk is full, it is tried again later.
-        self.changed = self.file.write(&running, SystemTime::now()).is_err();
+        let now = SystemTime::now();
+        self.changed = self.file.write(&running, now).is_err();
+        let (file, folder) = (&self.file, &self.folder);
+        self.problems.retain(|program| {
+            let report = file.report(program, &running, now);
+            reports::store(folder, program, &report).is_err()
+        });
         self.written = Instant::now();
     }
 }
 
 impl Run {
+    /// The name as it stands in the file.
+    fn program(&self) -> String {
+        let line = self.line(End::Running);
+        line["program"].as_str().unwrap_or_default().to_owned()
+    }
+
     fn line(&self, end: End) -> Value {
         line(&self.measure.summary(), self.started, end)
     }
@@ -292,13 +323,7 @@ mod tests {
     #[test]
     fn a_stutter_leaves_a_recording_with_the_numbers() {
         let folder = Folder::new("collect-stutter");
-        let mut collector = Collector {
-            runs: BTreeMap::new(),
-            file: Measurements::open(&folder.0),
-            folder: folder.0.clone(),
-            changed: false,
-            written: Instant::now(),
-        };
+        let mut collector = Collector::new(folder.0.clone());
         let mut news = |news| collector.take(Message::Program(1, news), None);
         news(News::Connected);
         let name = StringId(0);
@@ -328,6 +353,11 @@ mod tests {
         assert_eq!(files[0].milliseconds, 80);
         let summary = fs::read_to_string(folder.0.join("summary.md")).unwrap();
         assert!(summary.contains("-80ms-"), "{summary}");
+        let report = fs::read_to_string(folder.0.join("reports/Program-unknown.md")).unwrap();
+        assert!(
+            report.contains("-80ms-") && report.contains("## Ended suddenly"),
+            "{report}"
+        );
     }
 
     #[test]
@@ -335,7 +365,7 @@ mod tests {
         let folder = Folder::new("collect-off");
         let signals = Signals::new(folder.0.clone());
         signals.switch(false, || Ok(())).unwrap();
-        collect(&signals, 0).unwrap();
+        collect(&signals, 0, Sender::new(None)).unwrap();
         assert_eq!(folder.files(), 1);
     }
 
@@ -348,11 +378,11 @@ mod tests {
         drop(free);
         assert!(!signals.has_collector() && !signals.stop_collector().unwrap());
         let copy = signals.clone();
-        let collecting = thread::spawn(move || collect(&copy, port));
+        let collecting = thread::spawn(move || collect(&copy, port, Sender::new(None)));
 
         let (first, second) = (program(port), program(port));
         // Another one has nothing to do.
-        collect(&signals, port).unwrap();
+        collect(&signals, port, Sender::new(None)).unwrap();
         wait_for(&signals, &["running", "running"]);
         first.finish().unwrap();
         wait_for(&signals, &["clean", "running"]);

@@ -18,6 +18,7 @@ use crate::document::Document;
 use crate::markers;
 use crate::recording;
 use crate::recordings::{self, Entry};
+use crate::reports::{self, Place, Status as Reports, Wish};
 use crate::settings;
 use crate::signals::Signals;
 use crate::state::{Action, Effect, Kept};
@@ -78,6 +79,8 @@ pub(crate) struct Loader {
     signals: Option<Signals>,
     /// Where the measuring in the background is switched. `None` if this window leaves it alone.
     pub(crate) background: Option<(Signals, StartCollector)>,
+    /// Where reports are sent. Another one only in tests.
+    pub(crate) github: String,
     /// The running copy of the program, for updates.
     pub(crate) installation: Arc<Installation>,
     /// The file with the settings, if they are kept.
@@ -99,6 +102,7 @@ impl Loader {
             port: DEFAULT_PORT,
             signals: Signals::of_user(),
             background: None,
+            github: reports::GITHUB.to_owned(),
             installation: Arc::new(Installation::detect()),
             settings: None,
             recordings: trace_format::recordings_folder(),
@@ -206,6 +210,29 @@ impl Loader {
                         });
                         Action::Measuring(on, problem)
                     });
+                }
+            }
+            Effect::Reports(wish) => {
+                let recordings = self
+                    .background
+                    .as_ref()
+                    .map(|(signals, _)| signals.folder());
+                let place = self.settings.as_deref().zip(recordings);
+                let place = place.map(|(settings, folder)| Place::new(settings, folder));
+                let github = self.github.clone();
+                let ends = wish == Wish::Disconnect;
+                let work = move || {
+                    let status = place.map_or(Ok(Reports::default()), |place| {
+                        place.fulfil(wish, &github, SystemTime::now())
+                    });
+                    Action::ReportsAre(status.map_err(|error| format!("{error:#}")))
+                };
+                if ends {
+                    // Counts also if the window is closed at once.
+                    self.write(work);
+                } else {
+                    // May wait for the network. Nothing that is saved waits for it.
+                    self.start(move || Some(work()));
                 }
             }
             Effect::StartLive(number) => self.start_live(number),

@@ -3,7 +3,9 @@
 `timesaver --collect` runs without a window and measures every program that has Timesaver built in. It listens on
 `127.0.0.1:47800`, like the live view. One runs per user; a second one ends at once with exit code 0.
 `timesaver --collect-stop` ends it and waits until the files are written. It ends with 0, also if none was running.
-It is started by the Timesaver window, and by Creative Hub when it starts a program. It does not start with the computer.
+It is started by the Timesaver window, by Creative Hub when it starts a program, and by a measured program itself, if
+nobody listens on the usual port when it begins its live session. A program looks for `%LOCALAPPDATA%\Timesaver\timesaver.exe`
+or `/opt/timesaver/timesaver`, and does it once per session. It does not start with the computer.
 End it before you replace the program: on Windows a running program cannot be replaced.
 
 While a Timesaver window shows "Live" (or `trace-app live` runs), the collector lets go of the port. Programs connect
@@ -17,6 +19,8 @@ They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` o
 - `summary.md`: the newest build of every program, to paste into a chat.
 - `NAME-stutter-DATE_TIME-UTC-85ms-5.2x.trace`: a short recording of one of the worst stutters, see below. The
   `.markers.csv` next to it marks the place.
+- `reports/Program-NAME.md`: a report about the newest build of a program, written after each new stutter or sudden end.
+- `reports/sent.json`: what was sent when, and the last error.
 - `collect.off`: while this file exists, nothing is measured. The switches in Timesaver ("Settings") and Creative Hub
   create and delete it, and the one who creates it also calls `--collect-stop`.
 - `measurements.unread.jsonl`: an older list that could not be read, kept so that nothing is lost.
@@ -25,6 +29,12 @@ They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` o
 Both lists are replaced as a whole when a program starts or ends, and at most once a minute while programs run.
 All of them contain the names that programs give to their zones, frames and threads, their times, the values of
 counters, and the name and build of the program. There are no paths and no contents.
+
+## Sending reports
+If the user has connected a repository, the collector writes a report that has changed to `Reports/Program-NAME.md`
+there, at most once in 24 hours per program. Before that it asks GitHub whether the repository is private, and sends nothing
+if not. After an error it waits an hour. The connection is in `reports.json` next to the settings of Timesaver.
+Recordings are never sent.
 
 ## A line of `measurements.jsonl`
 Fields may be added, but never change their meaning. Times ending in `_ms` are milliseconds.
