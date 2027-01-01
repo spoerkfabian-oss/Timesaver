@@ -27,11 +27,11 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: installers
       - run: cargo install cargo-packager --version 0.11.8 --locked
@@ -65,7 +65,7 @@ jobs:
           & "$folder\trace-app.exe" demo "$env:TEMP\demo.trace"
           if ($LASTEXITCODE -ne 0) { throw 'the program does not run' }
           Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows
           path: dist/*
@@ -77,11 +77,11 @@ jobs:
     # An old system, so that the packages also run on others that are not new.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: installers
       - run: sudo apt-get update && sudo apt-get install -y rpm xvfb libgl1-mesa-dri desktop-file-utils appstream
@@ -97,7 +97,7 @@ jobs:
           timeout 10 xvfb-run -a timesaver || result=$?
           # 124: it was still running after 10 seconds.
           test "$result" = 124
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: linux
           path: target/packages/*
@@ -114,13 +114,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           path: all
           merge-multiple: true
       - run: ls -l all
       # Everything in one download.
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Timesaver-all
           path: all/*
