@@ -144,7 +144,7 @@ fn newest(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
             "The recording went on, but its beginning was forgotten. This replaces what you see now",
         );
         if button.clicked() {
-            actions.push(Action::Follow);
+            actions.push(Action::ShowNewest);
         }
     }
 }

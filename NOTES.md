@@ -110,6 +110,9 @@
 - 2027-01-01: The measuring goes on beside "Live" (owner). The live view passes the bytes on over a connection of its own.
   The collector does not keep the port for itself, because then a live view would need it to run, and old programs
   would have no way to reach a window without it.
+- 2027-01-01: On Windows, closing a connection does not wake up a thread that reads from it, and each copy of a connection
+  has timeouts of its own. So readers look five times a second whether they are still wanted. Before, a program that
+  measured nothing could hold up the change between the measuring and "Live".
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.

@@ -147,6 +147,8 @@ pub(crate) enum Action {
     ShowProgram(u32),
     /// Keep the newest moment in view, also if the program has started again since.
     Follow,
+    /// Show the newest version of the shown recording, and its end.
+    ShowNewest,
     /// About a newer version of this program.
     Update(UpdateAction),
     /// Ask the user where to save the live recording that is shown.
@@ -873,22 +875,19 @@ impl State {
             Action::ShowProgram(id) => return self.show_program(id),
             Action::Follow => {
                 let span = self.settings.live_seconds * NS_PER_SECOND;
-                let newest = self.newest().cloned();
-                match &mut self.live {
-                    // Once the program has ended, the next one must not replace what is shown.
-                    Some(live) if live.running => live.follow = Some(span),
-                    Some(_) => {}
-                    None if newest.is_none() => return None,
-                    None => {}
-                }
+                let live = self.live.as_mut()?;
+                // Once the program has ended, the next one must not replace what is shown.
+                live.follow = live.running.then_some(span);
                 self.uncover();
-                let newer = self.programs.newer().filter(|_| self.live.is_some());
-                if let Some(newer) = newer {
+                if let Some(newer) = self.programs.newer() {
                     return self.show_program(newer);
                 }
-                let effect = newest.and_then(|newest| self.grow(newest));
-                self.show_end(span);
-                return effect;
+                return self.show_newest();
+            }
+            Action::ShowNewest => {
+                self.newest()?;
+                self.uncover();
+                return self.show_newest();
             }
             Action::PickSave => {
                 return self.recorded().map(Effect::PickSave);
@@ -1455,6 +1454,13 @@ impl State {
             .document
             .as_ref()
             .filter(|newest| !self.shows(newest))
+    }
+
+    fn show_newest(&mut self) -> Option<Effect> {
+        let newest = self.newest().cloned();
+        let effect = newest.and_then(|newest| self.grow(newest));
+        self.show_end(self.settings.live_seconds * NS_PER_SECOND);
+        effect
     }
 
     /// Whether the user is looking at something that may not be in this newer version any more,
@@ -2139,11 +2145,15 @@ pub(crate) mod tests {
             document.recording = spool.snapshot();
             let mut last = update(1, document, status);
             last.programs[0].connected = false;
+            // Another one with the same name goes on.
+            let mut other = update(2, growing(10, false), Status::Running);
+            other.programs[0].name = last.programs[0].name.clone();
+            last.programs.append(&mut other.programs);
             act(&mut state, Action::LiveUpdate(1, last));
             assert_eq!(state.live.is_none(), stopped);
             let old = state.document.clone().unwrap();
             assert!(state.newest().is_some());
-            act(&mut state, Action::Follow);
+            act(&mut state, Action::ShowNewest);
             let end = state.document.as_ref().unwrap().trace.end;
             assert!(end > old.trace.end && state.newest().is_none());
             assert!(state.view.time_at(state.width) >= end.0 as f64);
