@@ -384,7 +384,7 @@ impl Sent {
             "problem": self.problem,
             "failed": self.failed,
         });
-        output::create_file(&folder.join("sent.json"), true, |mut file| {
+        output::create_own_file(&folder.join("sent.json"), |mut file| {
             Ok(file.write_all(format!("{value:#}\n").as_bytes())?)
         })
     }
@@ -425,7 +425,7 @@ fn checksum(text: &str) -> String {
 pub(crate) fn store(recordings: &Path, program: &str, text: &str) -> Result<()> {
     let folder = recordings.join("reports");
     fs::create_dir_all(&folder)?;
-    output::create_file(&folder.join(file_name(program)), true, |mut file| {
+    output::create_own_file(&folder.join(file_name(program)), |mut file| {
         Ok(file.write_all(text.as_bytes())?)
     })
 }

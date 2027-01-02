@@ -129,10 +129,11 @@
   with the whole recording: a menu and a game have other normal frames. Only own time counts, so the cause is the innermost
   zone. Other threads are only named if they did much more than the longer time explains.
 - 2027-01-01: "Timesaver" is the final name (owner), so "(working title)" is gone.
-- 2027-01-02: Attacked like an enemy would: 77 made-up traces with right checksums, 40 connections at once with damaged data,
+- 2027-01-02: Attacked like an enemy would: 77 made-up traces with right checksums, 40 connections at once with damaged data, 5,000 one after the other,
   random clicks, damaged settings, markers and measurements. Names are foreign text: `format::harmless` takes out what a
   terminal obeys, reports escape tags and links, and a marker such as `=1+1` is stored as `'=1+1`, so that no spreadsheet
-  runs it.
+  runs it. Files that only Timesaver writes never go through a link (`output::create_own_file`). Left: the local port has
+  no login, so every program on this computer can send something made up.
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.

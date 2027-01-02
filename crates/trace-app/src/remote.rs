@@ -123,7 +123,8 @@ fn execute(program: &mut Headless, line: &str) -> Result<String> {
 
 fn numbers(text: &str) -> Result<Vec<f32>> {
     let numbers = text.split_whitespace().map(|word| {
-        let number = word.parse().ok().filter(|number: &f32| number.is_finite());
+        // Larger ones make no sense on a screen, and calculating with them ends at infinity.
+        let number = word.parse().ok().filter(|number: &f32| number.abs() <= 1e6);
         number.with_context(|| format!("\"{word}\" is not a number"))
     });
     numbers.collect()

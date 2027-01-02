@@ -16,7 +16,16 @@ pub(crate) fn create_file(
     replace: bool,
     write: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
-    create(path, replace, OpenOptions::new(), write)
+    // Follow links, so that the file behind a link is replaced and not the link.
+    let real_path = replace.then(|| fs::canonicalize(path).ok()).flatten();
+    let target = real_path.as_deref().unwrap_or(path);
+    create(path, target, replace, OpenOptions::new(), write)
+}
+
+/// Like [`create_file`] with `replace`, for files that only Timesaver writes. If there is a link, it
+/// is replaced, and the file behind it stays as it is: nobody has chosen that one.
+pub(crate) fn create_own_file(path: &Path, write: impl FnOnce(File) -> Result<()>) -> Result<()> {
+    create(path, path, true, OpenOptions::new(), write)
 }
 
 /// Like [`create_file`] with `replace`, but nobody except the user can ever read the file.
@@ -32,28 +41,25 @@ pub(crate) fn create_secret_file(
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         options
     };
-    create(path, true, options, write)
+    create(path, path, true, options, write)
 }
 
+/// `named` is what the user knows, `path` is what is written.
 fn create(
+    named: &Path,
     path: &Path,
     replace: bool,
     mut options: OpenOptions,
     write: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
-    let name = path.display();
-    // Follow links, so that the file behind a link is replaced and not the link.
-    let real_path = fs::canonicalize(path);
-    let path = match &real_path {
-        Ok(real) if replace && !real.is_file() => {
-            bail!(trf!(
-                "\"{name}\" is not a normal file; choose another name",
-                "\"{name}\" ist keine normale Datei; wähle einen anderen Namen"
-            ))
-        }
-        Ok(real) if replace => real,
-        _ => path,
-    };
+    let name = named.display();
+    let existing = fs::symlink_metadata(path);
+    if replace && existing.is_ok_and(|about| !about.is_file() && !about.is_symlink()) {
+        bail!(trf!(
+            "\"{name}\" is not a normal file; choose another name",
+            "\"{name}\" ist keine normale Datei; wähle einen anderen Namen"
+        ));
+    }
     let target = if replace {
         temporary_name(path)
     } else {
@@ -162,5 +168,24 @@ pub(crate) mod tests {
         create_file(&link, true, |mut file| Ok(file.write_all(b"new")?)).unwrap();
         assert!(link.is_symlink());
         assert_eq!(fs::read(&real).unwrap(), b"new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_an_own_file_is_replaced() {
+        let folder = Folder::new("own-link");
+        let other = folder.0.join("other.txt");
+        fs::write(&other, "precious").unwrap();
+        let write = |mut file: File| Ok(file.write_all(b"new")?);
+        for target in [other.clone(), folder.0.join("missing")] {
+            let own = folder.0.join("own.md");
+            let _ = fs::remove_file(&own);
+            std::os::unix::fs::symlink(target, &own).unwrap();
+            create_own_file(&own, write).unwrap();
+            assert!(!own.is_symlink());
+            assert_eq!(fs::read(&own).unwrap(), b"new");
+        }
+        assert_eq!(fs::read(&other).unwrap(), b"precious");
+        assert!(!folder.0.join("missing").exists());
     }
 }

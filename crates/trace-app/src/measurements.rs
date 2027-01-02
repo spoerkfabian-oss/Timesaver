@@ -128,7 +128,8 @@ fn literal(markdown: &str) -> String {
         }
         out.push(letter);
     }
-    out
+    // GitHub makes links of bare addresses.
+    out.replace("://", "\\://").replace("www.", "www\\.")
 }
 
 fn durations(durations: &Durations) -> Value {
@@ -307,9 +308,7 @@ impl Measurements {
 
     fn replace(&self, name: &str, text: &str) -> Result<()> {
         let path = self.folder.join(name);
-        output::create_file(&path, path.exists(), |mut file| {
-            Ok(file.write_all(text.as_bytes())?)
-        })
+        output::create_own_file(&path, |mut file| Ok(file.write_all(text.as_bytes())?))
     }
 }
 
@@ -574,6 +573,7 @@ mod tests {
     #[test]
     fn names_become_no_tags_and_no_links() {
         assert_eq!(literal(r"Vec<int> [x](y) \<"), r"Vec\<int> \[x](y) \\\<");
+        assert_eq!(literal("https://a www.b"), r"https\://a www\.b");
         assert_eq!(clean("a|b`c\u{1b}[2J\u{202e}d"), "a/b/c [2J d");
     }
 

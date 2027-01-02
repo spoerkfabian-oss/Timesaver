@@ -78,7 +78,7 @@ fn the_remote_control_makes_screenshots() {
     let picture = TempFile::new("picture.png");
     let script = format!(
         "size 400 300 2\nclick \"Load demo\"\nwait\nstate\nnonsense\nclick \"Missing\"\n\
-         move 1 x\nopen no-such.trace\nscreenshot {}\nquit\nstate\n",
+         move 1 x\nscroll 1 1 1e38\nopen no-such.trace\nscreenshot {}\nquit\nstate\n",
         picture.text()
     );
     let mut program = Command::new(env!("CARGO_BIN_EXE_trace-app"))
@@ -94,7 +94,7 @@ fn the_remote_control_makes_screenshots() {
     assert!(output.status.success());
     let answers = String::from_utf8(output.stdout).unwrap();
     let answers: Vec<_> = answers.lines().collect();
-    assert_eq!(answers.len(), 10, "{answers:?}");
+    assert_eq!(answers.len(), 11, "{answers:?}");
     assert!(answers[3].contains("trace=Some(\"Demo\")"), "{answers:?}");
     for (answer, start) in answers.iter().zip([
         "ok",
@@ -104,6 +104,7 @@ fn the_remote_control_makes_screenshots() {
         "error unknown command",
         "error there is no button",
         "error \"x\" is not a number",
+        "error \"1e38\" is not a number",
         "error no-such.trace",
         "ok",
         "ok",
