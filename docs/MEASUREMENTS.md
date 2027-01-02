@@ -23,7 +23,7 @@ They are in the folder of the recordings: `%LOCALAPPDATA%\TimesaverRecordings` o
   `.markers.csv` next to it marks the place.
 - `reports/Program-NAME.md`: a report about the newest build of a program, written after each new stutter or sudden end. A sudden
   end names the steps that were still going on. If the name of the program has other signs than letters, digits, `-` and `_`, or is
-  very long, a short checksum follows, so that two programs never share a file.
+  very long, a short checksum follows, so that similar names do not share a file.
 - `reports/sent.json`: what was sent when, and the last error.
 - `collect.off`: while this file exists, nothing is measured. The switches in Timesaver ("Settings") and Creative Hub
   create and delete it, and the one who creates it also calls `--collect-stop`.

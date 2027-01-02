@@ -395,8 +395,8 @@ fn is_over(time: u64, length: u64, now: u64) -> bool {
     now < time || now - time >= length
 }
 
-/// The name of the file for a program. Two programs never share one: if the name had to be changed,
-/// a checksum of the real one follows.
+/// The name of the file for a program. If the name had to be changed, a checksum of the real one
+/// follows, so that similar names do not share a file.
 fn file_name(program: &str) -> String {
     let letters = program.trim().chars().take(60);
     let name: String = letters

@@ -1283,18 +1283,19 @@ mod tests {
     fn a_connection_must_begin_in_time_but_may_be_silent_later() {
         let beginning = Beginning::new(Instant::now() - HEADER_TIMEOUT);
         let stream = start();
-        let mut slow = TcpStream::connect(stream.address()).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut slow = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         slow.write_all(b"T").unwrap();
         let connection = Connection {
-            stream: &slow,
+            stream: &listener.accept().unwrap().0,
             shared: &stream.shared,
             beginning,
         };
-        // Although there may be something to read.
+        // Although there is something to read.
         let error = (&connection).read(&mut [0]).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
         connection.beginning.has_proved();
-        assert!(connection.beginning.check().is_ok());
+        assert_eq!((&connection).read(&mut [0]).unwrap(), 1);
     }
 
     #[test]
