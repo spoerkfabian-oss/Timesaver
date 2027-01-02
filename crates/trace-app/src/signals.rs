@@ -4,13 +4,14 @@
 //! them back when a program ends, however that happens.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write as _};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::language::tr;
+use crate::output;
 use crate::relay::Relay;
 
 /// How long the collector may take to let go of the port or to end.
@@ -101,7 +102,7 @@ impl Signals {
     /// Says where a live view can pass on what it receives, or that it cannot.
     pub(crate) fn set_relay(&self, port: Option<u16>) -> io::Result<()> {
         match port {
-            Some(port) => fs::write(self.relay_file(), port.to_string()),
+            Some(port) => write(&self.relay_file(), &port.to_string()),
             None => match fs::remove_file(self.relay_file()) {
                 Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
@@ -155,7 +156,7 @@ impl Signals {
             }
         } else {
             fs::create_dir_all(&self.folder)?;
-            fs::write(self.off_file(), "")?;
+            write(&self.off_file(), "")?;
             self.stop_collector().map(drop)
         }
     }
@@ -179,7 +180,7 @@ impl Signals {
         if !self.has_collector() {
             return Ok(false);
         }
-        fs::write(self.stop_file(), "")?;
+        write(&self.stop_file(), "")?;
         let start = Instant::now();
         while self.has_collector() {
             if start.elapsed() > PATIENCE {
@@ -224,6 +225,12 @@ pub(crate) fn listen(
     }
 }
 
+/// Never through a link into another file.
+fn write(path: &Path, text: &str) -> io::Result<()> {
+    let written = output::create_own_file(path, |mut file| Ok(file.write_all(text.as_bytes())?));
+    written.map_err(|error| io::Error::other(format!("{error:#}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,6 +260,22 @@ mod tests {
         });
         assert!(new.unwrap().is_none());
         assert_eq!(pauses, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_folder_does_not_lead_to_other_files() {
+        let folder = Folder::new("signal-link");
+        let signals = Signals::new(folder.0.clone());
+        let other = folder.0.join("other.txt");
+        fs::write(&other, "precious").unwrap();
+        for file in [signals.relay_file(), signals.off_file()] {
+            std::os::unix::fs::symlink(&other, file).unwrap();
+        }
+        signals.set_relay(Some(1)).unwrap();
+        signals.switch(false, || Ok(())).unwrap();
+        assert_eq!(fs::read(&other).unwrap(), b"precious");
+        assert_eq!(fs::read(signals.relay_file()).unwrap(), b"1");
     }
 
     #[test]
