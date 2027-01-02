@@ -1,7 +1,7 @@
 //! What the user has chosen for the window, and the file that keeps it.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{ErrorKind, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use serde_json::{Map, Value, json};
 
-use crate::input::read_file;
+use crate::input::{open_lock, read_file};
 use crate::language::Language;
 use crate::limits::{ByFrames, Frames};
 use crate::output;
@@ -261,9 +261,7 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
     }
     // Another window must not write between reading and writing. Without a lock, which some
     // network drives do not have, it is still most unlikely.
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(false);
-    let lock = options.open(path.with_extension("lock"));
+    let lock = open_lock(&path.with_extension("lock"));
     let _lock = lock.and_then(|file| file.lock().map(|()| file));
     let kept = match read(path) {
         Ok(file) => now.merged_into(before, file),

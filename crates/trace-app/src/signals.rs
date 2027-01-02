@@ -3,13 +3,14 @@
 //! They meet in the folder of the recordings. Locks say who is there, because the system gives
 //! them back when a program ends, however that happens.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, ErrorKind, Write as _};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::input;
 use crate::language::tr;
 use crate::output;
 use crate::relay::Relay;
@@ -43,9 +44,7 @@ impl Signals {
 
     fn open(&self, name: &str) -> io::Result<File> {
         trace_format::create_private_folder(&self.folder)?;
-        let mut options = OpenOptions::new();
-        let options = options.write(true).create(true).truncate(false);
-        options.open(self.folder.join(name))
+        input::open_lock(&self.folder.join(name))
     }
 
     /// Makes this process the collector while the file is open. `None` if there is one already.
@@ -78,7 +77,7 @@ impl Signals {
 
     fn is_held(&self, name: &str) -> bool {
         // Without the file nobody ever had it.
-        let file = OpenOptions::new().write(true).open(self.folder.join(name));
+        let file = input::open(&self.folder.join(name));
         file.is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
     }
 
@@ -112,7 +111,8 @@ impl Signals {
 
     /// The connection for what a live view passes on, if there is a collector that wants it.
     pub(crate) fn relay(&self) -> Option<Relay> {
-        let port = fs::read_to_string(self.relay_file()).ok()?.parse().ok()?;
+        let port = input::read_file(&self.relay_file(), 16).ok()?;
+        let port = str::from_utf8(&port).ok()?.parse().ok()?;
         // A collector that was killed has left its number behind.
         if !self.has_collector() {
             return None;

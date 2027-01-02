@@ -395,7 +395,15 @@ fn a_crash_of_a_cpp_program_leaves_its_recording() {
 #[test]
 fn old_parts_of_a_cpp_recording_go_and_open_zones_stay() {
     let folder = TempFolder::new("rotate");
+    // The program creates the folder itself.
+    fs::remove_dir(&folder.0).unwrap();
     crash(&["rotate", folder.text()]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&folder.0).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "others can look into it");
+    }
     let list = folder.recordings();
     assert_eq!(list.len(), 1);
     let count = list[0].parts.len();
@@ -437,6 +445,9 @@ fn a_cpp_program_tidies_up_and_respects_the_locks_of_others() {
         // The later the program began, the older the recording.
         write(format!("{}-1-0.1.trace", 100 + age), age, b"");
     }
+
+    // Not a file, like a pipe, which would stop the program that looks into it. It does not count.
+    fs::create_dir(folder.0.join("200-1-0.1.trace")).unwrap();
 
     let mut program = Command::new(env!("TRACE_CPP_TESTS"))
         .args(["memory", folder.text()])

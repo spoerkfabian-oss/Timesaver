@@ -1,6 +1,6 @@
 //! Reading whole files without ever filling the memory.
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{Error, ErrorKind, Read, Result};
 use std::path::Path;
 
@@ -14,11 +14,27 @@ pub(crate) fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
 
 /// Opens the file at `path`. Anything else is an error, because reading a pipe can wait forever.
 pub(crate) fn open(path: &Path) -> Result<File> {
-    if !std::fs::metadata(path)?.is_file() {
-        let problem = tr!("this is not a normal file", "das ist keine normale Datei");
-        return Err(Error::new(ErrorKind::InvalidInput, problem));
-    }
+    check(path)?;
     File::open(path)
+}
+
+/// Opens a file that is only there to be locked, and creates it if it is missing. Anything else
+/// than a file is an error.
+pub(crate) fn open_lock(path: &Path) -> Result<File> {
+    match check(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false).open(path)
+}
+
+fn check(path: &Path) -> Result<()> {
+    if std::fs::metadata(path)?.is_file() {
+        return Ok(());
+    }
+    let problem = tr!("this is not a normal file", "das ist keine normale Datei");
+    Err(Error::new(ErrorKind::InvalidInput, problem))
 }
 
 /// Reads to the end. It is an error if there are more than `max` bytes.
@@ -46,7 +62,9 @@ mod tests {
 
     #[test]
     fn only_files_are_read() {
-        let error = read_file(&std::env::temp_dir(), 4).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        let folder = std::env::temp_dir();
+        for error in [read_file(&folder, 4).err(), open_lock(&folder).err()] {
+            assert_eq!(error.unwrap().kind(), ErrorKind::InvalidInput);
+        }
     }
 }

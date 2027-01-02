@@ -1095,11 +1095,14 @@ inline void PruneRecordings(const std::filesystem::path& folder)
         const auto part = ParsePart(entry->path());
         if (!part)
             continue;
+        std::error_code gone; // files may disappear while we look
+        const auto      about = fs::status(entry->path(), gone);
+        if (fs::exists(about) && !fs::is_regular_file(about))
+            continue; // reading a pipe could wait forever
         Recording& recording = found[part->first.Text()];
         recording.id         = part->first;
         recording.files.emplace(part->second, entry->path());
-        std::error_code gone; // files may disappear while we look
-        const auto      size = fs::file_size(entry->path(), gone);
+        const auto size = fs::file_size(entry->path(), gone);
         if (!gone)
             recording.bytes += size;
         const auto written = fs::last_write_time(entry->path(), gone);
@@ -1178,7 +1181,9 @@ public:
     static std::unique_ptr<CrashMemory> Create(const std::filesystem::path& folder, const Program& program)
     {
         std::error_code error;
-        std::filesystem::create_directories(folder, error);
+        // Recordings tell what somebody does, so a new folder is for the current user only.
+        if (std::filesystem::create_directories(folder, error))
+            std::filesystem::permissions(folder, std::filesystem::perms::owner_all, error);
         std::unique_ptr<CrashMemory> memory(new CrashMemory(folder, program));
         if (!TakeId(folder, memory->m_id, memory->m_lock))
             return nullptr;

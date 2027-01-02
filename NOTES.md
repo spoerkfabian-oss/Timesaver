@@ -135,7 +135,7 @@
   runs it. Files that only Timesaver writes never go through a link (`output::create_own_file`). Left: the local port has
   no login, so every program on this computer can send something made up.
   The client held against viewers that never read, read slowly, hang up or talk back, and against thousands of short threads;
-  Miri (ring buffer) and ThreadSanitizer found nothing. A pipe in the folder of the recordings stopped every game with crash
+  Miri (ring buffer), ThreadSanitizer (Rust and C++) and AddressSanitizer (C++) found nothing. A pipe in the folder of the recordings stopped every game with crash
   memory at its start; now only normal files are opened there. New folders are for the current user only.
 
 ## Known issues
