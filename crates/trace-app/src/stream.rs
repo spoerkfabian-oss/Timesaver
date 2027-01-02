@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use trace_core::TraceBuilder;
 use trace_core::live::{FrameLine, LiveStats};
+use trace_core::{TraceBuilder, size_of_names};
 use trace_format::{Chunk, Ending, Event, EventBlock, EventKind, ReadError, TraceReader};
 
 use crate::document::{Document, program_title};
@@ -326,18 +326,6 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
 /// So many bytes of names one connection may bring. They are kept as long as the recording, and no
 /// program that names its zones in a sensible way comes near.
 pub(crate) const MAX_NAMES: usize = 64 << 20;
-
-/// About how much memory the names in a chunk need.
-pub(crate) fn size_of_names(chunk: &Chunk) -> usize {
-    // The entry in a table counts too, so that empty names are not free.
-    let size = |text: &String| text.len() + 64;
-    match chunk {
-        Chunk::Strings(strings) => strings.iter().map(|one| size(&one.text)).sum(),
-        Chunk::Threads(threads) => threads.iter().map(|one| size(&one.name)).sum(),
-        Chunk::Program(program) => size(&program.name) + size(&program.build),
-        Chunk::Events(_) | Chunk::End(_) => 0,
-    }
-}
 
 /// The beginning of a connection. It must prove soon that it brings a trace, because something that
 /// sends nothing, or only a byte now and then, must not keep others out.

@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use trace_core::live::{LiveStats, SecondReport};
+use trace_core::size_of_names;
 use trace_format::{Chunk, Ending, ReadError, TraceReader};
 
 use crate::args::DEFAULT_PORT;
@@ -20,7 +21,7 @@ use crate::document::program_title;
 use crate::format::{duration, one_line};
 use crate::relay::Passing;
 use crate::signals::{Signals, listen};
-use crate::stream::{Beginning, HEADER_TIMEOUT, MAX_NAMES, size_of_names};
+use crate::stream::{Beginning, HEADER_TIMEOUT, MAX_NAMES};
 
 /// Settings of `trace-app live`.
 #[derive(Debug, PartialEq)]

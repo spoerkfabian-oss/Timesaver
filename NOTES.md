@@ -142,6 +142,7 @@
   disk would send the same reports every minute. A download ends after 60 s without any data. A list of measurements
   that another program holds is never replaced; it is read later, and reports wait for it. Held: the key never follows a
   redirect, files on a full disk stay whole, and a collector that was killed 25 times left no damaged file.
+  A made-up file of 8 MB needed 1.6 GB, all of it names; files with more than 256 MB of names are refused now.
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.

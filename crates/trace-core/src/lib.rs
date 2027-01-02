@@ -21,7 +21,7 @@ pub mod search;
 pub mod stats;
 pub mod timeline;
 
-pub use builder::{TooLarge, TraceBuilder};
+pub use builder::{TooLarge, TraceBuilder, size_of_names};
 pub use load::{LoadError, load, load_file};
 pub use model::{Counter, Frame, FrameSeries, Name, Sample, Thread, TimeRange, Trace, Zone};
 pub use parts::read_parts;
