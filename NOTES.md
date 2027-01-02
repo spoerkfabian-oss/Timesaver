@@ -143,7 +143,7 @@
 - Judged and left (audit, 2027-01-02):
   - Writing to a link changes the file behind it, as in most programs.
   - A program that sends more than 64 MB of names is disconnected, and again each time it comes back, because it sends all
-    names again. What was recorded before stays.
+    names again. What was recorded before stays. `trace-app live` ends with an error.
   - Every click that needs slow work starts a thread. `--remote-control` reads lines of any length, but only from the
     program that started it.
   - On Windows, "Game" and "game" share one report file. Reports written up to `build-32` under a shortened name stay next

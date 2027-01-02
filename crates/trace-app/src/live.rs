@@ -136,8 +136,8 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// Reads one connection to its end, or until it has brought more than `max_names` bytes of names,
-/// because these are kept. Calls `begun` once the input has proved to be a trace.
+/// Reads one connection to its end. It is an error if it brings more than `max_names` bytes of
+/// names, because these are kept. Calls `begun` once the input has proved to be a trace.
 fn receive(
     input: impl Read,
     begun: impl FnOnce() -> io::Result<()>,
@@ -169,12 +169,12 @@ fn receive(
                 names += size_of_names(&chunk);
                 if names > max_names {
                     print(out, &stats.finish())?;
-                    writeln!(
-                        out,
-                        "The program sends new names all the time, so the connection was closed. \
-                         Use the same few names for zones and threads."
-                    )?;
-                    return Ok(());
+                    // Not only this connection: the program would come back and send them all
+                    // again, each time into a new file.
+                    bail!(
+                        "the program sends new names all the time; use the same few names for \
+                         zones and threads, and start again"
+                    );
                 }
                 if let Chunk::Program(program) = &chunk {
                     writeln!(out, "Program: {}", program_title(Some(program)))?;
@@ -427,15 +427,12 @@ mod tests {
     }
 
     #[test]
-    fn too_many_names_end_the_connection() {
+    fn too_many_names_are_an_error() {
         let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
-        let text = |max_names| {
-            let mut out = Vec::new();
-            receive(&trace[..], || Ok(()), max_names, &mut out).unwrap();
-            String::from_utf8(out).unwrap()
-        };
-        assert!(text(0).contains("new names all the time"));
-        assert!(!text(MAX_NAMES).contains("new names all the time"));
+        let receive = |max_names| receive(&trace[..], || Ok(()), max_names, &mut Vec::new());
+        let error = receive(0).unwrap_err().to_string();
+        assert!(error.contains("new names all the time"), "{error}");
+        assert!(receive(MAX_NAMES).is_ok());
     }
 
     #[test]
