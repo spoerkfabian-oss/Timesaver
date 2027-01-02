@@ -111,10 +111,12 @@ impl LiveStats {
             Chunk::Events(block) => {
                 // Lost events are blamed on the second of the block's first event.
                 if let Some(first) = block.events.first() {
-                    self.second(first.time).dropped += block.dropped;
+                    let second = self.second(first.time);
+                    second.dropped = second.dropped.saturating_add(block.dropped);
                 } else if block.dropped > 0 {
                     let latest = self.latest;
-                    self.second(latest).dropped += block.dropped;
+                    let second = self.second(latest);
+                    second.dropped = second.dropped.saturating_add(block.dropped);
                 }
                 for event in &block.events {
                     self.latest = self.latest.max(event.time);
@@ -311,6 +313,17 @@ mod tests {
         // The frame from 0.95 s to 2.5 s ended in second 2.
         assert_eq!(rest[0].frames[0].max, 1_550 * MS);
         assert_eq!(rest[1].dropped, 3);
+    }
+
+    #[test]
+    fn absurd_numbers_of_lost_events_do_no_harm() {
+        let mut live = start();
+        for block in [&[mark(0)][..], &[]] {
+            for _ in 0..2 {
+                assert!(live.add(events(0, u64::MAX, block)).is_empty());
+            }
+        }
+        assert_eq!(live.finish()[0].dropped, u64::MAX);
     }
 
     #[test]
