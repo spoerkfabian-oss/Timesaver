@@ -42,7 +42,7 @@ impl Signals {
     }
 
     fn open(&self, name: &str) -> io::Result<File> {
-        fs::create_dir_all(&self.folder)?;
+        trace_format::create_private_folder(&self.folder)?;
         let mut options = OpenOptions::new();
         let options = options.write(true).create(true).truncate(false);
         options.open(self.folder.join(name))
@@ -155,7 +155,7 @@ impl Signals {
                 _ => start(),
             }
         } else {
-            fs::create_dir_all(&self.folder)?;
+            trace_format::create_private_folder(&self.folder)?;
             write(&self.off_file(), "")?;
             self.stop_collector().map(drop)
         }

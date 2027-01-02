@@ -5,7 +5,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -19,6 +19,7 @@ use trace_format::{
 };
 
 use crate::format::duration;
+use crate::input;
 use crate::markers::{self, Marker, PALETTE};
 use crate::output;
 
@@ -269,7 +270,7 @@ impl StutterFile {
     /// `None` for all other files.
     fn at(path: PathBuf) -> Option<Self> {
         let (milliseconds, tenths) = parse(path.file_name()?.to_str()?)?;
-        let about = fs::metadata(&path).ok()?;
+        let about = fs::metadata(&path).ok().filter(fs::Metadata::is_file)?;
         Some(Self {
             program: program_in(&path),
             path,
@@ -297,7 +298,7 @@ impl StutterFile {
 }
 
 fn program_in(path: &Path) -> Option<Program> {
-    let mut reader = TraceReader::new(BufReader::new(File::open(path).ok()?)).ok()?;
+    let mut reader = TraceReader::new(BufReader::new(input::open(path).ok()?)).ok()?;
     match reader.next_chunk() {
         Ok(Some(Chunk::Program(program))) => Some(program),
         _ => None,
@@ -536,7 +537,7 @@ pub(crate) mod tests {
         assert_eq!(works(&folder.0), [15, 40, 45, 50, 60]);
         // So do old ones.
         for file in list(&folder.0).unwrap() {
-            let file = File::options().write(true).open(file.path).unwrap();
+            let file = fs::File::options().write(true).open(file.path).unwrap();
             file.set_modified(now - 2 * FRESH).unwrap();
         }
         assert!(leave(&folder.0, "8", 12, now));

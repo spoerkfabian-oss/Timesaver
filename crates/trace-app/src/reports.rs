@@ -424,7 +424,7 @@ fn checksum(text: &str) -> String {
 /// Writes a report on this computer. It is sent later, if at all.
 pub(crate) fn store(recordings: &Path, program: &str, text: &str) -> Result<()> {
     let folder = recordings.join("reports");
-    fs::create_dir_all(&folder)?;
+    trace_format::create_private_folder(&folder)?;
     output::create_own_file(&folder.join(file_name(program)), |mut file| {
         Ok(file.write_all(text.as_bytes())?)
     })

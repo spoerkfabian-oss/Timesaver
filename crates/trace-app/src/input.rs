@@ -9,7 +9,16 @@ use crate::language::tr;
 /// Reads the file at `path`. It is an error if it has more than `max` bytes, even if it only grows
 /// while it is read.
 pub(crate) fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
-    read_all(File::open(path)?, max)
+    read_all(open(path)?, max)
+}
+
+/// Opens the file at `path`. Anything else is an error, because reading a pipe can wait forever.
+pub(crate) fn open(path: &Path) -> Result<File> {
+    if !std::fs::metadata(path)?.is_file() {
+        let problem = tr!("this is not a normal file", "das ist keine normale Datei");
+        return Err(Error::new(ErrorKind::InvalidInput, problem));
+    }
+    File::open(path)
 }
 
 /// Reads to the end. It is an error if there are more than `max` bytes.
@@ -33,5 +42,11 @@ mod tests {
         // This one never ends.
         let error = read_all(std::io::repeat(0), 4).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::FileTooLarge);
+    }
+
+    #[test]
+    fn only_files_are_read() {
+        let error = read_file(&std::env::temp_dir(), 4).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
     }
 }

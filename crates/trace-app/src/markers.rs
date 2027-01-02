@@ -11,7 +11,7 @@ use trace_core::TimeRange;
 use trace_format::Timestamp;
 
 use crate::format::{duration, harmless};
-use crate::input::read_all;
+use crate::input::{self, read_all};
 use crate::language::{tr, trf};
 use crate::output;
 
@@ -113,7 +113,7 @@ impl Markers {
     /// Reads the list that belongs to the trace at `path`. Without one there are no markers yet.
     pub(crate) fn of_trace(path: &Path) -> Result<Self> {
         let file = file_for(path);
-        let list = match File::open(&file) {
+        let list = match input::open(&file) {
             Err(error) if error.kind() == ErrorKind::NotFound => Self::default(),
             opened => opened.map_err(Into::into).and_then(read).with_context(|| {
                 trf!(

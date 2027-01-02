@@ -26,6 +26,21 @@ pub fn recordings_folder() -> Option<PathBuf> {
     Some(state.join("timesaver").join("recordings"))
 }
 
+/// Creates the folder if it is missing. Then only the current user can look into it, because
+/// recordings tell what somebody does. An existing folder stays as it is.
+pub fn create_private_folder(folder: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder)
+}
+
+/// Whether opening `path` could wait forever or do something strange, as with a pipe or a device.
+fn is_special(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|about| !about.is_file())
+}
+
 /// Tells recordings apart: seconds since 1970, process and a running number. Sorted by time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RecordingId {
@@ -79,7 +94,7 @@ pub struct OwnRecording {
 impl OwnRecording {
     /// Creates the folder if needed and begins a recording without parts.
     pub fn create(folder: &Path) -> io::Result<Self> {
-        fs::create_dir_all(folder)?;
+        create_private_folder(folder)?;
         let mut attempts = 0;
         loop {
             let id = RecordingId::next();
@@ -163,6 +178,9 @@ pub fn list_recordings(folder: &Path) -> io::Result<Vec<Recording>> {
             continue;
         };
         let path = entry.path();
+        if is_special(&path) {
+            continue;
+        }
         // The entry of the folder may be outdated on Windows.
         let metadata = fs::metadata(&path).ok();
         let bytes = metadata.as_ref().map_or(0, |metadata| metadata.len());
@@ -242,6 +260,9 @@ impl Recording {
 
     /// The lock, unless the program that writes the recording has it.
     fn claim(&self) -> Option<File> {
+        if is_special(&self.lock) {
+            return None;
+        }
         let mut options = OpenOptions::new();
         let options = options.write(true).create(true).truncate(false);
         let lock = options.open(&self.lock).ok()?;
@@ -341,6 +362,8 @@ mod tests {
         ] {
             fs::write(folder.join(name), "abc").unwrap();
         }
+        // Not a file, like a pipe, which would stop the program that looks into it.
+        fs::create_dir(folder.join("50-7-0.11.trace")).unwrap();
         let list = list_recordings(&folder).unwrap();
         let ids: Vec<_> = list.iter().map(|one| one.id.to_string()).collect();
         assert_eq!(ids, ["9-7-0", "50-7-0"]);
@@ -350,8 +373,19 @@ mod tests {
         assert!(!list[1].is_running());
         // Deleting takes the parts before the gap too, and nothing else.
         assert!(list[1].delete().unwrap());
-        assert_eq!(names(&folder).len(), 6);
+        assert_eq!(names(&folder).len(), 7);
         assert_eq!(list_recordings(&folder).unwrap().len(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn others_cannot_look_into_a_new_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("private");
+        OwnRecording::create(&folder).unwrap().discard();
+        let mode = fs::metadata(&folder).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
         fs::remove_dir_all(folder).unwrap();
     }
 
