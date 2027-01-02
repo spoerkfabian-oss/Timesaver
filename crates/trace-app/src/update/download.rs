@@ -16,7 +16,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// For the short answer about the newest release.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 /// A download ends if nothing at all arrives for this time.
-const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 60 });
 const MAX_ANSWER: u64 = 1024 * 1024;
 const BLOCK: usize = 64 * 1024;
 

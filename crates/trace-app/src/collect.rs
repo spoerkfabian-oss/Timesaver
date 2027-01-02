@@ -285,11 +285,14 @@ impl Collector {
         // If the disk is full, it is tried again later.
         let now = SystemTime::now();
         self.changed = self.file.write(&running, now).is_err();
-        let (file, folder) = (&self.file, &self.folder);
-        self.problems.retain(|program| {
-            let report = file.report(program, &running, now);
-            reports::store(folder, program, &report).is_err()
-        });
+        // Otherwise the older runs may be missing, and a report would hide that.
+        if !self.changed {
+            let (file, folder) = (&self.file, &self.folder);
+            self.problems.retain(|program| {
+                let report = file.report(program, &running, now);
+                reports::store(folder, program, &report).is_err()
+            });
+        }
         self.written = Instant::now();
     }
 }
@@ -413,6 +416,23 @@ mod tests {
             report.contains("Thread 1 was doing: ?\n") && !report.contains("Thread 0 was"),
             "{report}"
         );
+    }
+
+    #[test]
+    fn a_report_waits_until_the_older_runs_can_be_read() {
+        let folder = Folder::new("collect-blocked");
+        let list = folder.0.join("measurements.jsonl");
+        // Neither a list nor something that can be moved away.
+        fs::write(&list, vec![b' '; 3_000_000]).unwrap();
+        fs::create_dir(folder.0.join("measurements.unread.jsonl")).unwrap();
+        let mut collector = Collector::new(folder.0.clone());
+        collector.problems.insert("Game".to_owned());
+        collector.write();
+        let report = folder.0.join("reports/Program-Game.md");
+        assert!(collector.changed && !report.exists());
+        fs::write(&list, "").unwrap();
+        collector.write();
+        assert!(!collector.changed && report.exists());
     }
 
     #[test]

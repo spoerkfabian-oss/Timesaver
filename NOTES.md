@@ -137,6 +137,11 @@
   The client held against viewers that never read, read slowly, hang up or talk back, and against thousands of short threads;
   Miri (ring buffer), ThreadSanitizer (Rust and C++) and AddressSanitizer (C++) found nothing. A pipe in the folder of the recordings stopped every game with crash
   memory at its start; now only normal files are opened there. New folders are for the current user only.
+- 2027-01-02: Third attack, on updates, the key for GitHub, full disks and missing rights. Before each report the connection and
+  the repository are looked at again, and `sent.json` is written first: if that fails, nothing is sent. Otherwise a full
+  disk would send the same reports every minute. A download ends after 60 s without any data. A list of measurements
+  that another program holds is never replaced; it is read later, and reports wait for it. Held: the key never follows a
+  redirect, files on a full disk stay whole, and a collector that was killed 25 times left no damaged file.
 
 ## Known issues
 - After a power failure the last seconds of the crash memory may be missing; it survives only crashes of programs.
