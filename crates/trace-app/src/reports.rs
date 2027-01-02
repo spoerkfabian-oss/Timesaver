@@ -48,6 +48,8 @@ const MAX_ANSWER: u64 = 4 * 1024 * 1024;
 /// Somebody else may write into the repository at the same moment.
 const ATTEMPTS: u32 = 3;
 const MAX_FILE: u64 = 1 << 20;
+/// How many bytes of the name of a program are in the name of its file.
+const MAX_NAME: usize = 180;
 
 /// Allows writing into the repository. Never shown and never part of an error.
 #[derive(Clone, PartialEq, Eq)]
@@ -398,7 +400,12 @@ fn is_over(time: u64, length: u64, now: u64) -> bool {
 /// The name of the file for a program. If the name had to be changed, a checksum of the real one
 /// follows, so that similar names do not share a file.
 fn file_name(program: &str) -> String {
-    let letters = program.trim().chars().take(60);
+    let mut bytes = 0;
+    // Folders have a limit for the length of names, in bytes.
+    let letters = program.trim().chars().take(60).take_while(|letter| {
+        bytes += letter.len_utf8();
+        bytes <= MAX_NAME
+    });
     let name: String = letters
         .map(|letter| match letter {
             letter if letter.is_alphanumeric() => letter,
@@ -473,10 +480,17 @@ fn send(place: &Place, github: &str, now: SystemTime) -> Result<()> {
         return Ok(());
     }
     due.sort();
+    // If this cannot be written, for example because the disk is full, nothing is sent: nobody would
+    // know it afterwards, and the same reports would go out again and again.
+    sent.write(&place.folder)?;
     let api = Api::new(github, &target);
-    let mut result = api.check_private();
+    let mut result = Ok(());
     for (name, text, hash) in due {
-        result = result.and_then(|()| {
+        // The user may have ended or changed the connection meanwhile.
+        if place.target().as_ref() != Some(&target) {
+            break;
+        }
+        result = api.check_private().and_then(|()| {
             let message = format!("docs(timesaver): {name}");
             api.write(&in_address(&name), &text, &message)
         });
@@ -484,6 +498,8 @@ fn send(place: &Place, github: &str, now: SystemTime) -> Result<()> {
             break;
         }
         sent.files.insert(name, (time, hash));
+        // At once, because the program may end before the next one.
+        sent.write(&place.folder)?;
     }
     sent.problem = result.err().map(|error| problem(&error));
     sent.failed = if sent.problem.is_some() { time } else { 0 };
@@ -562,6 +578,15 @@ pub(crate) mod tests {
 
     /// Answers one request after the other with these. Then nobody answers any more.
     pub(crate) fn github(answers: &[(u16, &str)]) -> (String, Asked) {
+        github_with(answers, |_| {})
+    }
+
+    /// Calls `meanwhile` with the number of each request before it is answered. With status 301,
+    /// the text is where to ask instead.
+    fn github_with(
+        answers: &[(u16, &str)],
+        mut meanwhile: impl FnMut(usize) + Send + 'static,
+    ) -> (String, Asked) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let answers: Vec<_> = answers
@@ -571,7 +596,7 @@ pub(crate) mod tests {
         let asked = Asked::default();
         let list = Arc::clone(&asked);
         thread::spawn(move || {
-            for (status, text) in answers {
+            for (number, (status, text)) in answers.into_iter().enumerate() {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let (mut first, mut key, mut length) = (String::new(), String::new(), 0);
@@ -593,9 +618,12 @@ pub(crate) mod tests {
                 let first = first.trim().trim_end_matches(" HTTP/1.1").to_owned();
                 let body = serde_json::from_slice(&body).unwrap_or_default();
                 list.lock().unwrap().push((first, key, body));
+                meanwhile(number);
+                let other = if status == 301 { &*text } else { "/" };
                 write!(
                     stream,
-                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    "HTTP/1.1 {status} X\r\nLocation: {other}\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{text}",
                     text.len()
                 )
                 .unwrap();
@@ -786,6 +814,81 @@ pub(crate) mod tests {
         assert_eq!(asked.len(), 3);
         assert!(asked[2].0.ends_with("/Program-Game.md"), "{}", asked[2].0);
         assert_eq!(place.status().problem, None);
+    }
+
+    #[test]
+    fn nothing_more_is_sent_after_the_connection_was_ended() {
+        let folder = Folder::new("reports-ended");
+        let place = connected(&folder);
+        store(&folder.0, "A", "text").unwrap();
+        store(&folder.0, "B", "text").unwrap();
+        let connection = place.connection.clone();
+        let one = [PRIVATE, (404, "{}"), (201, "{}")];
+        // The user ends it while the first report is on its way.
+        let (address, asked) = github_with(&[one, one].concat(), move |number| {
+            if number == 2 {
+                fs::remove_file(&connection).unwrap();
+            }
+        });
+        send(&place, &address, at(1000)).unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        assert_eq!(place.status(), Status::default());
+    }
+
+    #[test]
+    fn a_repository_that_becomes_public_gets_no_more_reports() {
+        let folder = Folder::new("reports-public");
+        let place = connected(&folder);
+        store(&folder.0, "A", "text").unwrap();
+        store(&folder.0, "B", "text").unwrap();
+        let public = (200, r#"{"private": false}"#);
+        let (address, asked) = github(&[
+            PRIVATE,
+            (404, "{}"),
+            (201, "{}"),
+            public,
+            (404, "{}"),
+            (201, "{}"),
+        ]);
+        send(&place, &address, at(1000)).unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 4);
+        assert!(place.status().problem.unwrap().contains("public"));
+        // The first one is not sent again.
+        assert_eq!(Sent::read(&place.folder).files.len(), 1);
+    }
+
+    #[test]
+    fn nothing_is_sent_again_and_again_if_that_cannot_be_noted() {
+        let folder = Folder::new("reports-full");
+        let place = connected(&folder);
+        store(&folder.0, "Game", "text").unwrap();
+        // As with a full disk or a folder without rights.
+        fs::create_dir(place.folder.join("sent.json")).unwrap();
+        let (address, asked) = github(&[PRIVATE, (404, "{}"), (201, "{}")]);
+        assert!(send(&place, &address, at(1000)).is_err());
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_key_does_not_go_to_another_address() {
+        let folder = Folder::new("reports-elsewhere");
+        let place = place(&folder);
+        let (other, asked) = github(&[PRIVATE, (404, "{}"), (201, "{}")]);
+        let (address, _) = github(&[(301, &other), (301, &other), (301, &other)]);
+        let _ = place.fulfil(wish(), &address, at(100));
+        let asked = asked.lock().unwrap();
+        assert!(!asked.is_empty());
+        assert!(asked.iter().all(|(_, key, _)| key.is_empty()), "{asked:?}");
+    }
+
+    #[test]
+    fn the_longest_name_still_fits_into_a_folder() {
+        let folder = Folder::new("reports-long");
+        // Four bytes each.
+        store(&folder.0, &"\u{20000}".repeat(80), "text").unwrap();
+        store(&folder.0, &"\u{20000}".repeat(79), "text").unwrap();
+        let files = fs::read_dir(folder.0.join("reports")).unwrap();
+        assert_eq!(files.count(), 2);
     }
 
     #[test]
