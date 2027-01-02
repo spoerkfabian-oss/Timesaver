@@ -24,10 +24,14 @@ pub(crate) fn create_secret_file(
     path: &Path,
     write: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
-    let mut options = OpenOptions::new();
+    let options = OpenOptions::new();
     // On Windows the folder of the user has such rights already.
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let options = {
+        let mut options = options;
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options
+    };
     create(path, true, options, write)
 }
 

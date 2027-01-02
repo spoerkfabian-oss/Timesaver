@@ -140,8 +140,9 @@
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace, with crash memory 0.1.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
-- Judged and left (audit, 2027-01-02): Writing to a link changes the file behind it, as in most programs. Every
-  new name that a program sends is kept while it is connected. Every click that needs slow work starts a thread. `--remote-control`
+- Judged and left (audit, 2027-01-02): Writing to a link changes the file behind it, as in most programs. A
+  program that sends more than 64 MB of names is disconnected by the window and the collector and may come back;
+  `trace-app live` keeps them all. The queue keeps its limit for events also if the last message has none. Every click that needs slow work starts a thread. `--remote-control`
   reads lines of any length, but only from the program that started it. Two windows that store settings in the same
   instant can lose one change. On Windows, "Game" and "game" share one
   report file. Reports written up to `build-32` under a shortened name stay next to the new ones and can be deleted.

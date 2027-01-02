@@ -317,6 +317,22 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
     }
 }
 
+/// So many bytes of names one connection may bring. They are kept as long as the recording, and no
+/// program that names its zones in a sensible way comes near.
+const MAX_NAMES: usize = 64 << 20;
+
+/// About how much memory the names in a chunk need.
+fn size_of_names(chunk: &Chunk) -> usize {
+    // The entry in a table counts too, so that empty names are not free.
+    let size = |text: &String| text.len() + 64;
+    match chunk {
+        Chunk::Strings(strings) => strings.iter().map(|one| size(&one.text)).sum(),
+        Chunk::Threads(threads) => threads.iter().map(|one| size(&one.name)).sum(),
+        Chunk::Program(program) => size(&program.name) + size(&program.build),
+        Chunk::Events(_) | Chunk::End(_) => 0,
+    }
+}
+
 /// The beginning of a connection. It must prove soon that it brings a trace, because something that
 /// sends nothing, or only a byte now and then, must not keep others out.
 pub(crate) struct Beginning {
@@ -351,6 +367,7 @@ struct Connection<'a> {
     stream: &'a TcpStream,
     shared: &'a Shared,
     beginning: Beginning,
+    max_names: usize,
 }
 
 impl Read for &Connection<'_> {
@@ -380,6 +397,7 @@ fn receive(stream: &TcpStream, from: &From, shared: &Shared, sender: &Sender) ->
         stream,
         shared,
         beginning: Beginning::new(Instant::now()),
+        max_names: MAX_NAMES,
     };
     match from {
         From::Programs(signals) => {
@@ -413,9 +431,15 @@ fn read(input: impl Read, connection: &Connection, sender: &Sender) -> Option<Me
     connection.beginning.has_proved();
     let id = connection.shared.programs.fetch_add(1, Ordering::SeqCst) + 1;
     sender.send(Message::Program(id, News::Connected)).ok()?;
+    let mut names = 0;
     let ending = loop {
         match reader.next_chunk() {
             Ok(Some(chunk)) => {
+                names += size_of_names(&chunk);
+                if names > connection.max_names {
+                    // Closed from here, so it is no crash. The program may connect again.
+                    return Some(Message::Program(id, News::Left));
+                }
                 let news = Message::Program(id, News::Chunk(chunk));
                 sender.send(news).ok()?;
             }
@@ -764,7 +788,8 @@ mod tests {
     use trace_client::{Config, Session, counter, frame_mark, zone};
     use trace_core::{Trace, load_file};
     use trace_format::{
-        Compression, Event, EventBlock, EventKind, StringId, ThreadId, Timestamp, TraceWriter,
+        Compression, Event, EventBlock, EventKind, StringDef, StringId, ThreadId, Timestamp,
+        TraceWriter,
     };
 
     use super::*;
@@ -1290,12 +1315,53 @@ mod tests {
             stream: &listener.accept().unwrap().0,
             shared: &stream.shared,
             beginning,
+            max_names: MAX_NAMES,
         };
         // Although there is something to read.
         let error = (&connection).read(&mut [0]).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
         connection.beginning.has_proved();
         assert_eq!((&connection).read(&mut [0]).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_program_with_new_names_all_the_time_does_not_fill_the_memory() {
+        let mut writer = TraceWriter::new(Vec::new(), Compression::None).unwrap();
+        for id in 0..10 {
+            let text = "x".repeat(36);
+            let color = None;
+            let name = StringDef {
+                id: StringId(id),
+                text,
+                color,
+            };
+            writer.write_strings(&[name]).unwrap();
+        }
+        let trace = writer.finish(Timestamp(1)).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let stream = start();
+        // Every name counts as 100 bytes.
+        let after = |max_names| {
+            let connection = Connection {
+                stream: &socket,
+                shared: &stream.shared,
+                beginning: Beginning::new(Instant::now()),
+                max_names,
+            };
+            let (sender, receiver) = queue(MAX_WAITING);
+            let last = read(&trace[..], &connection, &sender);
+            drop(sender);
+            (last, std::iter::from_fn(|| receiver.recv().ok()).count())
+        };
+        // "Connected" and the chunks before the limit.
+        let (last, messages) = after(500);
+        assert!(matches!(last, Some(Message::Program(_, News::Left))));
+        assert_eq!(messages, 1 + 5);
+        let (last, _) = after(1000);
+        let Some(Message::Program(_, News::Ended(Ending::Clean))) = last else {
+            panic!("{last:?}")
+        };
     }
 
     #[test]
