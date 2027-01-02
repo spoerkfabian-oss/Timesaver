@@ -285,8 +285,8 @@ impl Collector {
         // If the disk is full, it is tried again later.
         let now = SystemTime::now();
         self.changed = self.file.write(&running, now).is_err();
-        // Otherwise the older runs may be missing, and a report would hide that.
-        if !self.changed {
+        // Otherwise a report would hide that older runs are missing.
+        if self.file.knows_older_runs() {
             let (file, folder) = (&self.file, &self.folder);
             self.problems.retain(|program| {
                 let report = file.report(program, &running, now);
@@ -433,6 +433,14 @@ mod tests {
         fs::write(&list, "").unwrap();
         collector.write();
         assert!(!collector.changed && report.exists());
+
+        // Somebody has only the short text open.
+        fs::remove_file(&report).unwrap();
+        fs::remove_file(folder.0.join("summary.md")).unwrap();
+        fs::create_dir(folder.0.join("summary.md")).unwrap();
+        collector.problems.insert("Game".to_owned());
+        collector.write();
+        assert!(collector.changed && report.exists());
     }
 
     #[test]

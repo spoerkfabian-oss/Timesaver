@@ -244,6 +244,11 @@ impl Measurements {
         Some(lines.collect())
     }
 
+    /// Whether the runs from before this start are known. If not, [`write`](Self::write) looks again.
+    pub(crate) fn knows_older_runs(&self) -> bool {
+        !self.blocked
+    }
+
     /// Adds a run that has ended.
     pub(crate) fn add(&mut self, run: Value) {
         self.ended.push(run);
