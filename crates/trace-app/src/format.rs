@@ -39,18 +39,27 @@ pub(crate) fn size(bytes: u64) -> String {
     }
 }
 
+/// Names come from other programs. A letter that a terminal would take as a command, or that turns
+/// the text around it, becomes a space.
+pub(crate) fn harmless(letter: char) -> char {
+    match letter {
+        '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => ' ',
+        letter if letter.is_control() => ' ',
+        letter => letter,
+    }
+}
+
 /// A name that fits into one line: without line breaks and not endless. The middle is left out,
 /// because long names often differ only at the end.
 pub(crate) fn one_line(text: &str) -> String {
     const END_CHARS: usize = 60;
-    let clean = |c: char| if c.is_control() { ' ' } else { c };
     let count = text.chars().count();
     if count <= 2 * END_CHARS {
-        return text.chars().map(clean).collect();
+        return text.chars().map(harmless).collect();
     }
     let start = text.chars().take(END_CHARS);
     let end = text.chars().skip(count - END_CHARS);
-    start.chain(['…']).chain(end).map(clean).collect()
+    start.chain(['…']).chain(end).map(harmless).collect()
 }
 
 /// A counter value: whole numbers without decimals.

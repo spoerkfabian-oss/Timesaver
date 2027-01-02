@@ -156,7 +156,10 @@ fn fetch(
     };
     let answer = agent(newest).get(&offer.url).call().with_context(broken)?;
     // One byte more shows that the file is too long.
-    let mut input = answer.into_body().into_reader().take(offer.size + 1);
+    let mut input = answer
+        .into_body()
+        .into_reader()
+        .take(offer.size.saturating_add(1));
     let mut file = File::create(path).with_context(unsaved)?;
     let mut hash = Sha256::new();
     let mut block = vec![0; BLOCK];

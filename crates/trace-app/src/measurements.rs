@@ -13,6 +13,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use trace_core::measure::{Durations, RunSummary};
 
+use crate::format::harmless;
 use crate::input::read_file;
 use crate::{output, stutters};
 
@@ -117,6 +118,19 @@ pub(crate) fn line(run: &RunSummary, started: SystemTime, connected: Duration, e
     })
 }
 
+/// Names such as `Vec<int>` or `[x](y)` stay what they are: they become no tags and no links.
+/// Our own text has none.
+fn literal(markdown: &str) -> String {
+    let mut out = String::with_capacity(markdown.len());
+    for letter in markdown.chars() {
+        if matches!(letter, '\\' | '<' | '[') {
+            out.push('\\');
+        }
+        out.push(letter);
+    }
+    out
+}
+
 fn durations(durations: &Durations) -> Value {
     json!({
         "average": ms(durations.average),
@@ -142,8 +156,7 @@ fn clean(name: &str) -> String {
     letters
         .map(|letter| match letter {
             '|' | '`' => '/',
-            letter if letter.is_control() => ' ',
-            letter => letter,
+            letter => harmless(letter),
         })
         .collect()
 }
@@ -246,7 +259,7 @@ impl Measurements {
         self.replace("measurements.jsonl", &lines.concat())?;
         self.replace(
             "summary.md",
-            &(summary(&all, now) + &recordings(&self.folder, |_| true)),
+            &literal(&(summary(&all, now) + &recordings(&self.folder, |_| true))),
         )
     }
 
@@ -289,7 +302,7 @@ impl Measurements {
         let is_wanted = |file: &stutters::StutterFile| {
             file.program.as_ref().map_or("", |program| &*program.name) == name
         };
-        out + &recordings(&self.folder, is_wanted)
+        literal(&(out + &recordings(&self.folder, is_wanted)))
     }
 
     fn replace(&self, name: &str, text: &str) -> Result<()> {
@@ -556,6 +569,12 @@ mod tests {
 
     fn at(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn names_become_no_tags_and_no_links() {
+        assert_eq!(literal(r"Vec<int> [x](y) \<"), r"Vec\<int> \[x](y) \\\<");
+        assert_eq!(clean("a|b`c\u{1b}[2J\u{202e}d"), "a/b/c [2J d");
     }
 
     #[test]

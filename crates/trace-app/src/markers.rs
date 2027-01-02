@@ -10,7 +10,7 @@ use egui::Color32;
 use trace_core::TimeRange;
 use trace_format::Timestamp;
 
-use crate::format::duration;
+use crate::format::{duration, harmless};
 use crate::input::read_all;
 use crate::language::{tr, trf};
 use crate::output;
@@ -143,8 +143,7 @@ impl Marker {
 
 /// What a name may be: one line that is not endless.
 pub(crate) fn clean_name(text: &str) -> String {
-    let clean = |c: char| if c.is_control() { ' ' } else { c };
-    text.chars().take(MAX_NAME).map(clean).collect()
+    text.chars().take(MAX_NAME).map(harmless).collect()
 }
 
 /// Where the markers of the trace at `path` are kept: right next to it.
@@ -191,15 +190,35 @@ pub(crate) fn set_aside(path: &Path) -> Result<()> {
     fs::rename(path, name).with_context(|| format!("\"{}\"", path.display()))
 }
 
+/// Whether spreadsheets take the text for a formula and run it, perhaps behind signs that were put
+/// in front by [`as_text`].
+fn looks_like_formula(text: &str) -> bool {
+    let text = text.trim_start_matches('\'');
+    text.starts_with(['=', '+', '-', '@'])
+}
+
+/// With the sign in front that makes it a text in spreadsheets.
+fn as_text(name: &str) -> String {
+    let sign = if looks_like_formula(name) { "'" } else { "" };
+    format!("{sign}{name}")
+}
+
+/// The opposite of [`as_text`].
+fn from_text(cell: &str) -> &str {
+    let name = cell.strip_prefix('\'');
+    name.filter(|name| looks_like_formula(name)).unwrap_or(cell)
+}
+
 fn text_of(list: &[Marker]) -> String {
     // Spreadsheets need the first sign to recognise UTF-8. German ones do not split at a comma. The
     // unit makes the numbers text: otherwise Excel would round them as soon as it saves the list.
     let mut text = format!("\u{feff}{NAME};Start;Duration;{START};{LENGTH};{COLOR}\r\n");
     for marker in list {
-        let name = if marker.name.contains([';', ',', '"', '\t']) {
-            format!("\"{}\"", marker.name.replace('"', "\"\""))
+        let name = as_text(&marker.name);
+        let name = if name.contains([';', ',', '"', '\t']) {
+            format!("\"{}\"", name.replace('"', "\"\""))
         } else {
-            marker.name.clone()
+            name
         };
         let (start, length) = (marker.range.start.0, marker.range.duration());
         let [red, green, blue, _] = marker.color.to_array();
@@ -262,7 +281,7 @@ fn parse(text: &str) -> Result<Markers> {
         };
         let color = color.and_then(|column| parse_color(cell(column)));
         let color = color.unwrap_or(PALETTE[0]);
-        let added = markers.insert(clean_name(cell(name)), range, color);
+        let added = markers.insert(clean_name(from_text(cell(name))), range, color);
         if added.is_none() {
             bail!(trf!(
                 "there are more than {MAX_MARKERS} markers",
@@ -324,6 +343,22 @@ mod tests {
 
     fn names(markers: &Markers) -> Vec<&str> {
         markers.list().iter().map(|one| &*one.name).collect()
+    }
+
+    #[test]
+    fn a_name_is_never_a_formula_in_a_spreadsheet() {
+        let names = ["=1+1", "-5 ms", "+", "@a", "'=x", "'quoted'", "a=b", "=a;b"];
+        let mut markers = Markers::default();
+        for (time, name) in (0..).zip(names) {
+            markers.insert(name.to_owned(), range(time, time), PALETTE[0]);
+        }
+        let text = text_of(markers.list());
+        for line in text.lines() {
+            let cell = line.trim_start_matches(['\u{feff}', '"']);
+            assert!(!cell.starts_with(['=', '+', '-', '@']), "{line}");
+        }
+        let read = parse(&text).unwrap();
+        assert_eq!(self::names(&read), names);
     }
 
     #[test]

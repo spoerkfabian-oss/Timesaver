@@ -36,7 +36,7 @@ pub(super) fn show(state: &State, ctx: &Context, actions: &mut Vec<Action>) {
         .constrain(true)
         .show(ctx, |ui| {
             larger(ui);
-            let width = WIDTH.min(screen.width() - 40.0);
+            let width = WIDTH.min(screen.width() - 40.0).max(60.0);
             ui.set_width(width);
             // At a large size not everything fits.
             let height = (screen.height() - 130.0).max(60.0);

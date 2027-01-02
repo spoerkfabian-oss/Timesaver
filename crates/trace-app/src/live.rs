@@ -17,7 +17,7 @@ use trace_format::{Chunk, Ending, ReadError, TraceReader};
 
 use crate::args::DEFAULT_PORT;
 use crate::document::program_title;
-use crate::format::duration;
+use crate::format::{duration, one_line};
 use crate::relay::Passing;
 use crate::signals::{Signals, listen};
 use crate::stream::{Beginning, HEADER_TIMEOUT, MAX_NAMES, size_of_names};
@@ -232,8 +232,8 @@ pub(crate) fn text(report: &SecondReport) -> String {
             &mut out,
             format!(
                 "{} / {}: {} frame{}, median {}, max {}{spikes}",
-                frame.thread,
-                frame.series,
+                one_line(&frame.thread),
+                one_line(&frame.series),
                 frame.count,
                 if frame.count == 1 { "" } else { "s" },
                 duration(frame.median),
@@ -245,7 +245,14 @@ pub(crate) fn text(report: &SecondReport) -> String {
         let zones: Vec<String> = report
             .top_zones
             .iter()
-            .map(|zone| format!("{} {} ({}x)", zone.name, duration(zone.total), zone.count))
+            .map(|zone| {
+                format!(
+                    "{} {} ({}x)",
+                    one_line(&zone.name),
+                    duration(zone.total),
+                    zone.count
+                )
+            })
             .collect();
         line(&mut out, format!("Most time: {}", zones.join(", ")));
     }
@@ -253,7 +260,7 @@ pub(crate) fn text(report: &SecondReport) -> String {
         let counters: Vec<String> = report
             .counters
             .iter()
-            .map(|(name, value)| format!("{name} = {value}"))
+            .map(|(name, value)| format!("{} = {value}", one_line(name)))
             .collect();
         line(&mut out, format!("Counters: {}", counters.join(", ")));
     }
@@ -382,6 +389,30 @@ mod tests {
         );
         let empty = SecondReport::default();
         assert_eq!(text(&empty), "[   0 s] nothing recorded\n");
+    }
+
+    #[test]
+    fn names_cannot_give_commands_to_the_terminal() {
+        let evil = "\u{1b}[2J\u{9b}1m\rname";
+        let report = SecondReport {
+            frames: vec![FrameLine {
+                series: evil.to_owned(),
+                thread: evil.to_owned(),
+                count: 1,
+                median: 1,
+                max: 1,
+                spikes: 0,
+            }],
+            top_zones: vec![ZoneLine {
+                name: evil.to_owned(),
+                total: 1,
+                count: 1,
+            }],
+            counters: vec![(evil.to_owned(), 1.0)],
+            ..SecondReport::default()
+        };
+        let is_command = |letter: char| letter.is_control() && letter != '\n';
+        assert!(!text(&report).contains(is_command));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! list that could disagree with the folder. See `docs/MEASUREMENTS.md`.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -55,6 +55,8 @@ pub(crate) struct Recent {
     program: Option<Program>,
     strings: BTreeMap<StringId, StringDef>,
     threads: BTreeMap<ThreadId, String>,
+    /// More names of threads than this are worth a look at which are still needed.
+    most_threads: usize,
     parts: VecDeque<Part>,
     bytes: usize,
     newest: Timestamp,
@@ -78,10 +80,11 @@ impl Recent {
             Chunk::Threads(threads) => {
                 let threads = threads.iter().map(|one| (one.id, one.name.clone()));
                 self.threads.extend(threads);
-                if self.threads.len() > MAX_THREADS {
-                    let parts = &self.parts;
-                    self.threads
-                        .retain(|id, _| parts.iter().any(|part| part.thread == *id));
+                // Not after every new one, because that takes long if all of them are needed.
+                if self.threads.len() > self.most_threads.max(MAX_THREADS) {
+                    let used: BTreeSet<_> = self.parts.iter().map(|part| part.thread).collect();
+                    self.threads.retain(|id, _| used.contains(id));
+                    self.most_threads = 2 * self.threads.len();
                 }
             }
             Chunk::Events(block) => {

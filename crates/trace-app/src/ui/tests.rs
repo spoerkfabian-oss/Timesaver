@@ -1338,6 +1338,20 @@ fn a_stutter_is_explained_when_it_is_selected() {
 }
 
 #[test]
+fn a_tiny_window_draws_everything() {
+    let mut program = Headless::new(vec2(WIDTH, HEIGHT), 1.0);
+    click_button(&mut program, "Load demo");
+    click_button(&mut program, "Settings");
+    // Some window managers ignore the smallest size that a program wants.
+    for size in [vec2(300.0, 200.0), vec2(30.0, 20.0), vec2(1.0, 1.0)] {
+        program.resize(size, 1.0);
+        program.wait();
+    }
+    program.resize(vec2(WIDTH, HEIGHT), 1.0);
+    assert!(program.button("Back to normal").is_some());
+}
+
+#[test]
 fn nothing_in_the_settings_is_cut_off_in_a_narrow_window() {
     for (width, below) in [(700.0, true), (1000.0, false)] {
         let mut program = Headless::new(vec2(width, 1100.0), 1.0);

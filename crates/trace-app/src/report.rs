@@ -7,7 +7,7 @@ use trace_core::{FrameSeries, Trace};
 use trace_format::Ending;
 
 use crate::document::program_title;
-use crate::format::duration;
+use crate::format::{duration, one_line};
 
 const ROWS: usize = 10;
 
@@ -46,7 +46,12 @@ fn write_report(out: &mut String, trace: &Trace) -> fmt::Result {
     writeln!(out, "Length: {}", duration(trace.range().duration()))?;
     writeln!(out, "\nThreads")?;
     for thread in &trace.threads {
-        writeln!(out, "  {:<24} {:>9} zones", thread.name, thread.zones.len())?;
+        writeln!(
+            out,
+            "  {:<24} {:>9} zones",
+            one_line(&thread.name),
+            thread.zones.len()
+        )?;
     }
 
     if !trace.frame_series.is_empty() {
@@ -57,7 +62,7 @@ fn write_report(out: &mut String, trace: &Trace) -> fmt::Result {
         )?;
     }
     for series in &trace.frame_series {
-        let name = &trace.name(series.name).text;
+        let name = one_line(&trace.name(series.name).text);
         let Some(stats) = frame_stats(series) else {
             writeln!(out, "  {name:<16}{:>7}", 0)?;
             continue;
@@ -81,7 +86,7 @@ fn write_report(out: &mut String, trace: &Trace) -> fmt::Result {
         writeln!(
             out,
             "  {:<24}{:>9}{:>13}{:>13}",
-            trace.name(consumer.name).text,
+            one_line(&trace.name(consumer.name).text),
             consumer.count,
             duration(consumer.self_time),
             duration(consumer.total)
@@ -123,7 +128,7 @@ fn write_slowest_frame(out: &mut String, trace: &Trace, series: &FrameSeries) ->
         writeln!(
             out,
             "  {:<24}{:>13}{:>13}",
-            trace.name(difference.name).text,
+            one_line(&trace.name(difference.name).text),
             duration(difference.first),
             duration(difference.second)
         )?;
