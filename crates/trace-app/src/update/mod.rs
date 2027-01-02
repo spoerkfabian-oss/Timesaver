@@ -171,6 +171,8 @@ pub(crate) struct Package {
 }
 
 const NOTES_LENGTH: usize = 100;
+/// The files have about 10 MB. Something enormous would only fill the disk.
+const MAX_SIZE: u64 = 1 << 30;
 
 /// Compares the newest release with the running build. `Ok(None)` means that there is nothing new.
 fn compare(json: &str, current: u64, kind: Kind) -> Result<Option<Offer>, String> {
@@ -220,7 +222,10 @@ fn compare(json: &str, current: u64, kind: Kind) -> Result<Option<Offer>, String
             .as_str()
             .ok_or_else(unreadable)?
             .to_owned(),
-        size: asset["size"].as_u64().ok_or_else(unreadable)?,
+        size: asset["size"]
+            .as_u64()
+            .filter(|size| *size <= MAX_SIZE)
+            .ok_or_else(unreadable)?,
         sha256: sha256.to_ascii_lowercase(),
     }))
 }

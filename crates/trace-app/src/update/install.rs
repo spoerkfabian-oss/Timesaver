@@ -2,19 +2,23 @@
 //! has ended, installs, and starts the program again.
 
 use std::fs;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::input::read_file;
 use crate::language::{tr, trf};
+use crate::output;
 use crate::signals::Signals;
 
 use super::{Installation, Kind, Package};
 
 /// The script leaves this file behind if installing failed, on Windows with the reason inside.
 const FAILED: &str = "failed";
+const MAX_REASON: u64 = 64 * 1024;
 /// Files of an update that is still waiting for the password are younger than this.
 const OLD: Duration = Duration::from_secs(24 * 60 * 60);
 /// On Windows, how long other windows of the program have to close.
@@ -59,7 +63,11 @@ impl Installation {
             return None;
         };
         let failed = work.join(FAILED);
-        let reason = fs::read(&failed).ok();
+        let reason = match read_file(&failed, MAX_REASON) {
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            // Without the reason it still failed.
+            reason => Some(reason.unwrap_or_default()),
+        };
         // If it cannot be deleted, the message comes again.
         let _ = fs::remove_file(&failed);
         for entry in fs::read_dir(work).into_iter().flatten().flatten() {
@@ -142,7 +150,9 @@ impl Installation {
             Kind::Portable | Kind::Setup => (work.join("install.ps1"), powershell()),
             Kind::Deb | Kind::Rpm => (work.join("install.sh"), Command::new("/bin/sh")),
         };
-        fs::write(&path, script).context(tr!(
+        let written =
+            output::create_own_file(&path, |mut file| Ok(file.write_all(script.as_bytes())?));
+        written.context(tr!(
             "the installation could not be prepared",
             "die Installation ließ sich nicht vorbereiten"
         ))?;

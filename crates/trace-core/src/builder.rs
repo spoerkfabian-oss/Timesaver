@@ -11,11 +11,28 @@ use crate::{Counter, FrameSeries, Name, Sample, Thread, Trace, Zone};
 
 /// More events than this would use up the memory of a normal computer.
 const MAX_EVENTS: usize = 50_000_000;
+/// The same for the names, which a small file can have very many of, because it is compressed. More
+/// than a live view accepts from a program, so that everything it saves can be opened.
+const MAX_NAMES: usize = 256 << 20;
 
-/// The trace has more events than fit into memory.
+/// The trace has more events or names than fit into memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("this trace is too large (over {MAX_EVENTS} events); record a shorter time")]
+#[error(
+    "this trace is too large (over {MAX_EVENTS} events, or too many names); record a shorter time"
+)]
 pub struct TooLarge;
+
+/// About how much memory the names in a chunk need, in bytes.
+pub fn size_of_names(chunk: &Chunk) -> usize {
+    // The entry in a table counts too, so that empty names are not free.
+    let size = |text: &String| text.len() + 64;
+    match chunk {
+        Chunk::Strings(strings) => strings.iter().map(|one| size(&one.text)).sum(),
+        Chunk::Threads(threads) => threads.iter().map(|one| size(&one.name)).sum(),
+        Chunk::Program(program) => size(&program.name) + size(&program.build),
+        Chunk::Events(_) | Chunk::End(_) => 0,
+    }
+}
 
 /// Collects chunks and turns them into a [`Trace`].
 #[derive(Clone, Debug, Default)]
@@ -32,6 +49,8 @@ pub struct TraceBuilder {
     start: Option<Timestamp>,
     end: Timestamp,
     events: usize,
+    /// See [`size_of_names`].
+    names: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +64,10 @@ struct ThreadState {
 impl TraceBuilder {
     /// Adds the next chunk of the trace.
     pub fn add(&mut self, chunk: Chunk) -> Result<(), TooLarge> {
+        self.names = self.names.saturating_add(size_of_names(&chunk));
+        if self.names > MAX_NAMES {
+            return Err(TooLarge);
+        }
         match chunk {
             Chunk::Strings(strings) => {
                 for string in strings {
@@ -281,6 +304,19 @@ mod tests {
         EventKind::FrameMark {
             name: StringId(name),
         }
+    }
+
+    /// A file of 1 MB can have 250 MB of them.
+    #[test]
+    fn too_many_names_are_an_error() {
+        let text = "x".repeat(4096);
+        let chunk = strings(&[(0, &*text); 1000]);
+        let mut builder = TraceBuilder::default();
+        let fitting = MAX_NAMES / size_of_names(&chunk);
+        for _ in 0..fitting {
+            builder.add(chunk.clone()).unwrap();
+        }
+        assert_eq!(builder.add(chunk), Err(TooLarge));
     }
 
     fn build(chunks: impl IntoIterator<Item = Chunk>) -> Trace {

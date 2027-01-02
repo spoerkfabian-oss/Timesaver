@@ -9,7 +9,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 use trace_core::measure::{Durations, RunSummary};
 
@@ -203,19 +203,32 @@ pub(crate) fn utc(time: SystemTime) -> String {
 pub(crate) struct Measurements {
     folder: PathBuf,
     ended: Vec<Value>,
+    /// The file could be neither read nor moved away, for example because a virus scanner has it
+    /// open. Until that is over it must not be replaced.
+    blocked: bool,
 }
 
 impl Measurements {
     /// Reads what is there. Lines that make no sense are left out.
     pub(crate) fn open(folder: &Path) -> Self {
+        let ended = Self::read(folder);
+        Self {
+            folder: folder.to_owned(),
+            blocked: ended.is_none(),
+            ended: ended.unwrap_or_default(),
+        }
+    }
+
+    /// `None` if the file can be neither read nor moved away.
+    fn read(folder: &Path) -> Option<Vec<Value>> {
         let path = folder.join("measurements.jsonl");
         let text = match read_file(&path, 2 * MAX_BYTES as u64) {
             // Something much larger was not written by us.
             Ok(bytes) => String::from_utf8_lossy(&bytes).into(),
             Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
             _ => {
-                // The next change would replace it. It fails only if nobody can use the file.
-                let _ = fs::rename(&path, folder.join("measurements.unread.jsonl"));
+                // The next change would replace it.
+                fs::rename(&path, folder.join("measurements.unread.jsonl")).ok()?;
                 String::new()
             }
         };
@@ -228,10 +241,12 @@ impl Measurements {
             }
             Some(run)
         });
-        Self {
-            folder: folder.to_owned(),
-            ended: lines.collect(),
-        }
+        Some(lines.collect())
+    }
+
+    /// Whether the runs from before this start are known. If not, [`write`](Self::write) looks again.
+    pub(crate) fn knows_older_runs(&self) -> bool {
+        !self.blocked
     }
 
     /// Adds a run that has ended.
@@ -241,6 +256,11 @@ impl Measurements {
 
     /// Writes both files with the runs that have ended and those that go on.
     pub(crate) fn write(&mut self, running: &[Value], now: SystemTime) -> Result<()> {
+        if self.blocked {
+            let old = Self::read(&self.folder).context("the measurements are in use")?;
+            self.ended.splice(..0, old);
+            self.blocked = false;
+        }
         let mut lines: Vec<String> = self
             .ended
             .iter()
@@ -723,5 +743,50 @@ mod tests {
         fs::write(&path, vec![b' '; 2 * MAX_BYTES + 1]).unwrap();
         assert!(Measurements::open(&folder.0).ended.is_empty());
         assert!(folder.0.join("measurements.unread.jsonl").exists() && !path.exists());
+    }
+
+    /// The old list, as another program left it, is back when that one lets go of it.
+    fn keeps_the_old_list(folder: &Folder, while_blocked: impl FnOnce(&mut Measurements)) {
+        let path = folder.0.join("measurements.jsonl");
+        let mut file = Measurements::open(&folder.0);
+        file.add(json!({"program": "New", "end": "clean"}));
+        while_blocked(&mut file);
+        file.write(&[], SystemTime::now()).unwrap();
+        let text = fs::read_to_string(path).unwrap();
+        let old = text.find("Old").expect("the old list is lost");
+        assert!(old < text.find("New").unwrap());
+    }
+
+    const OLD: &str = "{\"program\":\"Old\",\"end\":\"clean\"}\n";
+
+    #[test]
+    fn a_list_that_cannot_be_read_or_moved_is_not_replaced() {
+        let folder = Folder::new("measurements-blocked");
+        let path = folder.0.join("measurements.jsonl");
+        fs::write(&path, vec![b' '; 2 * MAX_BYTES + 1]).unwrap();
+        // It cannot be renamed, because a folder is in the way.
+        fs::create_dir(folder.0.join("measurements.unread.jsonl")).unwrap();
+        keeps_the_old_list(&folder, |file| {
+            assert!(file.write(&[], SystemTime::now()).is_err());
+            assert!(fs::metadata(&path).unwrap().len() > MAX_BYTES as u64);
+            fs::write(&path, OLD).unwrap();
+        });
+    }
+
+    /// As a virus scanner does for a moment.
+    #[cfg(windows)]
+    #[test]
+    fn a_list_that_another_program_holds_is_not_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let folder = Folder::new("measurements-held");
+        let path = folder.0.join("measurements.jsonl");
+        fs::write(&path, OLD).unwrap();
+        let mut alone = fs::OpenOptions::new();
+        let held = alone.read(true).share_mode(0).open(&path).unwrap();
+        keeps_the_old_list(&folder, |file| {
+            assert!(file.write(&[], SystemTime::now()).is_err());
+            drop(held);
+        });
     }
 }

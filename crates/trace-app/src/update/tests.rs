@@ -2,7 +2,7 @@
 //! window, and the real scripts.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Command;
@@ -219,6 +219,57 @@ fn a_failed_update_is_reported_once_and_old_files_are_deleted() {
     let later = SystemTime::now() + Duration::from_secs(25 * 60 * 60);
     assert_eq!(installation.tidy_up_at(later), None);
     assert!(left().is_empty());
+}
+
+/// The window would look for updates forever, without a word.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_the_reason_stops_nothing() {
+    let folder = Folder::new("pipe");
+    let installation = folder.installation(Kind::Deb, String::new());
+    let work = folder.0.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let made = Command::new("mkfifo").arg(work.join("failed")).status();
+    assert!(made.unwrap().success());
+    assert!(installation.tidy_up().is_some());
+    assert!(!work.join("failed").exists());
+}
+
+#[test]
+fn a_download_without_end_or_with_an_absurd_size_stops() {
+    let folder = Folder::new("endless");
+    // The server promises more than it sends, and keeps the connection open.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let open = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nhalf";
+        stream.write_all(head.as_bytes()).unwrap();
+        // Until the program hangs up.
+        while stream.read(&mut [0; 1024]).is_ok_and(|count| count > 0) {}
+    });
+    let offer = Offer {
+        build: 12,
+        current: 11,
+        notes: String::new(),
+        kind: Kind::Setup,
+        url: address,
+        size: 1000,
+        sha256: String::new(),
+    };
+    let installation = folder.installation(Kind::Setup, "http://127.0.0.1:1".to_owned());
+    let result = installation.download(&offer, &super::Progress::default(), &|| {});
+    assert!(format!("{:#}", result.unwrap_err()).contains("broke off"));
+    open.join().unwrap();
+
+    let json = |size: u64| {
+        format!(
+            r#"{{"tag_name": "build-12", "assets": [{{"name": "Timesaver-setup.exe",
+                "size": {size}, "digest": "sha256:00", "browser_download_url": "x"}}]}}"#
+        )
+    };
+    assert!(super::compare(&json(1 << 20), 11, Kind::Setup).is_ok());
+    assert!(super::compare(&json(u64::MAX), 11, Kind::Setup).is_err());
 }
 
 #[test]

@@ -67,4 +67,17 @@ mod tests {
             assert_eq!(error.unwrap().kind(), ErrorKind::InvalidInput);
         }
     }
+
+    /// Windows has these in every folder. Reading from a console or a serial port waits forever.
+    #[cfg(windows)]
+    #[test]
+    fn devices_are_not_read() {
+        let folder = std::env::temp_dir();
+        for name in ["CON", "CONIN$", "NUL", "COM1", "aux", r"\\.\pipe\nobody"] {
+            assert!(read_file(Path::new(name), 4).is_err(), "{name}");
+            assert!(open_lock(Path::new(name)).is_err(), "{name}");
+            // Newer versions of Windows take this for a normal name, which does not exist.
+            assert!(read_file(&folder.join(name), 4).is_err(), "{name}");
+        }
+    }
 }

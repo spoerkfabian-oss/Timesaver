@@ -15,6 +15,8 @@ use crate::language::{problem, tr};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// For the short answer about the newest release.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+/// A download ends if nothing at all arrives for this time.
+const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 60 });
 const MAX_ANSWER: u64 = 1024 * 1024;
 const BLOCK: usize = 64 * 1024;
 
@@ -46,6 +48,7 @@ fn agent(url: &str) -> ureq::Agent {
         .https_only(url.starts_with("https://"))
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_recv_response(Some(ANSWER_TIMEOUT))
+        .timeout_per_read(Some(SILENCE))
         // GitHub wants to know a name.
         .user_agent("Timesaver")
         .build()
