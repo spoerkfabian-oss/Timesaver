@@ -1338,6 +1338,19 @@ fn a_stutter_is_explained_when_it_is_selected() {
 }
 
 #[test]
+fn nothing_in_the_settings_is_cut_off_in_a_narrow_window() {
+    for (width, below) in [(700.0, true), (1000.0, false)] {
+        let mut program = Headless::new(vec2(width, 1100.0), 1.0);
+        click_button(&mut program, "Settings");
+        click_button(&mut program, "Deutsch");
+        // The German choices are the widest. They stand below the names if there is no room beside.
+        let [first, last] = ["Kleiner", "Groß"].map(|name| program.button(name).unwrap());
+        assert!(last.x + 40.0 < width, "{last:?}");
+        assert_eq!(first.x < 200.0, below, "{first:?}");
+    }
+}
+
+#[test]
 fn the_settings_stay_in_place_when_the_language_changes() {
     let mut program = Headless::new(vec2(1600.0, 1000.0), 1.0);
     click_button(&mut program, "Settings");

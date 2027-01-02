@@ -1,7 +1,7 @@
 //! What the user has chosen for the window, and the file that keeps it.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -256,6 +256,13 @@ impl Kept {
 /// Writes what has changed since `before`, and creates the folder if needed. A damaged file is
 /// renamed, so that nothing in it is lost.
 pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).with_context(|| format!("\"{}\"", folder.display()))?;
+    }
+    // Another window must not write between reading and writing. Without a lock, which some
+    // network drives do not have, it is still most unlikely.
+    let lock = File::create(path.with_extension("lock"));
+    let _lock = lock.and_then(|file| file.lock().map(|()| file));
     let kept = match read(path) {
         Ok(file) => now.merged_into(before, file),
         Err(_) => {
@@ -288,9 +295,6 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
         "limits_ns": limits,
         "program_limits_ns": of_programs,
     });
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder).with_context(|| format!("\"{}\"", folder.display()))?;
-    }
     output::create_file(path, true, |mut file| {
         Ok(file.write_all(format!("{values:#}\n").as_bytes())?)
     })
@@ -299,6 +303,7 @@ pub(crate) fn store(path: &Path, before: &Kept, now: &Kept) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::tests::Folder;
 
     fn frames(program: Option<&str>, name: &str) -> Frames {
         Frames {
@@ -403,5 +408,26 @@ mod tests {
             ])
         );
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn two_windows_that_store_at_the_same_time_lose_nothing() {
+        let folder = Folder::new("settings-two-windows");
+        let path = folder.0.join("settings.json");
+        let all = |window: u64| (0..50).map(move |step| (window, step));
+        std::thread::scope(|scope| {
+            for window in 0..2 {
+                let path = &path;
+                scope.spawn(move || {
+                    for (window, step) in all(window) {
+                        let mut now = Kept::default();
+                        let name = format!("{window}-{step}");
+                        now.limits.insert(frames(None, &name), 1);
+                        store(path, &Kept::default(), &now).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(read(&path).unwrap().limits.len(), 100);
     }
 }

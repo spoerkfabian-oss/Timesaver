@@ -16,7 +16,7 @@ use trace_core::{load, load_file};
 use crate::analysis::Analysis;
 use crate::args::DEFAULT_PORT;
 use crate::document::Document;
-use crate::language::{self, problem, trf};
+use crate::language::{self, Language, problem, trf};
 use crate::markers;
 use crate::own::Workers;
 use crate::recording;
@@ -344,6 +344,13 @@ impl Loader {
             let (number, stream) = self.live.as_ref()?;
             Some(Action::LiveUpdate(*number, stream.take_update()?))
         })
+    }
+
+    /// What is started later takes over the language of this thread by itself.
+    pub(crate) fn speak(&self, language: Language) {
+        if let Some((_, stream)) = &self.live {
+            stream.speak(language);
+        }
     }
 
     fn start_live(&mut self, number: u64) {

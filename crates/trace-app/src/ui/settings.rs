@@ -128,7 +128,7 @@ fn content(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
 
 fn choices(new: &mut Settings, ui: &mut Ui) {
     // In a narrow window the choices stand below the names.
-    let columns = if ui.available_width() < WIDTH - 40.0 {
+    let columns = if ui.available_width() < WIDTH - 10.0 {
         1
     } else {
         2

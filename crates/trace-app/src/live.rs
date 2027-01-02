@@ -20,7 +20,7 @@ use crate::document::program_title;
 use crate::format::duration;
 use crate::relay::Passing;
 use crate::signals::{Signals, listen};
-use crate::stream::{Beginning, HEADER_TIMEOUT};
+use crate::stream::{Beginning, HEADER_TIMEOUT, MAX_NAMES, size_of_names};
 
 /// Settings of `trace-app live`.
 #[derive(Debug, PartialEq)]
@@ -120,7 +120,7 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
             beginning.has_proved();
             stream.set_read_timeout(None)
         };
-        receive(&mut tee, begun, out)?;
+        receive(&mut tee, begun, MAX_NAMES, out)?;
         if let Some((error, path)) = tee.error {
             writeln!(
                 out,
@@ -136,10 +136,12 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// Reads one connection to its end. Calls `begun` once the input has proved to be a trace.
+/// Reads one connection to its end, or until it has brought more than `max_names` bytes of names,
+/// because these are kept. Calls `begun` once the input has proved to be a trace.
 fn receive(
     input: impl Read,
     begun: impl FnOnce() -> io::Result<()>,
+    max_names: usize,
     out: &mut impl Write,
 ) -> Result<()> {
     let mut stats = LiveStats::default();
@@ -160,9 +162,20 @@ fn receive(
         }
     };
     begun()?;
+    let mut names = 0;
     loop {
         match reader.next_chunk() {
             Ok(Some(chunk)) => {
+                names += size_of_names(&chunk);
+                if names > max_names {
+                    print(out, &stats.finish())?;
+                    writeln!(
+                        out,
+                        "The program sends new names all the time, so the connection was closed. \
+                         Use the same few names for zones and threads."
+                    )?;
+                    return Ok(());
+                }
                 if let Chunk::Program(program) = &chunk {
                     writeln!(out, "Program: {}", program_title(Some(program)))?;
                 }
@@ -396,7 +409,7 @@ mod tests {
     fn something_that_is_no_trace_is_reported() {
         let mut out = Vec::new();
         let begun = || panic!("this was no trace");
-        receive(&b"GET / HTTP/1.1\r\n\r\n"[..], begun, &mut out).unwrap();
+        receive(&b"GET / HTTP/1.1\r\n\r\n"[..], begun, MAX_NAMES, &mut out).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("no trace"));
     }
 
@@ -409,8 +422,20 @@ mod tests {
             beginning: &beginning,
         };
         let mut out = Vec::new();
-        receive(input, || panic!("too late"), &mut out).unwrap();
+        receive(input, || panic!("too late"), MAX_NAMES, &mut out).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("in time"));
+    }
+
+    #[test]
+    fn too_many_names_end_the_connection() {
+        let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
+        let text = |max_names| {
+            let mut out = Vec::new();
+            receive(&trace[..], || Ok(()), max_names, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert!(text(0).contains("new names all the time"));
+        assert!(!text(MAX_NAMES).contains("new names all the time"));
     }
 
     #[test]
@@ -421,7 +446,7 @@ mod tests {
             lifted += 1;
             Ok(())
         };
-        receive(&trace[..], begun, &mut Vec::new()).unwrap();
+        receive(&trace[..], begun, MAX_NAMES, &mut Vec::new()).unwrap();
         assert_eq!(lifted, 1);
     }
 }

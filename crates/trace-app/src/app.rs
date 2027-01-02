@@ -111,7 +111,9 @@ impl App {
     /// Everything on this thread, and what it starts, speaks the chosen language from now on.
     fn agree_on_language(&self) {
         let chosen = self.state.settings.language;
-        language::speak(chosen.unwrap_or(self.system_language));
+        let language = chosen.unwrap_or(self.system_language);
+        language::speak(language);
+        self.loader.speak(language);
     }
 
     fn agree_on_look(&self, ctx: &Context) {

@@ -23,7 +23,7 @@ use trace_core::live::{FrameLine, LiveStats};
 use trace_format::{Chunk, Ending, Event, EventBlock, EventKind, ReadError, TraceReader};
 
 use crate::document::{Document, program_title};
-use crate::language::{self, problem};
+use crate::language::{self, Language, problem};
 use crate::queue::{MAX_WAITING, Receiver, Sender, queue};
 use crate::recording::Spool;
 use crate::relay::{Parts, Passing};
@@ -108,6 +108,8 @@ struct Shared {
     watch: Mutex<Option<Sender>>,
     /// Only the newest update is kept, so that nothing piles up while the window is hidden.
     update: Mutex<Option<Update>>,
+    /// That of the window, which can change meanwhile.
+    language: Mutex<Language>,
     /// Called when there is an update.
     wake: Arc<dyn Fn() + Send + Sync>,
 }
@@ -153,11 +155,9 @@ impl Stream {
         let from = From::Programs(signals.cloned());
         let (stream, messages) = Self::receive(listener, lock, from, wake)?;
         let drawing = Arc::clone(&stream.shared);
-        let spoken = language::spoken();
         thread::Builder::new()
             .name("live pictures".to_owned())
             .spawn(move || {
-                language::speak(spoken);
                 make_pictures(&messages, &drawing, MAX_EVENTS);
             })?;
         Ok(stream)
@@ -207,6 +207,11 @@ impl Stream {
         self.shared.stop();
     }
 
+    /// From now on messages are in this language.
+    pub(crate) fn speak(&self, language: Language) {
+        *lock(&self.shared.language) = language;
+    }
+
     #[cfg(test)]
     pub(crate) fn address(&self) -> SocketAddr {
         self.shared.address
@@ -238,6 +243,7 @@ impl Shared {
             programs: AtomicU32::new(0),
             watch: Mutex::new(Some(watch)),
             update: Mutex::new(None),
+            language: Mutex::new(language::spoken()),
             wake,
         }
     }
@@ -319,10 +325,10 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
 
 /// So many bytes of names one connection may bring. They are kept as long as the recording, and no
 /// program that names its zones in a sensible way comes near.
-const MAX_NAMES: usize = 64 << 20;
+pub(crate) const MAX_NAMES: usize = 64 << 20;
 
 /// About how much memory the names in a chunk need.
-fn size_of_names(chunk: &Chunk) -> usize {
+pub(crate) fn size_of_names(chunk: &Chunk) -> usize {
     // The entry in a table counts too, so that empty names are not free.
     let size = |text: &String| text.len() + 64;
     match chunk {
@@ -739,6 +745,7 @@ fn make_pictures(messages: &Receiver, shared: &Shared, max_events: usize) {
         if shared.abandoned.load(Ordering::SeqCst) {
             return;
         }
+        language::speak(*lock(&shared.language));
         match message {
             Some(Message::Watch(id)) => recordings.watched = Some(id),
             Some(Message::Program(id, news)) => {
@@ -1323,6 +1330,23 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::TimedOut);
         connection.beginning.has_proved();
         assert_eq!((&connection).read(&mut [0]).unwrap(), 1);
+    }
+
+    #[test]
+    fn messages_are_in_the_language_of_the_moment() {
+        let stream = start();
+        stream.speak(Language::German);
+        let writer = TraceWriter::new(Vec::new(), Compression::None).unwrap();
+        let mut trace = writer.finish(Timestamp(1)).unwrap();
+        // The version that stands behind the eight letters of the format.
+        trace[8] = u8::MAX;
+        let mut program = TcpStream::connect(stream.address()).unwrap();
+        program.write_all(&trace).unwrap();
+        let failed = |update: &Update| matches!(update.status, Status::Failed(_));
+        let Status::Failed(reason) = update(&stream, failed).status else {
+            unreachable!()
+        };
+        assert!(reason.contains("aktualisiere Timesaver"), "{reason}");
     }
 
     #[test]

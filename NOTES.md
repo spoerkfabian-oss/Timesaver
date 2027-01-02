@@ -140,12 +140,14 @@
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace, with crash memory 0.1.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
-- Judged and left (audit, 2027-01-02): Writing to a link changes the file behind it, as in most programs. A
-  program that sends more than 64 MB of names is disconnected by the window and the collector, and again each time it comes back, because it sends all names again;
-  `trace-app live` keeps them all. The queue keeps its limit for events also if the last message has none. Every click that needs slow work starts a thread. `--remote-control`
-  reads lines of any length, but only from the program that started it. Two windows that store settings in the same
-  instant can lose one change. On Windows, "Game" and "game" share one
-  report file. Reports written up to `build-32` under a shortened name stay next to the new ones and can be deleted.
+- Judged and left (audit, 2027-01-02):
+  - Writing to a link changes the file behind it, as in most programs.
+  - A program that sends more than 64 MB of names is disconnected, and again each time it comes back, because it sends all
+    names again. What was recorded before stays.
+  - Every click that needs slow work starts a thread. `--remote-control` reads lines of any length, but only from the
+    program that started it.
+  - On Windows, "Game" and "game" share one report file. Reports written up to `build-32` under a shortened name stay next
+    to the new ones and can be deleted.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
 - A session that ends within milliseconds of connecting can leave the viewer a connection without data. The window
   ignores it; `trace-app live --once` then ends with an empty result.
