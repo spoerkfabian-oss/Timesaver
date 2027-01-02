@@ -140,6 +140,10 @@
 - If the measured program crashes, up to the last 0.25 seconds are missing in the trace, with crash memory 0.1.
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
+- Judged and left (audit, 2027-01-02): `--force` writes to the file behind a link, as all programs do, and only if asked. Every
+  new name that a program sends is kept while it is connected. Every click that needs slow work starts a thread. `--remote-control`
+  reads lines of any length, but only from the program that started it. Two windows that store settings in the same
+  instant can lose one change. Report files of programs whose names differ only in capitals are one file on Windows.
 - A trace with millions of different frame series (only possible in a made-up file) loads slowly.
 - A session that ends within milliseconds of connecting can leave the viewer a connection without data. The window
   ignores it; `trace-app live --once` then ends with an empty result.

@@ -20,7 +20,7 @@ const FRAME_ZONES: usize = 3;
 const OPEN_THREADS: usize = 20;
 const OPEN_ZONES: usize = 8;
 /// Zones deeper than this are not measured. No real program needs that many.
-const MAX_DEPTH: usize = 1_000;
+pub(crate) const MAX_DEPTH: usize = 1_000;
 /// So many threads are kept apart. A program that starts new ones for days has more.
 const MAX_THREADS: usize = 1_000;
 /// Only after so many frames it is known what is usual. The start of a program is always slow.

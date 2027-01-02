@@ -6,10 +6,11 @@ use std::io::{ErrorKind, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use serde_json::{Map, Value, json};
 
-use crate::language::{Language, tr};
+use crate::input::read_file;
+use crate::language::Language;
 use crate::limits::{ByFrames, Frames};
 use crate::output;
 
@@ -149,17 +150,11 @@ pub(crate) fn file() -> Option<PathBuf> {
 
 /// Reads the file. Without one, everything is as at the first start.
 pub(crate) fn read(path: &Path) -> Result<Kept> {
-    let text = match fs::metadata(path) {
+    let text = match read_file(path, MAX_BYTES) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Kept::default()),
-        about => {
-            ensure!(
-                about?.len() <= MAX_BYTES,
-                tr!("the file is too large", "die Datei ist zu groß")
-            );
-            fs::read_to_string(path)?
-        }
+        text => text?,
     };
-    let values: Map<String, Value> = serde_json::from_str(&text)?;
+    let values: Map<String, Value> = serde_json::from_slice(&text)?;
     let normal = Settings::default();
     // What is missing or makes no sense is as at the first start.
     let number = |name: &str| values.get(name).and_then(Value::as_f64);

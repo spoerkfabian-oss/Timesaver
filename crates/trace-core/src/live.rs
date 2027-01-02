@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use trace_format::{Chunk, EventKind, StringId, ThreadId, Timestamp};
 
 use crate::frames::is_spike;
+use crate::measure::MAX_DEPTH;
 
 const SECOND: u64 = 1_000_000_000;
 /// Seconds are reported once the trace is this far past their end.
@@ -77,6 +78,8 @@ struct ThreadState {
     name: String,
     /// Begins of the zones that are still open, outermost first.
     open: Vec<(StringId, Timestamp)>,
+    /// How many zones are open beyond [`MAX_DEPTH`].
+    deeper: usize,
     last_mark: HashMap<StringId, Timestamp>,
 }
 
@@ -140,7 +143,9 @@ impl LiveStats {
     fn add_event(&mut self, thread: ThreadId, time: Timestamp, kind: EventKind) {
         let state = self.threads.entry(thread).or_default();
         match kind {
+            EventKind::ZoneBegin { .. } if state.open.len() >= MAX_DEPTH => state.deeper += 1,
             EventKind::ZoneBegin { name } => state.open.push((name, time)),
+            EventKind::ZoneEnd if state.deeper > 0 => state.deeper -= 1,
             EventKind::ZoneEnd => {
                 // An end without a begin belongs to a zone begun before this connection.
                 if let Some((name, begin)) = state.open.pop() {
@@ -335,6 +340,22 @@ mod tests {
         let rest = live.finish();
         assert_eq!(rest[0].second, 3);
         assert_eq!(rest[0].counters, [("Load".to_owned(), 0.75)]);
+    }
+
+    #[test]
+    fn zones_that_never_end_do_not_fill_the_memory() {
+        let mut live = start();
+        let begin = EventKind::ZoneBegin { name: StringId(1) };
+        let begins = vec![(MS, begin); 2 * MAX_DEPTH];
+        live.add(events(0, 0, &begins));
+        assert_eq!(live.threads[&ThreadId(0)].open.len(), MAX_DEPTH);
+        // The ends still belong to the right begins.
+        live.add(events(
+            0,
+            0,
+            &vec![(2 * MS, EventKind::ZoneEnd); MAX_DEPTH + 1],
+        ));
+        assert_eq!(live.finish()[0].top_zones[0].count, 1);
     }
 
     #[test]

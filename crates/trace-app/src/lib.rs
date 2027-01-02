@@ -13,6 +13,7 @@ mod color;
 mod document;
 mod format;
 mod headless;
+mod input;
 mod language;
 mod limits;
 mod live;

@@ -317,13 +317,40 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, from: &From, sender: &Se
     }
 }
 
+/// The beginning of a connection. It must prove soon that it brings a trace, because something that
+/// sends nothing, or only a byte now and then, must not keep others out.
+pub(crate) struct Beginning {
+    opened: Instant,
+    /// Whether it has proved that. Then it may be silent for as long as it likes.
+    proved: Cell<bool>,
+}
+
+impl Beginning {
+    pub(crate) fn new(opened: Instant) -> Self {
+        Self {
+            opened,
+            proved: Cell::new(false),
+        }
+    }
+
+    pub(crate) fn has_proved(&self) {
+        self.proved.set(true);
+    }
+
+    /// An error if the time is up.
+    pub(crate) fn check(&self) -> io::Result<()> {
+        if !self.proved.get() && self.opened.elapsed() >= HEADER_TIMEOUT {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    }
+}
+
 /// Reads from a connection until the live view ends.
 struct Connection<'a> {
     stream: &'a TcpStream,
     shared: &'a Shared,
-    opened: Instant,
-    /// Whether it has proved to be a trace. Then it may be silent for as long as it likes.
-    begun: Cell<bool>,
+    beginning: Beginning,
 }
 
 impl Read for &Connection<'_> {
@@ -339,11 +366,9 @@ impl Read for &Connection<'_> {
             if self.shared.is_stopped() {
                 return Ok(0);
             }
-            // Something that connects and stays silent must not keep others out.
-            if !self.begun.get() && self.opened.elapsed() >= HEADER_TIMEOUT {
-                return Err(ErrorKind::TimedOut.into());
-            }
+            self.beginning.check()?;
         }
+        self.beginning.check()?;
         (&*self.stream).read(buffer)
     }
 }
@@ -354,8 +379,7 @@ fn receive(stream: &TcpStream, from: &From, shared: &Shared, sender: &Sender) ->
     let connection = &Connection {
         stream,
         shared,
-        opened: Instant::now(),
-        begun: Cell::new(false),
+        beginning: Beginning::new(Instant::now()),
     };
     match from {
         From::Programs(signals) => {
@@ -386,7 +410,7 @@ fn read(input: impl Read, connection: &Connection, sender: &Sender) -> Option<Me
         // Some other program that tried this port.
         Err(_) => return None,
     };
-    connection.begun.set(true);
+    connection.beginning.has_proved();
     let id = connection.shared.programs.fetch_add(1, Ordering::SeqCst) + 1;
     sender.send(Message::Program(id, News::Connected)).ok()?;
     let ending = loop {
@@ -1253,6 +1277,24 @@ mod tests {
         session.finish().unwrap();
         let last = update(&stream, |update| update.status == Status::Waiting);
         assert_eq!(shown(&last).unwrap().1.zones, 1);
+    }
+
+    #[test]
+    fn a_connection_must_begin_in_time_but_may_be_silent_later() {
+        let beginning = Beginning::new(Instant::now() - HEADER_TIMEOUT);
+        let stream = start();
+        let mut slow = TcpStream::connect(stream.address()).unwrap();
+        slow.write_all(b"T").unwrap();
+        let connection = Connection {
+            stream: &slow,
+            shared: &stream.shared,
+            beginning,
+        };
+        // Although there may be something to read.
+        let error = (&connection).read(&mut [0]).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        connection.beginning.has_proved();
+        assert!(connection.beginning.check().is_ok());
     }
 
     #[test]

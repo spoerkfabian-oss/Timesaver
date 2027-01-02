@@ -1,16 +1,17 @@
 //! Places in a recording that the user has given a name, and the lists of them in files.
 
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use egui::Color32;
 use trace_core::TimeRange;
 use trace_format::Timestamp;
 
 use crate::format::duration;
+use crate::input::read_all;
 use crate::language::{tr, trf};
 use crate::output;
 
@@ -212,13 +213,7 @@ fn text_of(list: &[Marker]) -> String {
 }
 
 fn read(file: File) -> Result<Markers> {
-    let mut bytes = Vec::new();
-    file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 <= MAX_FILE,
-        tr!("the file is too large", "die Datei ist zu groß")
-    );
-    let text = String::from_utf8(bytes);
+    let text = String::from_utf8(read_all(file, MAX_FILE)?);
     parse(&text.context(tr!(
         "the text is not UTF-8; in Excel save it as \"CSV UTF-8\"",
         "der Text ist nicht UTF-8; speichere ihn in Excel als \"CSV UTF-8\""

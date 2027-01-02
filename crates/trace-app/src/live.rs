@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use trace_core::live::{LiveStats, SecondReport};
@@ -19,7 +20,7 @@ use crate::document::program_title;
 use crate::format::duration;
 use crate::relay::Passing;
 use crate::signals::{Signals, listen};
-use crate::stream::HEADER_TIMEOUT;
+use crate::stream::{Beginning, HEADER_TIMEOUT};
 
 /// Settings of `trace-app live`.
 #[derive(Debug, PartialEq)]
@@ -99,16 +100,27 @@ pub(crate) fn run(options: &LiveOptions, out: &mut impl Write) -> Result<()> {
             }
             None => None,
         };
-        // Something that connects and stays silent must not keep others out.
+        let beginning = Beginning::new(Instant::now());
         stream.set_read_timeout(Some(HEADER_TIMEOUT))?;
         let relay = signals.as_ref().and_then(Signals::relay);
         let mut tee = Tee {
-            input: Passing::new(&stream, relay, || false),
+            input: Passing::new(
+                Punctual {
+                    input: &stream,
+                    beginning: &beginning,
+                },
+                relay,
+                || false,
+            ),
             copy,
             error: None,
         };
         // From then on it may be silent for as long as it likes.
-        receive(&mut tee, || stream.set_read_timeout(None), out)?;
+        let begun = || {
+            beginning.has_proved();
+            stream.set_read_timeout(None)
+        };
+        receive(&mut tee, begun, out)?;
         if let Some((error, path)) = tee.error {
             writeln!(
                 out,
@@ -281,6 +293,19 @@ fn create(path: &Path, replace: bool) -> Result<File> {
     })
 }
 
+/// Reads only as long as the beginning does not take too long.
+struct Punctual<'a, R> {
+    input: R,
+    beginning: &'a Beginning,
+}
+
+impl<R: Read> Read for Punctual<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.beginning.check()?;
+        self.input.read(buffer)
+    }
+}
+
 /// Hands on what it reads and keeps a copy in a file. A failing file stops the copy, not the
 /// reading.
 struct Tee<R> {
@@ -373,6 +398,19 @@ mod tests {
         let begun = || panic!("this was no trace");
         receive(&b"GET / HTTP/1.1\r\n\r\n"[..], begun, &mut out).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("no trace"));
+    }
+
+    #[test]
+    fn a_trace_that_begins_too_slowly_is_given_up() {
+        let trace = include_bytes!("../../trace-format/tests/data/v1.trace");
+        let beginning = Beginning::new(Instant::now() - HEADER_TIMEOUT);
+        let input = Punctual {
+            input: &trace[..],
+            beginning: &beginning,
+        };
+        let mut out = Vec::new();
+        receive(input, || panic!("too late"), &mut out).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("in time"));
     }
 
     #[test]

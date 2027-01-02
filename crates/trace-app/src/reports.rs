@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
@@ -16,6 +16,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::input::read_file;
 use crate::language::{self, Language, problem, tr, trf};
 use crate::output;
 use crate::settings;
@@ -164,32 +165,19 @@ impl Place {
         if let Some(folder) = self.connection.parent() {
             fs::create_dir_all(folder)?;
         }
-        // Not through a temporary file, which others could read for a moment.
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        match fs::remove_file(&self.connection) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        }
-        let mut file = options.open(&self.connection).context(tr!(
+        // If it fails, the connection from before stays.
+        output::create_secret_file(&self.connection, |mut file| {
+            Ok(file.write_all(format!("{value:#}\n").as_bytes())?)
+        })
+        .context(tr!(
             "the key could not be saved",
             "der Schlüssel ließ sich nicht speichern"
-        ))?;
-        file.write_all(format!("{value:#}\n").as_bytes())
-            .context(tr!(
-                "the key could not be saved",
-                "der Schlüssel ließ sich nicht speichern"
-            ))
+        ))
     }
 }
 
 fn read_json(path: &Path) -> Option<Value> {
-    if fs::metadata(path).ok()?.len() > MAX_FILE {
-        return None;
-    }
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    serde_json::from_slice(&read_file(path, MAX_FILE).ok()?).ok()
 }
 
 fn seconds(time: SystemTime) -> u64 {
@@ -407,7 +395,8 @@ fn is_over(time: u64, length: u64, now: u64) -> bool {
     now < time || now - time >= length
 }
 
-/// The name of the file for a program.
+/// The name of the file for a program. Two programs never share one: if the name had to be changed,
+/// a checksum of the real one follows.
 fn file_name(program: &str) -> String {
     let letters = program.trim().chars().take(60);
     let name: String = letters
@@ -418,10 +407,18 @@ fn file_name(program: &str) -> String {
         })
         .collect();
     // With the first word it is never a name that Windows keeps for itself, such as `CON`.
-    format!(
-        "Program-{}.md",
-        if name.is_empty() { "unknown" } else { &name }
-    )
+    if program.is_empty() {
+        "Program-unknown.md".to_owned()
+    } else if name == program && name != "unknown" {
+        format!("Program-{name}.md")
+    } else {
+        format!("Program-{name}-{}.md", &checksum(program)[..8])
+    }
+}
+
+fn checksum(text: &str) -> String {
+    let hash = Sha256::digest(text);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Writes a report on this computer. It is sent later, if at all.
@@ -457,9 +454,16 @@ fn send(place: &Place, github: &str, now: SystemTime) -> Result<()> {
         if !name.starts_with("Program-") || !name.ends_with(".md") {
             continue;
         }
-        let text = fs::read_to_string(entry.path())?;
-        let hash = Sha256::digest(&text);
-        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        // A link could lead to a file that is nobody's business.
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        // Something else with such a name must not hold up the real reports.
+        let text = read_file(&entry.path(), MAX_FILE).map(String::from_utf8);
+        let Ok(Ok(text)) = text else {
+            continue;
+        };
+        let hash = checksum(&text);
         let before = sent.files.get(&name);
         if before.is_none_or(|(at, old)| *old != hash && is_over(*at, DAY, time)) {
             due.push((name, text, hash));
@@ -690,7 +694,7 @@ pub(crate) mod tests {
         let folder = Folder::new("reports-daily");
         let place = connected(&folder);
         store(&folder.0, "My Gäme", "first").unwrap();
-        let file = "/repos/me/Notes/contents/Reports/Program-My-G%C3%A4me.md";
+        let file = "/repos/me/Notes/contents/Reports/Program-My-G%C3%A4me-4c2289f3.md";
         let (address, asked) = github(&[PRIVATE, (200, r#"{"sha": "abc"}"#), (200, "{}")]);
         send(&place, &address, at(1000)).unwrap();
         {
@@ -728,6 +732,59 @@ pub(crate) mod tests {
         assert!(asked.lock().unwrap().is_empty());
         send(&place, &address, at(1000 + RETRY)).unwrap();
         assert_eq!(asked.lock().unwrap().len(), 3);
+        assert_eq!(place.status().problem, None);
+    }
+
+    #[test]
+    fn every_program_has_a_file_of_its_own() {
+        let long = "x".repeat(60);
+        let others = [
+            "",
+            "unknown",
+            "A B",
+            "A-B",
+            "A/B",
+            " A-B",
+            "-A-B",
+            &long,
+            &format!("{long}y"),
+        ];
+        let names: std::collections::BTreeSet<_> = others.map(file_name).into();
+        assert_eq!(names.len(), others.len(), "{names:?}");
+        assert!(names.contains("Program-A-B.md"));
+    }
+
+    #[test]
+    fn a_failed_connection_leaves_the_one_from_before() {
+        let folder = Folder::new("reports-kept");
+        let place = connected(&folder);
+        let before = place.target();
+        // The new file cannot be written, because something with its name is in the way.
+        let name = format!("reports.json.{}.tmp", std::process::id());
+        let blocked = place.connection.with_file_name(name);
+        fs::create_dir(blocked).unwrap();
+        let (address, _) = github(&[PRIVATE, (404, "{}"), (201, "{}")]);
+        let wish = Wish::Connect("me/Other".to_owned(), Key("other-key".to_owned()));
+        assert!(place.fulfil(wish, &address, at(200)).is_err());
+        assert!(before.is_some());
+        assert_eq!(place.target(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_real_reports_are_sent() {
+        let folder = Folder::new("reports-links");
+        let place = connected(&folder);
+        store(&folder.0, "Game", "text").unwrap();
+        let secret = folder.0.join("secret.txt");
+        fs::write(&secret, "secret").unwrap();
+        std::os::unix::fs::symlink(&secret, place.folder.join("Program-A.md")).unwrap();
+        fs::write(place.folder.join("Program-B.md"), [0xff]).unwrap();
+        let (address, asked) = github(&[PRIVATE, (404, "{}"), (201, "{}")]);
+        send(&place, &address, at(1000)).unwrap();
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 3);
+        assert!(asked[2].0.ends_with("/Program-Game.md"), "{}", asked[2].0);
         assert_eq!(place.status().problem, None);
     }
 

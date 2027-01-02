@@ -13,6 +13,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use trace_core::measure::{Durations, RunSummary};
 
+use crate::input::read_file;
 use crate::{output, stutters};
 
 /// The file keeps at most this many runs …
@@ -194,9 +195,9 @@ impl Measurements {
     /// Reads what is there. Lines that make no sense are left out.
     pub(crate) fn open(folder: &Path) -> Self {
         let path = folder.join("measurements.jsonl");
-        let text = match fs::read(&path) {
+        let text = match read_file(&path, 2 * MAX_BYTES as u64) {
             // Something much larger was not written by us.
-            Ok(bytes) if bytes.len() <= 2 * MAX_BYTES => String::from_utf8_lossy(&bytes).into(),
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into(),
             Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
             _ => {
                 // The next change would replace it. It fails only if nobody can use the file.

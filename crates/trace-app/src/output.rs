@@ -16,6 +16,27 @@ pub(crate) fn create_file(
     replace: bool,
     write: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
+    create(path, replace, OpenOptions::new(), write)
+}
+
+/// Like [`create_file`] with `replace`, but nobody except the user can ever read the file.
+pub(crate) fn create_secret_file(
+    path: &Path,
+    write: impl FnOnce(File) -> Result<()>,
+) -> Result<()> {
+    let mut options = OpenOptions::new();
+    // On Windows the folder of the user has such rights already.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    create(path, true, options, write)
+}
+
+fn create(
+    path: &Path,
+    replace: bool,
+    mut options: OpenOptions,
+    write: impl FnOnce(File) -> Result<()>,
+) -> Result<()> {
     let name = path.display();
     // Follow links, so that the file behind a link is replaced and not the link.
     let real_path = fs::canonicalize(path);
@@ -34,11 +55,7 @@ pub(crate) fn create_file(
     } else {
         path.to_owned()
     };
-    let file = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-    {
+    let file = match options.write(true).create_new(true).open(&target) {
         Err(error) if error.kind() == ErrorKind::AlreadyExists && !replace => {
             bail!("\"{name}\" already exists; choose another name or add --force to replace it")
         }
