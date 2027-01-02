@@ -141,7 +141,7 @@
 - The window has not been tried on a real Windows computer yet. CI builds and tests it there. The
   toolbar shows "ms per picture"; it should stay below 16.
 - Judged and left (audit, 2027-01-02): Writing to a link changes the file behind it, as in most programs. A
-  program that sends more than 64 MB of names is disconnected by the window and the collector and may come back;
+  program that sends more than 64 MB of names is disconnected by the window and the collector, and again each time it comes back, because it sends all names again;
   `trace-app live` keeps them all. The queue keeps its limit for events also if the last message has none. Every click that needs slow work starts a thread. `--remote-control`
   reads lines of any length, but only from the program that started it. Two windows that store settings in the same
   instant can lose one change. On Windows, "Game" and "game" share one

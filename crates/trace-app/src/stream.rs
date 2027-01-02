@@ -437,7 +437,7 @@ fn read(input: impl Read, connection: &Connection, sender: &Sender) -> Option<Me
             Ok(Some(chunk)) => {
                 names += size_of_names(&chunk);
                 if names > connection.max_names {
-                    // Closed from here, so it is no crash. The program may connect again.
+                    // Closed from here, so it is no crash.
                     return Some(Message::Program(id, News::Left));
                 }
                 let news = Message::Program(id, News::Chunk(chunk));
@@ -594,7 +594,8 @@ impl Recordings {
             News::Ended(_) | News::Left => {
                 let ending = match news {
                     News::Ended(ending) => ending,
-                    _ => Ending::CutOff,
+                    // The program goes on, only the connection does not.
+                    _ => Ending::Clean,
                 };
                 // Not the program's fault.
                 let ending = match ending {
@@ -1322,6 +1323,25 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::TimedOut);
         connection.beginning.has_proved();
         assert_eq!((&connection).read(&mut [0]).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_connection_closed_from_here_is_no_crash() {
+        let block = EventBlock {
+            thread: ThreadId(1),
+            dropped: 0,
+            events: vec![Event {
+                time: Timestamp(1),
+                kind: EventKind::FrameMark { name: StringId(1) },
+            }],
+        };
+        let ending = |last| {
+            let chunk = News::Chunk(Chunk::Events(block.clone()));
+            let messages = [News::Connected, chunk, last].map(|one| news(1, one));
+            shown(&after(messages, MAX_EVENTS)).unwrap().1.trace.ending
+        };
+        assert_eq!(ending(News::Left), Ending::Clean);
+        assert_eq!(ending(News::Ended(Ending::CutOff)), Ending::CutOff);
     }
 
     #[test]
